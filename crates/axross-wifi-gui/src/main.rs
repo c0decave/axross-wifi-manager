@@ -27,15 +27,11 @@ struct App {
 fn start_load(ctx: &egui::Context) -> Load {
     let (tx, rx) = channel();
     let ctx = ctx.clone();
-    let spawned = std::thread::Builder::new()
-        .name("caps".into())
-        .spawn(move || {
-            let r = read_caps(&CapsSource::Kernel, false)
-                .map(|(c, _)| c)
-                .map_err(|e| e.to_string());
-            let _ = tx.send(r);
-            ctx.request_repaint();
-        });
+    let spawned = std::thread::Builder::new().name("caps".into()).spawn(move || {
+        let r = read_caps(&CapsSource::Kernel, false).map(|(c, _)| c).map_err(|e| e.to_string());
+        let _ = tx.send(r);
+        ctx.request_repaint();
+    });
     match spawned {
         Ok(_) => Load::Loading(rx),
         Err(e) => Load::Failed(format!("could not start the reader: {e}")),
@@ -46,10 +42,7 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> App {
         let dark = true;
         theme::apply(&cc.egui_ctx, dark);
-        App {
-            load: start_load(&cc.egui_ctx),
-            dark,
-        }
+        App { load: start_load(&cc.egui_ctx), dark }
     }
 }
 
@@ -67,18 +60,11 @@ impl eframe::App for App {
         let p = theme::of_ctx(&ctx);
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("axross-wifi-manager")
-                        .strong()
-                        .color(p.ink),
-                );
+                ui.label(egui::RichText::new("axross-wifi-manager").strong().color(p.ink));
                 ui.label(egui::RichText::new("Radios").color(p.muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let busy = matches!(self.load, Load::Loading(_));
-                    if ui
-                        .add_enabled(!busy, egui::Button::new("Refresh"))
-                        .clicked()
-                    {
+                    if ui.add_enabled(!busy, egui::Button::new("Refresh")).clicked() {
                         self.load = start_load(&ctx);
                     }
                     let mode = if self.dark { "Paper" } else { "Graphite" };
@@ -90,25 +76,19 @@ impl eframe::App for App {
             });
         });
         egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| match &self.load {
-                    Load::Loading(_) => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Reading the radios …");
-                        });
-                    }
-                    Load::Failed(e) => {
-                        ui.label(
-                            egui::RichText::new("Could not read the radios")
-                                .color(p.bad)
-                                .strong(),
-                        );
-                        ui.label(egui::RichText::new(e.as_str()).font(theme::mono()));
-                    }
-                    Load::Ready(c) => caps_view::show(ui, c),
-                });
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match &self.load {
+                Load::Loading(_) => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Reading the radios …");
+                    });
+                }
+                Load::Failed(e) => {
+                    ui.label(egui::RichText::new("Could not read the radios").color(p.bad).strong());
+                    ui.label(egui::RichText::new(e.as_str()).font(theme::mono()));
+                }
+                Load::Ready(c) => caps_view::show(ui, c),
+            });
         });
     }
 }
@@ -121,9 +101,5 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([960.0, 720.0]),
         ..Default::default()
     };
-    eframe::run_native(
-        "axross-wifi-manager",
-        options,
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
-    )
+    eframe::run_native("axross-wifi-manager", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }

@@ -53,10 +53,7 @@ impl<'a> Attr<'a> {
             2 => self.u16().map(u32::from),
             4 => self.u32(),
             8 => self.u64().map(|v| v as u32),
-            n => Err(Error::Malformed(format!(
-                "attribute {} has {n} bytes, not an integer",
-                self.kind
-            ))),
+            n => Err(Error::Malformed(format!("attribute {} has {n} bytes, not an integer", self.kind))),
         }
     }
 
@@ -64,18 +61,12 @@ impl<'a> Attr<'a> {
         self.payload
             .get(..N)
             .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| {
-                Error::Malformed(format!("attribute {} shorter than {N} bytes", self.kind))
-            })
+            .ok_or_else(|| Error::Malformed(format!("attribute {} shorter than {N} bytes", self.kind)))
     }
 
     /// A NUL-terminated (or plain) string, lossy UTF-8.
     pub fn string(&self) -> String {
-        let end = self
-            .payload
-            .iter()
-            .position(|b| *b == 0)
-            .unwrap_or(self.payload.len());
+        let end = self.payload.iter().position(|b| *b == 0).unwrap_or(self.payload.len());
         String::from_utf8_lossy(&self.payload[..end]).into_owned()
     }
 
@@ -94,10 +85,7 @@ pub struct Attrs<'a> {
 
 impl<'a> Attrs<'a> {
     pub fn new(buf: &'a [u8]) -> Attrs<'a> {
-        Attrs {
-            rest: buf,
-            failed: false,
-        }
+        Attrs { rest: buf, failed: false }
     }
 
     /// Collect all, failing on the first malformed one.
@@ -206,11 +194,7 @@ mod tests {
     #[test]
     fn roundtrip_and_padding() {
         let mut w = AttrWriter::new();
-        w.u8(1, 7)
-            .u16(2, 0x1234)
-            .u32(3, 0xdead_beef)
-            .string(4, "wlan0")
-            .flag(5);
+        w.u8(1, 7).u16(2, 0x1234).u32(3, 0xdead_beef).string(4, "wlan0").flag(5);
         w.nested(6, |n| {
             n.u32(1, 42);
         });

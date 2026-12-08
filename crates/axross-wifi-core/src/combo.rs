@@ -68,20 +68,11 @@ pub fn check(phy: &Phy, req: &ComboRequest) -> ComboVerdict {
     for t in &req.ifaces {
         if !phy.supports(*t) {
             return ComboVerdict::DoesNotFit {
-                reasons: vec![format!(
-                    "{} does not support the {} type",
-                    phy.name,
-                    t.label()
-                )],
+                reasons: vec![format!("{} does not support the {} type", phy.name, t.label())],
             };
         }
     }
-    let counted: Vec<IfType> = req
-        .ifaces
-        .iter()
-        .copied()
-        .filter(|t| !phy.software_iftypes.contains(t))
-        .collect();
+    let counted: Vec<IfType> = req.ifaces.iter().copied().filter(|t| !phy.software_iftypes.contains(t)).collect();
     let radar = !req.radar_widths.is_empty();
     if counted.is_empty() && !radar {
         return ComboVerdict::Fits { combination: None };
@@ -94,11 +85,7 @@ pub fn check(phy: &Phy, req: &ComboRequest) -> ComboVerdict {
             reasons: vec![format!(
                 "{} advertises no interface combinations: one interface at a time{}",
                 phy.name,
-                if radar {
-                    ", and no radar detection beside another interface"
-                } else {
-                    ""
-                }
+                if radar { ", and no radar detection beside another interface" } else { "" }
             )],
         };
     }
@@ -106,9 +93,7 @@ pub fn check(phy: &Phy, req: &ComboRequest) -> ComboVerdict {
     for (i, c) in phy.combinations.iter().enumerate() {
         match why_not(c, &counted, req) {
             None => {
-                return ComboVerdict::Fits {
-                    combination: Some(i),
-                };
+                return ComboVerdict::Fits { combination: Some(i) };
             }
             Some(r) => reasons.push(format!("combination {}: {r}", i + 1)),
         }
@@ -119,21 +104,13 @@ pub fn check(phy: &Phy, req: &ComboRequest) -> ComboVerdict {
 /// Only the type rule (no channels, radar, beacons): used by the capability
 /// summary.
 pub fn fits_types(c: &IfaceCombination, ifaces: &[IfType], software: &[IfType]) -> bool {
-    let counted: Vec<IfType> = ifaces
-        .iter()
-        .copied()
-        .filter(|t| !software.contains(t))
-        .collect();
+    let counted: Vec<IfType> = ifaces.iter().copied().filter(|t| !software.contains(t)).collect();
     type_rule(c, &counted).is_none()
 }
 
 fn type_rule(c: &IfaceCombination, counted: &[IfType]) -> Option<String> {
     if counted.len() as u64 > c.max_interfaces as u64 {
-        return Some(format!(
-            "{} interfaces, at most {} at once",
-            counted.len(),
-            c.max_interfaces
-        ));
+        return Some(format!("{} interfaces, at most {} at once", counted.len(), c.max_interfaces));
     }
     let mut left: Vec<u64> = c.limits.iter().map(|l| l.max as u64).collect();
     let mut all_types = 0u64;
@@ -154,22 +131,13 @@ fn type_rule(c: &IfaceCombination, counted: &[IfType]) -> Option<String> {
                 continue;
             }
             if left[j] < n {
-                return Some(format!(
-                    "at most {} {} interface(s) in that group, {} wanted",
-                    l.max,
-                    t.label(),
-                    n
-                ));
+                return Some(format!("at most {} {} interface(s) in that group, {} wanted", l.max, t.label(), n));
             }
             left[j] -= n;
         }
     }
     if all_types & used != used {
-        let missing: Vec<String> = types
-            .iter()
-            .filter(|t| all_types & bit(**t) == 0)
-            .map(|t| t.label())
-            .collect();
+        let missing: Vec<String> = types.iter().filter(|t| all_types & bit(**t) == 0).map(|t| t.label()).collect();
         return Some(format!("does not include {}", missing.join(", ")));
     }
     None
@@ -177,10 +145,7 @@ fn type_rule(c: &IfaceCombination, counted: &[IfType]) -> Option<String> {
 
 fn why_not(c: &IfaceCombination, counted: &[IfType], req: &ComboRequest) -> Option<String> {
     if req.channels > c.num_channels {
-        return Some(format!(
-            "{} different channels, at most {}",
-            req.channels, c.num_channels
-        ));
+        return Some(format!("{} different channels, at most {}", req.channels, c.num_channels));
     }
     if let Some(r) = type_rule(c, counted) {
         return Some(r);
@@ -195,25 +160,15 @@ fn why_not(c: &IfaceCombination, counted: &[IfType], req: &ComboRequest) -> Opti
         && !c.radar_detect_regions.is_empty()
         && !c.radar_detect_regions.contains(&region)
     {
-        return Some(format!(
-            "no radar detection in the {} region",
-            region.label()
-        ));
+        return Some(format!("no radar detection in the {} region", region.label()));
     }
-    let bis: Vec<u32> = req
-        .beacon_intervals
-        .iter()
-        .copied()
-        .filter(|b| *b > 0)
-        .collect();
+    let bis: Vec<u32> = req.beacon_intervals.iter().copied().filter(|b| *b > 0).collect();
     if let Some(first) = bis.first() {
         let g = bis.iter().fold(*first, |a, b| gcd(a, *b));
         let different = bis.iter().any(|b| b != first);
         match c.beacon_int_min_gcd {
             Some(min) if min > 0 && g < min => {
-                return Some(format!(
-                    "beacon intervals need a common divisor of at least {min} TU"
-                ));
+                return Some(format!("beacon intervals need a common divisor of at least {min} TU"));
             }
             Some(min) if min > 0 => {}
             _ if different => return Some("all beacon intervals must be equal".into()),
@@ -248,19 +203,10 @@ mod tests {
         p.software_iftypes = vec![IfType::ApVlan, IfType::Monitor];
         p.combinations = vec![IfaceCombination {
             limits: vec![
-                IfaceLimit {
-                    max: 1,
-                    types: vec![IfType::Adhoc],
-                },
+                IfaceLimit { max: 1, types: vec![IfType::Adhoc] },
                 IfaceLimit {
                     max: 2048,
-                    types: vec![
-                        IfType::Station,
-                        IfType::Ap,
-                        IfType::MeshPoint,
-                        IfType::P2pClient,
-                        IfType::P2pGo,
-                    ],
+                    types: vec![IfType::Station, IfType::Ap, IfType::MeshPoint, IfType::P2pClient, IfType::P2pGo],
                 },
             ],
             max_interfaces: 2049,
@@ -287,14 +233,8 @@ mod tests {
         let mut p = hwsim_phy();
         p.combinations = vec![IfaceCombination {
             limits: vec![
-                IfaceLimit {
-                    max: 1,
-                    types: vec![IfType::Station],
-                },
-                IfaceLimit {
-                    max: 2,
-                    types: vec![IfType::Ap, IfType::MeshPoint],
-                },
+                IfaceLimit { max: 1, types: vec![IfType::Station] },
+                IfaceLimit { max: 2, types: vec![IfType::Ap, IfType::MeshPoint] },
             ],
             max_interfaces: 3,
             num_channels: 1,
@@ -310,17 +250,9 @@ mod tests {
     fn single_interface_needs_no_combination() {
         let mut p = small_phy();
         p.combinations.clear();
-        let r = ComboRequest {
-            ifaces: vec![IfType::Ap],
-            channels: 1,
-            ..Default::default()
-        };
+        let r = ComboRequest { ifaces: vec![IfType::Ap], channels: 1, ..Default::default() };
         assert_eq!(check(&p, &r), ComboVerdict::Fits { combination: None });
-        let r2 = ComboRequest {
-            ifaces: vec![IfType::Ap, IfType::Station],
-            channels: 1,
-            ..Default::default()
-        };
+        let r2 = ComboRequest { ifaces: vec![IfType::Ap, IfType::Station], channels: 1, ..Default::default() };
         assert!(!check(&p, &r2).fits());
     }
 
@@ -338,47 +270,26 @@ mod tests {
     #[test]
     fn limits_and_totals() {
         let p = small_phy();
-        let ok = ComboRequest {
-            ifaces: vec![IfType::Station, IfType::Ap, IfType::Ap],
-            channels: 1,
-            ..Default::default()
-        };
-        assert_eq!(
-            check(&p, &ok),
-            ComboVerdict::Fits {
-                combination: Some(0)
-            }
-        );
-        let three_aps = ComboRequest {
-            ifaces: vec![IfType::Ap, IfType::Ap, IfType::Ap],
-            channels: 1,
-            ..Default::default()
-        };
+        let ok =
+            ComboRequest { ifaces: vec![IfType::Station, IfType::Ap, IfType::Ap], channels: 1, ..Default::default() };
+        assert_eq!(check(&p, &ok), ComboVerdict::Fits { combination: Some(0) });
+        let three_aps =
+            ComboRequest { ifaces: vec![IfType::Ap, IfType::Ap, IfType::Ap], channels: 1, ..Default::default() };
         let v = check(&p, &three_aps);
         assert!(!v.fits(), "{v:?}");
         // AP and mesh share one limit of 2: two APs and a mesh do not fit
-        let shared = ComboRequest {
-            ifaces: vec![IfType::Ap, IfType::Ap, IfType::MeshPoint],
-            channels: 1,
-            ..Default::default()
-        };
+        let shared =
+            ComboRequest { ifaces: vec![IfType::Ap, IfType::Ap, IfType::MeshPoint], channels: 1, ..Default::default() };
         assert!(!check(&p, &shared).fits());
-        let two_channels = ComboRequest {
-            ifaces: vec![IfType::Station, IfType::Ap],
-            channels: 2,
-            ..Default::default()
-        };
+        let two_channels =
+            ComboRequest { ifaces: vec![IfType::Station, IfType::Ap], channels: 2, ..Default::default() };
         assert!(!check(&p, &two_channels).fits());
     }
 
     #[test]
     fn type_outside_every_limit() {
         let p = small_phy();
-        let r = ComboRequest {
-            ifaces: vec![IfType::Adhoc, IfType::Station],
-            channels: 1,
-            ..Default::default()
-        };
+        let r = ComboRequest { ifaces: vec![IfType::Adhoc, IfType::Station], channels: 1, ..Default::default() };
         match check(&p, &r) {
             ComboVerdict::DoesNotFit { reasons } => {
                 assert!(reasons[0].contains("IBSS"), "{reasons:?}")
@@ -399,23 +310,14 @@ mod tests {
         };
         // no beacon_int_min_gcd: intervals must be equal
         assert!(!check(&p, &r).fits());
-        let r2 = ComboRequest {
-            beacon_intervals: vec![100, 100],
-            ..r.clone()
-        };
+        let r2 = ComboRequest { beacon_intervals: vec![100, 100], ..r.clone() };
         assert!(check(&p, &r2).fits());
-        let r3 = ComboRequest {
-            radar_widths: vec![ChanWidth::W320],
-            ..r2
-        };
+        let r3 = ComboRequest { radar_widths: vec![ChanWidth::W320], ..r2 };
         assert!(!check(&p, &r3).fits());
         let mut gcd_phy = hwsim_phy();
         gcd_phy.combinations[0].beacon_int_min_gcd = Some(100);
         assert!(check(&gcd_phy, &r).fits());
-        let r4 = ComboRequest {
-            beacon_intervals: vec![100, 150],
-            ..r
-        };
+        let r4 = ComboRequest { beacon_intervals: vec![100, 150], ..r };
         assert!(!check(&gcd_phy, &r4).fits());
     }
 

@@ -8,9 +8,8 @@
 //! [`merge`] puts them back together.
 
 use axross_wifi_core::caps::{
-    Band, BandId, ChanWidth, Channel, Cipher, DfsRegion, DfsState, Features, HtCaps, IfType,
-    IfaceCombination, IfaceLimit, IftypeData, MbssidConfig, NetIf, Phy, RegDomain, RegRule,
-    VhtCaps, channel_number,
+    Band, BandId, ChanWidth, Channel, Cipher, DfsRegion, DfsState, Features, HtCaps, IfType, IfaceCombination,
+    IfaceLimit, IftypeData, MbssidConfig, NetIf, Phy, RegDomain, RegRule, VhtCaps, channel_number,
 };
 
 use crate::Error;
@@ -34,13 +33,7 @@ impl Nl80211 {
 
     /// A request message for `cmd` with the given attributes.
     pub fn request(&self, cmd: u16, flags: u16, attrs: &[u8]) -> Vec<u8> {
-        msg::build(
-            self.family,
-            NLM_F_REQUEST | flags,
-            0,
-            0,
-            &msg::genl_payload(cmd as u8, 0, attrs),
-        )
+        msg::build(self.family, NLM_F_REQUEST | flags, 0, 0, &msg::genl_payload(cmd as u8, 0, attrs))
     }
 
     fn dump(&self, t: &mut dyn Transport, cmd: u16, attrs: &[u8]) -> Result<Vec<RawMsg>, Error> {
@@ -107,11 +100,7 @@ impl Nl80211 {
     }
 
     /// The global regulatory domain, or a self-managed radio's own.
-    pub fn regulatory(
-        &self,
-        t: &mut dyn Transport,
-        wiphy: Option<u32>,
-    ) -> Result<Option<RegDomain>, Error> {
+    pub fn regulatory(&self, t: &mut dyn Transport, wiphy: Option<u32>) -> Result<Option<RegDomain>, Error> {
         let mut w = AttrWriter::new();
         if let Some(i) = wiphy {
             w.u32(c::ATTR_WIPHY, i);
@@ -155,20 +144,12 @@ fn mac_string(b: &[u8]) -> Option<String> {
     if b.len() != 6 {
         return None;
     }
-    Some(
-        b.iter()
-            .map(|x| format!("{x:02x}"))
-            .collect::<Vec<_>>()
-            .join(":"),
-    )
+    Some(b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(":"))
 }
 
 fn named_flags(bits: u32, table: &[(u32, &str)]) -> Vec<String> {
-    let mut v: Vec<String> = table
-        .iter()
-        .filter(|(b, _)| *b != 0 && bits & b == *b)
-        .map(|(_, n)| n.to_string())
-        .collect();
+    let mut v: Vec<String> =
+        table.iter().filter(|(b, _)| *b != 0 && bits & b == *b).map(|(_, n)| n.to_string()).collect();
     let known: u32 = table.iter().fold(0, |a, (b, _)| a | b);
     for i in 0..32 {
         if bits & (1 << i) != 0 && known & (1 << i) == 0 {
@@ -220,18 +201,11 @@ pub fn parse_wiphy(attrs: &[u8]) -> Result<PhyPart, Error> {
             c::ATTR_WIPHY_BANDS => {
                 for b in a.nested() {
                     let b = b?;
-                    phy.bands
-                        .push(parse_band(BandId::from_nl(b.kind as u32), &b)?);
+                    phy.bands.push(parse_band(BandId::from_nl(b.kind as u32), &b)?);
                 }
             }
             c::ATTR_CIPHER_SUITES => {
-                phy.ciphers = a
-                    .payload
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|ch| Cipher(u32::from_ne_bytes(*ch)))
-                    .collect();
+                phy.ciphers = a.payload.as_chunks::<4>().0.iter().map(|ch| Cipher(u32::from_ne_bytes(*ch))).collect();
                 part.has_ciphers = true;
             }
             c::ATTR_MAX_NUM_SCAN_SSIDS => phy.max_scan_ssids = Some(a.uint()?),
@@ -273,10 +247,7 @@ pub fn parse_wiphy(attrs: &[u8]) -> Result<PhyPart, Error> {
                 part.has_commands = true;
             }
             c::ATTR_MBSSID_CONFIG => {
-                let mut m = MbssidConfig {
-                    max_interfaces: None,
-                    max_ema_profile_periodicity: None,
-                };
+                let mut m = MbssidConfig { max_interfaces: None, max_ema_profile_periodicity: None };
                 for x in a.nested() {
                     let x = x?;
                     match x.kind {
@@ -293,9 +264,7 @@ pub fn parse_wiphy(attrs: &[u8]) -> Result<PhyPart, Error> {
         }
     }
     if !have_index {
-        return Err(Error::Malformed(
-            "wiphy message without NL80211_ATTR_WIPHY".into(),
-        ));
+        return Err(Error::Malformed("wiphy message without NL80211_ATTR_WIPHY".into()));
     }
     if !have_name {
         phy.name = String::new();
@@ -320,10 +289,7 @@ fn parse_combination(a: &Attr<'_>) -> Result<IfaceCombination, Error> {
             c::IFACE_COMB_LIMITS => {
                 for l in x.nested() {
                     let l = l?;
-                    let mut limit = IfaceLimit {
-                        max: 0,
-                        types: Vec::new(),
-                    };
+                    let mut limit = IfaceLimit { max: 0, types: Vec::new() };
                     for y in l.nested() {
                         let y = y?;
                         match y.kind {
@@ -338,12 +304,8 @@ fn parse_combination(a: &Attr<'_>) -> Result<IfaceCombination, Error> {
             c::IFACE_COMB_MAXNUM => comb.max_interfaces = x.uint()?,
             c::IFACE_COMB_STA_AP_BI_MATCH => comb.sta_ap_bi_match = true,
             c::IFACE_COMB_NUM_CHANNELS => comb.num_channels = x.uint()?,
-            c::IFACE_COMB_RADAR_DETECT_WIDTHS => {
-                comb.radar_detect_widths = ChanWidth::from_bitmap(x.uint()?)
-            }
-            c::IFACE_COMB_RADAR_DETECT_REGIONS => {
-                comb.radar_detect_regions = DfsRegion::from_bitmap(x.uint()?)
-            }
+            c::IFACE_COMB_RADAR_DETECT_WIDTHS => comb.radar_detect_widths = ChanWidth::from_bitmap(x.uint()?),
+            c::IFACE_COMB_RADAR_DETECT_REGIONS => comb.radar_detect_regions = DfsRegion::from_bitmap(x.uint()?),
             c::IFACE_COMB_BI_MIN_GCD => comb.beacon_int_min_gcd = Some(x.uint()?),
             _ => {}
         }
@@ -382,21 +344,13 @@ fn parse_band(id: BandId, a: &Attr<'_>) -> Result<Band, Error> {
             c::BAND_ATTR_IFTYPE_DATA => {
                 for d in x.nested() {
                     let d = d?;
-                    let mut data = IftypeData {
-                        iftypes: Vec::new(),
-                        he_phy: None,
-                        eht_phy: None,
-                    };
+                    let mut data = IftypeData { iftypes: Vec::new(), he_phy: None, eht_phy: None };
                     for y in d.nested() {
                         let y = y?;
                         match y.kind {
                             c::BAND_IFTYPE_ATTR_IFTYPES => data.iftypes = flag_list(&y)?,
-                            c::BAND_IFTYPE_ATTR_HE_CAP_PHY => {
-                                data.he_phy = Some(y.payload.to_vec())
-                            }
-                            c::BAND_IFTYPE_ATTR_EHT_CAP_PHY => {
-                                data.eht_phy = Some(y.payload.to_vec())
-                            }
+                            c::BAND_IFTYPE_ATTR_HE_CAP_PHY => data.he_phy = Some(y.payload.to_vec()),
+                            c::BAND_IFTYPE_ATTR_EHT_CAP_PHY => data.eht_phy = Some(y.payload.to_vec()),
                             _ => {}
                         }
                     }
@@ -433,9 +387,7 @@ fn parse_channel(band: BandId, a: &Attr<'_>) -> Result<Channel, Error> {
         }
     }
     if ch.freq_mhz == 0 {
-        return Err(Error::Malformed(
-            "channel without NL80211_FREQUENCY_ATTR_FREQ".into(),
-        ));
+        return Err(Error::Malformed("channel without NL80211_FREQUENCY_ATTR_FREQ".into()));
     }
     ch.number = channel_number(band, ch.freq_mhz);
     Ok(ch)
@@ -511,10 +463,7 @@ pub fn merge(parts: Vec<PhyPart>) -> Vec<Phy> {
             b.rates.sort_unstable();
             b.rates.dedup();
         }
-        p.features = Features {
-            flags: p.features.flags.clone(),
-            ext: p.features.ext.clone(),
-        };
+        p.features = Features { flags: p.features.flags.clone(), ext: p.features.ext.clone() };
     }
     out.sort_by_key(|p| p.index);
     out
@@ -549,18 +498,7 @@ pub fn parse_interface(attrs: &[u8]) -> Result<Option<(u32, NetIf)>, Error> {
     let (Some(wiphy), Some(ifindex), Some(name)) = (wiphy, ifindex, name) else {
         return Ok(None);
     };
-    Ok(Some((
-        wiphy,
-        NetIf {
-            ifindex,
-            name,
-            iftype,
-            mac,
-            freq_mhz: freq,
-            width,
-            ssid,
-        },
-    )))
+    Ok(Some((wiphy, NetIf { ifindex, name, iftype, mac, freq_mhz: freq, width, ssid })))
 }
 
 /// An SSID for display: UTF-8 text without control characters, else hex.
@@ -593,9 +531,7 @@ fn parse_reg(attrs: &[u8]) -> Result<Option<RegDomain>, Error> {
                     for x in r?.nested() {
                         let x = x?;
                         match x.kind {
-                            c::ATTR_REG_RULE_FLAGS => {
-                                rule.flags = named_flags(x.u32()?, c::REG_RULE_FLAG_NAMES)
-                            }
+                            c::ATTR_REG_RULE_FLAGS => rule.flags = named_flags(x.u32()?, c::REG_RULE_FLAG_NAMES),
                             c::ATTR_FREQ_RANGE_START => rule.start_khz = x.u32()?,
                             c::ATTR_FREQ_RANGE_END => rule.end_khz = x.u32()?,
                             c::ATTR_FREQ_RANGE_MAX_BW => rule.max_bw_khz = x.u32()?,
@@ -610,9 +546,5 @@ fn parse_reg(attrs: &[u8]) -> Result<Option<RegDomain>, Error> {
             _ => {}
         }
     }
-    Ok(alpha2.map(|alpha2| RegDomain {
-        alpha2,
-        dfs_region: region,
-        rules,
-    }))
+    Ok(alpha2.map(|alpha2| RegDomain { alpha2, dfs_region: region, rules }))
 }

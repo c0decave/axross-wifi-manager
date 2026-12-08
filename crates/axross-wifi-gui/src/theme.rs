@@ -7,10 +7,7 @@
 //! Fonts: egui's bundled ones (as the other axross apps): proportional for what a
 //! person reads, monospace for what the radio reports.
 
-use egui::{
-    Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, Style, TextStyle, Vec2,
-    Visuals,
-};
+use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, Style, TextStyle, Vec2, Visuals};
 
 /// The colour tokens of one mode.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,19 +84,11 @@ pub const CONTROL_H: f32 = 36.0;
 
 /// The palette of the style in use.
 pub fn of(ui: &egui::Ui) -> &'static Palette {
-    if ui.visuals().dark_mode {
-        &DARK
-    } else {
-        &LIGHT
-    }
+    if ui.visuals().dark_mode { &DARK } else { &LIGHT }
 }
 
 pub fn of_ctx(ctx: &egui::Context) -> &'static Palette {
-    if ctx.global_style().visuals.dark_mode {
-        &DARK
-    } else {
-        &LIGHT
-    }
+    if ctx.global_style().visuals.dark_mode { &DARK } else { &LIGHT }
 }
 
 pub fn section() -> TextStyle {
@@ -120,11 +109,7 @@ fn widget(bg: Color32, stroke: Stroke, fg: Color32, v: &mut egui::style::WidgetV
 }
 
 pub fn visuals(p: &Palette, dark: bool) -> Visuals {
-    let mut v = if dark {
-        Visuals::dark()
-    } else {
-        Visuals::light()
-    };
+    let mut v = if dark { Visuals::dark() } else { Visuals::light() };
     v.override_text_color = None;
     v.panel_fill = p.paper;
     v.window_fill = p.paper2;
@@ -144,46 +129,18 @@ pub fn visuals(p: &Palette, dark: bool) -> Visuals {
     v.selection.stroke = Stroke::new(1.0, p.accent);
     v.text_cursor.stroke = Stroke::new(2.0, p.accent);
     v.striped = false;
-    widget(
-        p.paper2,
-        Stroke::new(1.0, p.rule),
-        p.ink,
-        &mut v.widgets.noninteractive,
-    );
-    widget(
-        p.paper2,
-        Stroke::new(1.0, p.rule2),
-        p.ink,
-        &mut v.widgets.inactive,
-    );
-    widget(
-        p.paper,
-        Stroke::new(1.0, p.rule2),
-        p.ink,
-        &mut v.widgets.hovered,
-    );
+    widget(p.paper2, Stroke::new(1.0, p.rule), p.ink, &mut v.widgets.noninteractive);
+    widget(p.paper2, Stroke::new(1.0, p.rule2), p.ink, &mut v.widgets.inactive);
+    widget(p.paper, Stroke::new(1.0, p.rule2), p.ink, &mut v.widgets.hovered);
     // keyboard focus draws with the "active" visuals: a 2 px amber ring
-    widget(
-        p.paper3,
-        Stroke::new(2.0, p.accent),
-        p.ink,
-        &mut v.widgets.active,
-    );
-    widget(
-        p.paper3,
-        Stroke::new(1.0, p.rule2),
-        p.ink,
-        &mut v.widgets.open,
-    );
+    widget(p.paper3, Stroke::new(2.0, p.accent), p.ink, &mut v.widgets.active);
+    widget(p.paper3, Stroke::new(1.0, p.rule2), p.ink, &mut v.widgets.open);
     v
 }
 
 pub fn style(dark: bool) -> Style {
     let p = if dark { &DARK } else { &LIGHT };
-    let mut s = Style {
-        visuals: visuals(p, dark),
-        ..Style::default()
-    };
+    let mut s = Style { visuals: visuals(p, dark), ..Style::default() };
     use FontFamily::{Monospace, Proportional};
     s.text_styles = [
         (TextStyle::Small, FontId::new(12.0, Proportional)),
@@ -207,11 +164,7 @@ pub fn style(dark: bool) -> Style {
 pub fn apply(ctx: &egui::Context, dark: bool) {
     ctx.set_style_of(egui::Theme::Dark, style(true));
     ctx.set_style_of(egui::Theme::Light, style(false));
-    ctx.set_theme(if dark {
-        egui::Theme::Dark
-    } else {
-        egui::Theme::Light
-    });
+    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
 }
 
 /// A small label chip.
@@ -220,9 +173,7 @@ pub fn chip(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Re
         .fill(bg)
         .corner_radius(CornerRadius::same(RADIUS_CHIP))
         .inner_margin(Margin::symmetric(8, 2))
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).color(fg).small())
-        })
+        .show(ui, |ui| ui.label(egui::RichText::new(text).color(fg).small()))
         .response
 }
 
@@ -233,11 +184,7 @@ mod tests {
     fn lum(c: Color32) -> f64 {
         let f = |v: u8| {
             let s = v as f64 / 255.0;
-            if s <= 0.04045 {
-                s / 12.92
-            } else {
-                ((s + 0.055) / 1.055).powf(2.4)
-            }
+            if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
         };
         0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
     }

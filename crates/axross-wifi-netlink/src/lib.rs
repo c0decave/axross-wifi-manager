@@ -29,7 +29,10 @@ pub enum Error {
         source: std::io::Error,
     },
     /// The kernel refused: errno (positive) and its extended-ack text.
-    Kernel { errno: i32, message: Option<String> },
+    Kernel {
+        errno: i32,
+        message: Option<String>,
+    },
     /// The answer did not parse.
     Malformed(String),
     /// No answer within the time budget.
@@ -40,10 +43,7 @@ pub enum Error {
 
 impl Error {
     pub(crate) fn io(what: &str) -> Error {
-        Error::Io {
-            what: what.into(),
-            source: std::io::Error::last_os_error(),
-        }
+        Error::Io { what: what.into(), source: std::io::Error::last_os_error() }
     }
 }
 
@@ -77,9 +77,7 @@ pub fn system_caps(t: &mut dyn Transport, sysfs_root: Option<&Path>) -> Result<S
             return Ok(SystemCaps {
                 phys: Vec::new(),
                 regulatory: None,
-                notes: vec![
-                    "the kernel has no nl80211 (cfg80211 not loaded): no Wi-Fi radios".into(),
-                ],
+                notes: vec!["the kernel has no nl80211 (cfg80211 not loaded): no Wi-Fi radios".into()],
             });
         }
         Err(e) => return Err(e),
@@ -115,9 +113,5 @@ pub fn system_caps(t: &mut dyn Transport, sysfs_root: Option<&Path>) -> Result<S
             p.device = sysfs::device_info(root, &p.name);
         }
     }
-    Ok(SystemCaps {
-        phys,
-        regulatory,
-        notes,
-    })
+    Ok(SystemCaps { phys, regulatory, notes })
 }

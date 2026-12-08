@@ -85,10 +85,7 @@ impl IfType {
 
     /// Every type a bitmap (bit n = nl80211 type n) names, in order.
     pub fn from_bitmap(bits: u32) -> Vec<IfType> {
-        (0..32)
-            .filter(|b| bits & (1 << b) != 0)
-            .map(IfType::from_nl)
-            .collect()
+        (0..32).filter(|b| bits & (1 << b) != 0).map(IfType::from_nl).collect()
     }
 }
 
@@ -220,10 +217,7 @@ impl ChanWidth {
     }
 
     pub fn from_bitmap(bits: u32) -> Vec<ChanWidth> {
-        (0..32)
-            .filter(|b| bits & (1 << b) != 0)
-            .map(ChanWidth::from_nl)
-            .collect()
+        (0..32).filter(|b| bits & (1 << b) != 0).map(ChanWidth::from_nl).collect()
     }
 }
 
@@ -262,10 +256,7 @@ impl DfsRegion {
     /// The regions of a bitmap (bit n = region n), as in
     /// `NL80211_IFACE_COMB_RADAR_DETECT_REGIONS`.
     pub fn from_bitmap(bits: u32) -> Vec<DfsRegion> {
-        (0..32)
-            .filter(|b| bits & (1 << b) != 0)
-            .map(DfsRegion::from_nl)
-            .collect()
+        (0..32).filter(|b| bits & (1 << b) != 0).map(DfsRegion::from_nl).collect()
     }
 }
 
@@ -301,26 +292,16 @@ impl Cipher {
             Cipher::BIP_GMAC_256 => "BIP-GMAC-256".into(),
             Cipher::BIP_CMAC_256 => "BIP-CMAC-256".into(),
             Cipher(0x0014_7201) => "SMS4 (WAPI)".into(),
-            Cipher(v) => format!(
-                "{:02X}-{:02X}-{:02X}:{}",
-                (v >> 24) & 0xff,
-                (v >> 16) & 0xff,
-                (v >> 8) & 0xff,
-                v & 0xff
-            ),
+            Cipher(v) => {
+                format!("{:02X}-{:02X}-{:02X}:{}", (v >> 24) & 0xff, (v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff)
+            }
         }
     }
 
     /// A group management cipher (BIP): the driver can protect management
     /// frames (802.11w, needed for WPA3 and OWE).
     pub fn is_bip(self) -> bool {
-        matches!(
-            self,
-            Cipher::BIP_CMAC_128
-                | Cipher::BIP_CMAC_256
-                | Cipher::BIP_GMAC_128
-                | Cipher::BIP_GMAC_256
-        )
+        matches!(self, Cipher::BIP_CMAC_128 | Cipher::BIP_CMAC_256 | Cipher::BIP_GMAC_128 | Cipher::BIP_GMAC_256)
     }
 }
 
@@ -423,9 +404,7 @@ pub struct HtCaps {
 
 impl HtCaps {
     pub fn new(capa: u16, mcs_set: Option<&[u8]>) -> HtCaps {
-        let rx_streams = mcs_set
-            .map(|m| m.iter().take(4).filter(|b| **b != 0).count() as u8)
-            .unwrap_or(0);
+        let rx_streams = mcs_set.map(|m| m.iter().take(4).filter(|b| **b != 0).count() as u8).unwrap_or(0);
         HtCaps {
             capa,
             ldpc: capa & 0x0001 != 0,
@@ -520,10 +499,7 @@ impl IftypeData {
     /// EHT 320 MHz in 6 GHz (EHT PHY capabilities, byte 0, bit 1; IEEE
     /// 802.11be).
     pub fn eht_320(&self) -> bool {
-        self.eht_phy
-            .as_ref()
-            .and_then(|p| p.first())
-            .is_some_and(|b| b & 0x02 != 0)
+        self.eht_phy.as_ref().and_then(|p| p.first()).is_some_and(|b| b & 0x02 != 0)
     }
 }
 
@@ -543,14 +519,7 @@ pub struct Band {
 
 impl Band {
     pub fn new(band: BandId) -> Band {
-        Band {
-            band,
-            channels: Vec::new(),
-            rates: Vec::new(),
-            ht: None,
-            vht: None,
-            iftype_data: Vec::new(),
-        }
+        Band { band, channels: Vec::new(), rates: Vec::new(), ht: None, vht: None, iftype_data: Vec::new() }
     }
 
     pub fn he(&self) -> bool {
@@ -768,13 +737,7 @@ impl Phy {
             self.combinations
                 .iter()
                 .map(|c| {
-                    let per_limit = c
-                        .limits
-                        .iter()
-                        .filter(|l| l.types.contains(&t))
-                        .map(|l| l.max)
-                        .min()
-                        .unwrap_or(0);
+                    let per_limit = c.limits.iter().filter(|l| l.types.contains(&t)).map(|l| l.max).min().unwrap_or(0);
                     per_limit.min(c.max_interfaces)
                 })
                 .max()
@@ -852,28 +815,15 @@ impl Assessment {
         let ccmp = p.has_cipher(Cipher::CCMP);
         let bip = p.ciphers.iter().any(|c| c.is_bip());
         let mac80211_sme = !p.device_ap_sme;
-        let wpa2_psk = if ccmp {
-            Support::Yes
-        } else {
-            Support::No("no CCMP-128 cipher".into())
-        };
-        let pmf = if bip {
-            Support::Yes
-        } else {
-            Support::No("no BIP cipher (management frame protection)".into())
-        };
-        let sae_flag = p.features.has("sae")
-            || p.features.has("sae-offload-ap")
-            || p.features.has("sae-offload");
+        let wpa2_psk = if ccmp { Support::Yes } else { Support::No("no CCMP-128 cipher".into()) };
+        let pmf = if bip { Support::Yes } else { Support::No("no BIP cipher (management frame protection)".into()) };
+        let sae_flag = p.features.has("sae") || p.features.has("sae-offload-ap") || p.features.has("sae-offload");
         let wpa3_sae = match (ccmp, bip, sae_flag) {
             (false, _, _) => Support::No("no CCMP-128 cipher".into()),
-            (_, false, _) => {
-                Support::No("WPA3 needs management frame protection (no BIP cipher)".into())
-            }
+            (_, false, _) => Support::No("WPA3 needs management frame protection (no BIP cipher)".into()),
             (true, true, true) => Support::Yes,
             (true, true, false) if mac80211_sme => Support::Likely(
-                "SAE runs in hostapd/wpa_supplicant; the driver does not set the SAE feature flag"
-                    .into(),
+                "SAE runs in hostapd/wpa_supplicant; the driver does not set the SAE feature flag".into(),
             ),
             _ => Support::No("hardware SME without SAE support".into()),
         };
@@ -881,9 +831,7 @@ impl Assessment {
             (true, true) if mac80211_sme || p.features.has("owe-offload-ap") => Support::Yes,
             (true, true) => Support::Likely("hardware SME: OWE depends on the firmware".into()),
             (false, _) => Support::No("no CCMP-128 cipher".into()),
-            (_, false) => {
-                Support::No("OWE needs management frame protection (no BIP cipher)".into())
-            }
+            (_, false) => Support::No("OWE needs management frame protection (no BIP cipher)".into()),
         };
         let enterprise = if ccmp {
             if mac80211_sme {
@@ -895,39 +843,32 @@ impl Assessment {
             Support::No("no CCMP-128 cipher".into())
         };
         let wep = if p.has_cipher(Cipher::WEP40) || p.has_cipher(Cipher::WEP104) {
-            Support::Likely("WEP is broken; offered only with a warning, and hostapd must be built with CONFIG_WEP".into())
+            Support::Likely(
+                "WEP is broken; offered only with a warning, and hostapd must be built with CONFIG_WEP".into(),
+            )
         } else {
             Support::No("no WEP cipher".into())
         };
-        let any_radar = p
-            .bands
-            .iter()
-            .flat_map(|b| &b.channels)
-            .any(|c| c.radar && !c.disabled);
+        let any_radar = p.bands.iter().flat_map(|b| &b.channels).any(|c| c.radar && !c.disabled);
         let dfs = if !any_radar {
             Support::No("no radar channels in the current regulatory domain".into())
-        } else if p
-            .combinations
-            .iter()
-            .any(|c| !c.radar_detect_widths.is_empty())
+        } else if p.combinations.iter().any(|c| !c.radar_detect_widths.is_empty())
             || p.combinations.is_empty()
             || p.features.has("dfs-offload")
         {
-            Support::Likely(
-                "radar channels need a channel availability check (CAC) before an AP starts".into(),
-            )
+            Support::Likely("radar channels need a channel availability check (CAC) before an AP starts".into())
         } else {
             Support::No("no interface combination allows radar detection".into())
         };
         let ap_and_station = if !p.supports(IfType::Ap) || !p.supports(IfType::Station) {
             Support::No("needs both AP and station types".into())
-        } else if p.combinations.iter().any(|c| {
-            c.max_interfaces >= 2 && fits(c, &[IfType::Ap, IfType::Station], &p.software_iftypes)
-        }) {
+        } else if p
+            .combinations
+            .iter()
+            .any(|c| c.max_interfaces >= 2 && fits(c, &[IfType::Ap, IfType::Station], &p.software_iftypes))
+        {
             if p.combinations.iter().all(|c| c.num_channels <= 1) {
-                Support::Likely(
-                    "both must share one channel: the AP follows the uplink's channel".into(),
-                )
+                Support::Likely("both must share one channel: the AP follows the uplink's channel".into())
             } else {
                 Support::Yes
             }
@@ -935,18 +876,10 @@ impl Assessment {
             Support::No("no interface combination has an AP and a station together".into())
         };
         Assessment {
-            ap: if max_ap > 1 && p.supports(IfType::Ap) {
-                Support::Yes
-            } else {
-                ap
-            },
+            ap: if max_ap > 1 && p.supports(IfType::Ap) { Support::Yes } else { ap },
             max_ap: if p.supports(IfType::Ap) { max_ap } else { 0 },
             station: role(IfType::Station),
-            max_station: if p.supports(IfType::Station) {
-                max_station
-            } else {
-                0
-            },
+            max_station: if p.supports(IfType::Station) { max_station } else { 0 },
             mesh: role(IfType::MeshPoint),
             ibss: role(IfType::Adhoc),
             monitor: role(IfType::Monitor),
@@ -1046,10 +979,7 @@ mod tests {
 
     #[test]
     fn ht_vht_decoding() {
-        let ht = HtCaps::new(
-            0x0062,
-            Some(&[0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-        );
+        let ht = HtCaps::new(0x0062, Some(&[0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
         assert!(ht.ht40 && ht.sgi20 && ht.sgi40 && !ht.ldpc);
         assert_eq!(ht.rx_streams, 2);
         // 2 streams MCS 0-9 (0b10), the rest not supported (0b11): 0xfffa
@@ -1060,13 +990,7 @@ mod tests {
 
     #[test]
     fn iftype_bitmap() {
-        assert_eq!(
-            IfType::from_bitmap(0b1100),
-            vec![IfType::Station, IfType::Ap]
-        );
-        assert_eq!(
-            IfType::from_nl(IfType::MeshPoint.to_nl()),
-            IfType::MeshPoint
-        );
+        assert_eq!(IfType::from_bitmap(0b1100), vec![IfType::Station, IfType::Ap]);
+        assert_eq!(IfType::from_nl(IfType::MeshPoint.to_nl()), IfType::MeshPoint);
     }
 }

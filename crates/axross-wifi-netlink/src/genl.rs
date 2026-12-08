@@ -14,13 +14,7 @@ pub const CTRL_ATTR_FAMILY_NAME: u16 = 2;
 pub fn family_request(name: &str) -> Vec<u8> {
     let mut w = AttrWriter::new();
     w.string(CTRL_ATTR_FAMILY_NAME, name);
-    msg::build(
-        GENL_ID_CTRL,
-        NLM_F_REQUEST | NLM_F_ACK,
-        0,
-        0,
-        &msg::genl_payload(CTRL_CMD_GETFAMILY, 1, w.as_slice()),
-    )
+    msg::build(GENL_ID_CTRL, NLM_F_REQUEST | NLM_F_ACK, 0, 0, &msg::genl_payload(CTRL_CMD_GETFAMILY, 1, w.as_slice()))
 }
 
 /// The id of a generic netlink family; [`Error::Kernel`] with `ENOENT` when
@@ -35,7 +29,5 @@ pub fn family_id(t: &mut dyn Transport, name: &str) -> Result<u16, Error> {
             }
         }
     }
-    Err(Error::Malformed(format!(
-        "no id for the generic netlink family {name}"
-    )))
+    Err(Error::Malformed(format!("no id for the generic netlink family {name}")))
 }

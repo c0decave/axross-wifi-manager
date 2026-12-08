@@ -1,0 +1,47 @@
+{
+ "name": "toml_writer",
+ "versions": {
+  "1.1.3+spec-1.1.0": {
+   "accepted_findings": [],
+   "archive": {
+    "build_scripts": {},
+    "files": 13,
+    "links": "",
+    "manifest": "c78d2a14a6bde161b8e5ee8cf14676f198b25125b53b5ee321bbae9aeccd2c0d",
+    "native": {},
+    "native_profiles": {},
+    "native_sources": {},
+    "proc_macro": false,
+    "sha256": "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770",
+    "vcs": {
+     "git": {
+      "sha1": "f72038c2508112dfaaedb227a511f91bf9b2015c"
+     },
+     "path_in_vcs": "crates/toml_writer"
+    }
+   },
+   "crates_io": {
+    "checksum": "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770",
+    "crate_size": 19114,
+    "created_at": "2026-10-08T00:54:04.845560Z",
+    "description": "A low-level interface for writing out TOML\n",
+    "license": "MIT OR Apache-2.0",
+    "published_by": "epage",
+    "repository": "https://github.com/toml-rs/toml",
+    "rust_version": "1.85"
+   },
+   "name": "toml_writer",
+   "reviewed": {
+    "by": "claude",
+    "date": "2026-12-08",
+    "note": "Read in full: 6 source files (1134 lines), #![forbid(unsafe_code)], no dependencies, no build script or proc macro, no fs/net/process/env use; writes TOML text into a String. Published by epage (toml-rs maintainer), the writer half of toml 1.1.8 (display feature, needed to save profiles)."
+   },
+   "scans": {
+    "capa": {},
+    "keys": [],
+    "yara": []
+   },
+   "version": "1.1.3+spec-1.1.0"
+  }
+ }
+}

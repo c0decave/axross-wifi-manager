@@ -42,27 +42,17 @@ fn ack() -> String {
 }
 
 fn done() -> String {
-    msg::to_hex(&msg::build(
-        NLMSG_DONE,
-        NLM_F_MULTI,
-        0,
-        0,
-        &0i32.to_ne_bytes(),
-    ))
+    msg::to_hex(&msg::build(NLMSG_DONE, NLM_F_MULTI, 0, 0, &0i32.to_ne_bytes()))
 }
 
 fn head(w: &mut AttrWriter, idx: u32) {
-    w.u32(c::ATTR_WIPHY, idx)
-        .string(c::ATTR_WIPHY_NAME, &format!("phy{idx}"))
-        .u32(c::ATTR_GENERATION, 1);
+    w.u32(c::ATTR_WIPHY, idx).string(c::ATTR_WIPHY_NAME, &format!("phy{idx}")).u32(c::ATTR_GENERATION, 1);
 }
 
-const CH_2G: [u32; 14] = [
-    2412, 2417, 2422, 2427, 2432, 2437, 2442, 2447, 2452, 2457, 2462, 2467, 2472, 2484,
-];
+const CH_2G: [u32; 14] = [2412, 2417, 2422, 2427, 2432, 2437, 2442, 2447, 2452, 2457, 2462, 2467, 2472, 2484];
 const CH_5G: [u32; 32] = [
-    5180, 5200, 5220, 5240, 5260, 5280, 5300, 5320, 5500, 5520, 5540, 5560, 5580, 5600, 5620, 5640,
-    5660, 5680, 5700, 5745, 5765, 5785, 5805, 5825, 5845, 5855, 5860, 5865, 5870, 5875, 5880, 5885,
+    5180, 5200, 5220, 5240, 5260, 5280, 5300, 5320, 5500, 5520, 5540, 5560, 5580, 5600, 5620, 5640, 5660, 5680, 5700,
+    5745, 5765, 5785, 5805, 5825, 5845, 5855, 5860, 5865, 5870, 5875, 5880, 5885,
 ];
 
 fn iftypes(w: &mut AttrWriter, kind: u16, types: &[IfType]) {
@@ -92,22 +82,17 @@ fn band(w: &mut AttrWriter, band: u16, freqs: &[u32], caps: bool, vht: bool) {
     w.nested(c::ATTR_WIPHY_BANDS, |bands| {
         bands.nested(band, |b| {
             if caps {
-                b.bytes(c::BAND_ATTR_HT_MCS_SET, &ht_mcs())
-                    .u16(c::BAND_ATTR_HT_CAPA, HT_CAPA);
+                b.bytes(c::BAND_ATTR_HT_MCS_SET, &ht_mcs()).u16(c::BAND_ATTR_HT_CAPA, HT_CAPA);
                 if vht {
                     let map = 0xaaaau16.to_le_bytes();
-                    b.bytes(
-                        c::BAND_ATTR_VHT_MCS_SET,
-                        &[map[0], map[1], 0, 0, map[0], map[1], 0, 0],
-                    )
-                    .u32(c::BAND_ATTR_VHT_CAPA, VHT_CAPA);
+                    b.bytes(c::BAND_ATTR_VHT_MCS_SET, &[map[0], map[1], 0, 0, map[0], map[1], 0, 0])
+                        .u32(c::BAND_ATTR_VHT_CAPA, VHT_CAPA);
                 }
             }
             b.nested(c::BAND_ATTR_FREQS, |fs| {
                 for (i, f) in freqs.iter().enumerate() {
                     fs.nested(i as u16, |ch| {
-                        ch.u32(c::FREQUENCY_ATTR_FREQ, *f)
-                            .u32(c::FREQUENCY_ATTR_MAX_TX_POWER, 2000);
+                        ch.u32(c::FREQUENCY_ATTR_FREQ, *f).u32(c::FREQUENCY_ATTR_MAX_TX_POWER, 2000);
                     });
                 }
             });
@@ -182,15 +167,7 @@ fn wiphy_messages(idx: u32) -> Vec<String> {
     let mut m = AttrWriter::new();
     head(&mut m, idx);
     m.nested(c::ATTR_SUPPORTED_COMMANDS, |n| {
-        for (i, cmd) in [
-            c::CMD_NEW_INTERFACE,
-            c::CMD_START_AP,
-            c::CMD_JOIN_MESH,
-            c::CMD_JOIN_IBSS,
-        ]
-        .iter()
-        .enumerate()
-        {
+        for (i, cmd) in [c::CMD_NEW_INTERFACE, c::CMD_START_AP, c::CMD_JOIN_MESH, c::CMD_JOIN_IBSS].iter().enumerate() {
             n.u32(i as u16 + 1, *cmd as u32);
         }
     });
@@ -198,11 +175,7 @@ fn wiphy_messages(idx: u32) -> Vec<String> {
 
     let mut m = AttrWriter::new();
     head(&mut m, idx);
-    iftypes(
-        &mut m,
-        c::ATTR_SOFTWARE_IFTYPES,
-        &[IfType::ApVlan, IfType::Monitor],
-    );
+    iftypes(&mut m, c::ATTR_SOFTWARE_IFTYPES, &[IfType::ApVlan, IfType::Monitor]);
     m.nested(c::ATTR_INTERFACE_COMBINATIONS, |combs| {
         combs.nested(1, |comb| {
             comb.nested(c::IFACE_COMB_LIMITS, |limits| {
@@ -215,13 +188,7 @@ fn wiphy_messages(idx: u32) -> Vec<String> {
                     iftypes(
                         l,
                         c::IFACE_LIMIT_TYPES,
-                        &[
-                            IfType::Station,
-                            IfType::P2pClient,
-                            IfType::Ap,
-                            IfType::P2pGo,
-                            IfType::MeshPoint,
-                        ],
+                        &[IfType::Station, IfType::P2pClient, IfType::Ap, IfType::P2pGo, IfType::MeshPoint],
                     );
                 });
                 limits.nested(3, |l| {
@@ -229,8 +196,7 @@ fn wiphy_messages(idx: u32) -> Vec<String> {
                     iftypes(l, c::IFACE_LIMIT_TYPES, &[IfType::P2pDevice]);
                 });
             });
-            comb.u32(c::IFACE_COMB_MAXNUM, 2050)
-                .u32(c::IFACE_COMB_NUM_CHANNELS, 1);
+            comb.u32(c::IFACE_COMB_MAXNUM, 2050).u32(c::IFACE_COMB_NUM_CHANNELS, 1);
             // 5, 10, 20_NOHT, 20, 40, 80, 160
             let widths = (1 << 6) | (1 << 7) | (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 5);
             comb.u32(c::IFACE_COMB_RADAR_DETECT_WIDTHS, widths);
@@ -239,25 +205,14 @@ fn wiphy_messages(idx: u32) -> Vec<String> {
     // SK_TX_STATUS | SAE | HT_IBSS | VIF_TXPOWER | MAC_ON_CREATE |
     // USERSPACE_MPM | FULL_AP_CLIENT_STATE (mac80211), plus LOW_PRIORITY_SCAN
     // | AP_SCAN (no hw_scan without channel contexts)
-    let flags = 1
-        | (1 << 5)
-        | (1 << 1)
-        | (1 << 9)
-        | (1 << 27)
-        | (1 << 16)
-        | (1 << 15)
-        | (1 << 6)
-        | (1 << 8);
+    let flags = 1 | (1 << 5) | (1 << 1) | (1 << 9) | (1 << 27) | (1 << 16) | (1 << 15) | (1 << 6) | (1 << 8);
     m.u32(c::ATTR_FEATURE_FLAGS, flags);
     m.nested(c::ATTR_MBSSID_CONFIG, |n| {
-        n.u8(c::MBSSID_CONFIG_ATTR_MAX_INTERFACES, 8)
-            .u8(c::MBSSID_CONFIG_ATTR_MAX_EMA_PROFILE_PERIODICITY, 3);
+        n.u8(c::MBSSID_CONFIG_ATTR_MAX_INTERFACES, 8).u8(c::MBSSID_CONFIG_ATTR_MAX_EMA_PROFILE_PERIODICITY, 3);
     });
     out.push(m);
 
-    out.iter()
-        .map(|w| msg::to_hex(&genl_msg(c::CMD_NEW_WIPHY, NLM_F_MULTI, w.as_slice())))
-        .collect()
+    out.iter().map(|w| msg::to_hex(&genl_msg(c::CMD_NEW_WIPHY, NLM_F_MULTI, w.as_slice()))).collect()
 }
 
 fn interface_message(idx: u32) -> String {
@@ -279,15 +234,8 @@ fn request(cmd: u16, flags: u16, attrs: &[u8]) -> String {
 /// The recording `system_caps` needs for `radios` hwsim radios.
 fn recording(radios: u32) -> Recording {
     let mut fam = AttrWriter::new();
-    fam.u16(genl::CTRL_ATTR_FAMILY_ID, FAMILY)
-        .string(genl::CTRL_ATTR_FAMILY_NAME, "nl80211");
-    let fam_reply = msg::to_hex(&msg::build(
-        genl::GENL_ID_CTRL,
-        0,
-        0,
-        0,
-        &msg::genl_payload(1, 2, fam.as_slice()),
-    ));
+    fam.u16(genl::CTRL_ATTR_FAMILY_ID, FAMILY).string(genl::CTRL_ATTR_FAMILY_NAME, "nl80211");
+    let fam_reply = msg::to_hex(&msg::build(genl::GENL_ID_CTRL, 0, 0, 0, &msg::genl_payload(1, 2, fam.as_slice())));
     let mut pf = AttrWriter::new();
     pf.u32(c::ATTR_PROTOCOL_FEATURES, 1);
     let pf_reply = msg::to_hex(&genl_msg(c::CMD_GET_PROTOCOL_FEATURES, 0, pf.as_slice()));
@@ -298,32 +246,19 @@ fn recording(radios: u32) -> Recording {
     let mut ifaces: Vec<String> = (0..radios).map(interface_message).collect();
     ifaces.push(done());
     let mut reg = AttrWriter::new();
-    reg.string(c::ATTR_REG_ALPHA2, "00")
-        .u8(c::ATTR_DFS_REGION, 0);
+    reg.string(c::ATTR_REG_ALPHA2, "00").u8(c::ATTR_DFS_REGION, 0);
     let reg_reply = msg::to_hex(&genl_msg(c::CMD_GET_REG, 0, reg.as_slice()));
     Recording {
         about: "built by tests/hwsim.rs after mac80211_hwsim v6.12".into(),
         exchanges: vec![
-            Exchange {
-                request: msg::to_hex(&genl::family_request("nl80211")),
-                replies: vec![fam_reply, ack()],
-            },
+            Exchange { request: msg::to_hex(&genl::family_request("nl80211")), replies: vec![fam_reply, ack()] },
             Exchange {
                 request: request(c::CMD_GET_PROTOCOL_FEATURES, msg::NLM_F_ACK, &[]),
                 replies: vec![pf_reply, ack()],
             },
-            Exchange {
-                request: request(c::CMD_GET_WIPHY, msg::NLM_F_DUMP, split.as_slice()),
-                replies: wiphys,
-            },
-            Exchange {
-                request: request(c::CMD_GET_INTERFACE, msg::NLM_F_DUMP, &[]),
-                replies: ifaces,
-            },
-            Exchange {
-                request: request(c::CMD_GET_REG, msg::NLM_F_ACK, &[]),
-                replies: vec![reg_reply, ack()],
-            },
+            Exchange { request: request(c::CMD_GET_WIPHY, msg::NLM_F_DUMP, split.as_slice()), replies: wiphys },
+            Exchange { request: request(c::CMD_GET_INTERFACE, msg::NLM_F_DUMP, &[]), replies: ifaces },
+            Exchange { request: request(c::CMD_GET_REG, msg::NLM_F_ACK, &[]), replies: vec![reg_reply, ack()] },
         ],
     }
 }
@@ -355,11 +290,7 @@ fn hwsim_three_radios() {
     assert_eq!(ht.rx_streams, 2);
     assert!(b2.vht.is_none());
     let b5 = &p.bands[1];
-    assert_eq!(
-        b5.channels.len(),
-        32,
-        "the two parts of the 5 GHz band are merged"
-    );
+    assert_eq!(b5.channels.len(), 32, "the two parts of the 5 GHz band are merged");
     assert_eq!(b5.channels[0].number, Some(36));
     let vht = b5.vht.as_ref().unwrap();
     assert!(vht.w160 && vht.w80p80 && vht.sgi80 && vht.sgi160);
@@ -381,13 +312,7 @@ fn hwsim_three_radios() {
 
     // four APs and a station on one channel fit; two channels do not
     let req = ComboRequest {
-        ifaces: vec![
-            IfType::Ap,
-            IfType::Ap,
-            IfType::Ap,
-            IfType::Ap,
-            IfType::Station,
-        ],
+        ifaces: vec![IfType::Ap, IfType::Ap, IfType::Ap, IfType::Ap, IfType::Station],
         channels: 1,
         ..Default::default()
     };
@@ -452,17 +377,11 @@ fn libc_enoent() -> i32 {
 /// `AXW_WRITE_FIXTURES=1 cargo test -p axross-wifi-netlink --test hwsim`.
 #[test]
 fn committed_fixture_is_current() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/hwsim-3radios.json"
-    );
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/hwsim-3radios.json");
     let text = serde_json::to_string_pretty(&recording(3)).unwrap() + "\n";
     if std::env::var_os("AXW_WRITE_FIXTURES").is_some() {
         std::fs::write(path, &text).unwrap();
     }
     let have = std::fs::read_to_string(path).unwrap_or_default();
-    assert!(
-        have == text,
-        "fixtures/hwsim-3radios.json is stale: regenerate it (see this test's doc)"
-    );
+    assert!(have == text, "fixtures/hwsim-3radios.json is stale: regenerate it (see this test's doc)");
 }

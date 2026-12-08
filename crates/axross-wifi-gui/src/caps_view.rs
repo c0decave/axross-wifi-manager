@@ -32,21 +32,13 @@ fn kv(ui: &mut egui::Ui, p: &Palette, k: &str, v: &str) {
 pub fn show(ui: &mut egui::Ui, caps: &SystemCaps) {
     let p = theme::of(ui);
     if let Some(r) = &caps.regulatory {
-        kv(
-            ui,
-            p,
-            "Regulatory domain",
-            &format!("{} ({})", r.alpha2, r.dfs_region.label()),
-        );
+        kv(ui, p, "Regulatory domain", &format!("{} ({})", r.alpha2, r.dfs_region.label()));
     }
     if caps.phys.is_empty() {
         ui.add_space(24.0);
         ui.label(RichText::new("No Wi-Fi radios found.").text_style(theme::section()));
         ui.label(
-            RichText::new(
-                "Plug in a USB stick or check that its driver is loaded (`lsmod`, `dmesg`).",
-            )
-            .color(p.muted),
+            RichText::new("Plug in a USB stick or check that its driver is loaded (`lsmod`, `dmesg`).").color(p.muted),
         );
     }
     for phy in &caps.phys {
@@ -68,12 +60,7 @@ fn card(ui: &mut egui::Ui, p: &Palette, phy: &Phy) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new(&phy.name)
-                        .text_style(theme::section())
-                        .strong()
-                        .color(p.ink),
-                );
+                ui.label(RichText::new(&phy.name).text_style(theme::section()).strong().color(p.ink));
                 let d = &phy.device;
                 let mut facts = Vec::new();
                 if let Some(drv) = &d.driver {
@@ -88,11 +75,7 @@ fn card(ui: &mut egui::Ui, p: &Palette, phy: &Phy) {
                 if let Some(prod) = d.product.as_ref().or(d.manufacturer.as_ref()) {
                     facts.push(prod.clone());
                 }
-                ui.label(
-                    RichText::new(facts.join(" · "))
-                        .font(theme::mono())
-                        .color(p.cool),
-                );
+                ui.label(RichText::new(facts.join(" · ")).font(theme::mono()).color(p.cool));
             });
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
@@ -121,19 +104,11 @@ fn card(ui: &mut egui::Ui, p: &Palette, phy: &Phy) {
                     ui,
                     p,
                     &b.band.label(),
-                    &format!(
-                        "{enabled} channels, {ap} for AP, {radar} DFS · {}",
-                        b.standards().join(", ")
-                    ),
+                    &format!("{enabled} channels, {ap} for AP, {radar} DFS · {}", b.standards().join(", ")),
                 );
             }
             if phy.combinations.is_empty() {
-                kv(
-                    ui,
-                    p,
-                    "Combinations",
-                    "none advertised: one interface at a time",
-                );
+                kv(ui, p, "Combinations", "none advertised: one interface at a time");
             }
             for (i, c) in phy.combinations.iter().enumerate() {
                 let limits: Vec<String> = c
@@ -148,22 +123,14 @@ fn card(ui: &mut egui::Ui, p: &Palette, phy: &Phy) {
                     ui,
                     p,
                     &format!("Combination {}", i + 1),
-                    &format!(
-                        "{}; total ≤ {}; channels ≤ {}",
-                        limits.join(", "),
-                        c.max_interfaces,
-                        c.num_channels
-                    ),
+                    &format!("{}; total ≤ {}; channels ≤ {}", limits.join(", "), c.max_interfaces, c.num_channels),
                 );
             }
             let ciphers: Vec<String> = phy.ciphers.iter().map(|c| c.name()).collect();
             kv(ui, p, "Ciphers", &ciphers.join(", "));
             if !phy.interfaces.is_empty() {
-                let ifs: Vec<String> = phy
-                    .interfaces
-                    .iter()
-                    .map(|i| format!("{} ({})", i.name, i.iftype.label()))
-                    .collect();
+                let ifs: Vec<String> =
+                    phy.interfaces.iter().map(|i| format!("{} ({})", i.name, i.iftype.label())).collect();
                 kv(ui, p, "Interfaces", &ifs.join(", "));
             }
         });

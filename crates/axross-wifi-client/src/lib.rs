@@ -18,10 +18,7 @@ pub enum CapsSource {
 
 /// Read every radio's capabilities. With `record`, also returns what the
 /// kernel said, for a fixture.
-pub fn read_caps(
-    source: &CapsSource,
-    record: bool,
-) -> Result<(SystemCaps, Option<Recording>), Error> {
+pub fn read_caps(source: &CapsSource, record: bool) -> Result<(SystemCaps, Option<Recording>), Error> {
     match source {
         CapsSource::Kernel => {
             let sock = Socket::open(Protocol::Generic)?;
@@ -44,11 +41,7 @@ pub fn read_caps(
 
 fn about() -> String {
     let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-    format!(
-        "axross-wifi {} caps --record, Linux {}",
-        env!("CARGO_PKG_VERSION"),
-        release.trim()
-    )
+    format!("axross-wifi {} caps --record, Linux {}", env!("CARGO_PKG_VERSION"), release.trim())
 }
 
 /// The JSON form of the capabilities (`caps --json`).

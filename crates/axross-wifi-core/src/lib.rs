@@ -3,7 +3,18 @@
 //! hostapd, wpa_supplicant and dnsmasq configurations and of the nftables
 //! ruleset. Pure: no I/O, no processes, no sockets - everything here is
 //! tested without hardware or privileges.
+#![forbid(unsafe_code)]
 
 pub mod caps;
 pub mod combo;
+pub mod crypto;
+pub mod firewall;
+pub(crate) mod generate;
+pub mod host;
+pub mod net;
+pub mod plan;
+pub mod profile;
+pub mod redact;
 pub mod report;
+pub mod secrets_check;
+pub mod suggest;

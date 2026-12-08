@@ -18,11 +18,7 @@ fn read_trim(p: &Path) -> Option<String> {
 }
 
 fn link_name(p: &Path) -> Option<String> {
-    fs::read_link(p)
-        .ok()?
-        .file_name()?
-        .to_str()
-        .map(str::to_string)
+    fs::read_link(p).ok()?.file_name()?.to_str().map(str::to_string)
 }
 
 fn hex_id(s: Option<String>) -> Option<String> {
@@ -54,11 +50,7 @@ pub fn device_info(root: &Path, phy: &str) -> DeviceInfo {
         }
         Some("usb") => {
             // the radio hangs off a USB interface; the ids are on its device
-            let usbdev = if dev.join("idVendor").exists() {
-                dev.clone()
-            } else {
-                dev.join("..")
-            };
+            let usbdev = if dev.join("idVendor").exists() { dev.clone() } else { dev.join("..") };
             d.vendor_id = hex_id(read_trim(&usbdev.join("idVendor")));
             d.product_id = hex_id(read_trim(&usbdev.join("idProduct")));
             d.manufacturer = read_trim(&usbdev.join("manufacturer"));
@@ -106,11 +98,7 @@ mod tests {
         assert_eq!(d.driver.as_deref(), Some("mt7921u"));
         assert_eq!(d.vendor_id.as_deref(), Some("0e8d"));
         assert_eq!(d.product_id.as_deref(), Some("7961"));
-        assert_eq!(
-            d.product.as_deref(),
-            Some("Wireless_Device"),
-            "control characters dropped"
-        );
+        assert_eq!(d.product.as_deref(), Some("Wireless_Device"), "control characters dropped");
         assert_eq!(device_info(&root, "../phy1"), DeviceInfo::default());
         let _ = fs::remove_dir_all(&root);
     }

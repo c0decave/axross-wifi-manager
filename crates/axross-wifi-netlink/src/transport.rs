@@ -8,9 +8,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
-use crate::msg::{
-    self, NLM_F_DUMP_INTR, NLMSG_DONE, NLMSG_ERROR, NLMSG_HDRLEN, NLMSG_NOOP, RawMsg,
-};
+use crate::msg::{self, NLM_F_DUMP_INTR, NLMSG_DONE, NLMSG_ERROR, NLMSG_HDRLEN, NLMSG_NOOP, RawMsg};
 
 /// A request goes out, its replies come back (up to `NLMSG_DONE` for a
 /// dump, or the `NLMSG_ERROR` that acknowledges or refuses it).
@@ -51,13 +49,7 @@ pub struct Socket {
 impl Socket {
     pub fn open(proto: Protocol) -> Result<Socket, Error> {
         // SAFETY: plain socket(2); the result is checked before use.
-        let fd = unsafe {
-            libc::socket(
-                libc::AF_NETLINK,
-                libc::SOCK_RAW | libc::SOCK_CLOEXEC,
-                proto.number(),
-            )
-        };
+        let fd = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, proto.number()) };
         if fd < 0 {
             return Err(Error::io("netlink socket"));
         }
@@ -92,15 +84,9 @@ impl Socket {
                 );
             }
         }
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.subsec_nanos())
-            .unwrap_or(1);
-        Ok(Socket {
-            fd,
-            seq: seed | 1,
-            budget: Duration::from_secs(5),
-        })
+        let seed =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1);
+        Ok(Socket { fd, seq: seed | 1, budget: Duration::from_secs(5) })
     }
 
     /// The time budget of one exchange (default 5 s).
@@ -110,10 +96,7 @@ impl Socket {
 
     fn set_timeout(&self, d: Duration) -> Result<(), Error> {
         let d = d.max(Duration::from_millis(1));
-        let tv = libc::timeval {
-            tv_sec: d.as_secs() as libc::time_t,
-            tv_usec: d.subsec_micros() as libc::suseconds_t,
-        };
+        let tv = libc::timeval { tv_sec: d.as_secs() as libc::time_t, tv_usec: d.subsec_micros() as libc::suseconds_t };
         // SAFETY: setsockopt with a valid timeval.
         let r = unsafe {
             libc::setsockopt(
@@ -124,11 +107,7 @@ impl Socket {
                 std::mem::size_of::<libc::timeval>() as libc::socklen_t,
             )
         };
-        if r < 0 {
-            Err(Error::io("SO_RCVTIMEO"))
-        } else {
-            Ok(())
-        }
+        if r < 0 { Err(Error::io("SO_RCVTIMEO")) } else { Ok(()) }
     }
 
     fn recv(&self) -> Result<Vec<u8>, Error> {
@@ -148,10 +127,7 @@ impl Socket {
             let e = std::io::Error::last_os_error();
             return Err(match e.raw_os_error() {
                 Some(libc::EAGAIN) => Error::Timeout,
-                _ => Error::Io {
-                    what: "netlink recv".into(),
-                    source: e,
-                },
+                _ => Error::Io { what: "netlink recv".into(), source: e },
             });
         }
         let size = (n as usize).clamp(NLMSG_HDRLEN, 1 << 20);
@@ -174,10 +150,7 @@ impl Socket {
             let e = std::io::Error::last_os_error();
             return Err(match e.raw_os_error() {
                 Some(libc::EAGAIN) => Error::Timeout,
-                _ => Error::Io {
-                    what: "netlink recv".into(),
-                    source: e,
-                },
+                _ => Error::Io { what: "netlink recv".into(), source: e },
             });
         }
         if from.nl_pid != 0 {
@@ -192,9 +165,7 @@ impl Socket {
 impl Transport for Socket {
     fn exchange(&mut self, req: &[u8]) -> Result<Vec<RawMsg>, Error> {
         if req.len() < NLMSG_HDRLEN {
-            return Err(Error::Malformed(
-                "request shorter than a netlink header".into(),
-            ));
+            return Err(Error::Malformed("request shorter than a netlink header".into()));
         }
         self.seq = self.seq.wrapping_add(1).max(1);
         let seq = self.seq;
@@ -250,20 +221,14 @@ fn classify(m: &RawMsg, replies: &mut Vec<RawMsg>) -> Result<Option<Vec<RawMsg>>
             if errno == 0 {
                 Ok(Some(std::mem::take(replies)))
             } else {
-                Err(Error::Kernel {
-                    errno: -errno,
-                    message: text,
-                })
+                Err(Error::Kernel { errno: -errno, message: text })
             }
         }
         NLMSG_DONE => {
             if m.payload.len() >= 4 {
                 let e = i32::from_ne_bytes(m.payload[0..4].try_into().unwrap_or([0; 4]));
                 if e < 0 {
-                    return Err(Error::Kernel {
-                        errno: -e,
-                        message: None,
-                    });
+                    return Err(Error::Kernel { errno: -e, message: None });
                 }
             }
             Ok(Some(std::mem::take(replies)))
@@ -310,13 +275,7 @@ pub struct Recorder<T: Transport> {
 
 impl<T: Transport> Recorder<T> {
     pub fn new(inner: T, about: String) -> Recorder<T> {
-        Recorder {
-            inner,
-            recording: Recording {
-                about,
-                exchanges: Vec::new(),
-            },
-        }
+        Recorder { inner, recording: Recording { about, exchanges: Vec::new() } }
     }
 }
 
@@ -327,13 +286,7 @@ impl<T: Transport> Transport for Recorder<T> {
         match &result {
             Ok(msgs) => {
                 replies.extend(msgs.iter().map(|m| msg::to_hex(&m.to_bytes())));
-                replies.push(msg::to_hex(&msg::build(
-                    NLMSG_DONE,
-                    0,
-                    0,
-                    0,
-                    &0i32.to_ne_bytes(),
-                )));
+                replies.push(msg::to_hex(&msg::build(NLMSG_DONE, 0, 0, 0, &0i32.to_ne_bytes())));
             }
             Err(Error::Kernel { errno, .. }) => {
                 let mut p = (-*errno).to_ne_bytes().to_vec();
@@ -343,10 +296,7 @@ impl<T: Transport> Transport for Recorder<T> {
             Err(_) => {}
         }
         if !matches!(&result, Err(Error::Timeout) | Err(Error::Io { .. })) {
-            self.recording.exchanges.push(Exchange {
-                request: msg::to_hex(&normalized(req)),
-                replies,
-            });
+            self.recording.exchanges.push(Exchange { request: msg::to_hex(&normalized(req)), replies });
         }
         result
     }
@@ -374,8 +324,7 @@ impl Replay {
     }
 
     pub fn from_json(text: &str) -> Result<Replay, Error> {
-        let rec: Recording =
-            serde_json::from_str(text).map_err(|e| Error::Malformed(format!("recording: {e}")))?;
+        let rec: Recording = serde_json::from_str(text).map_err(|e| Error::Malformed(format!("recording: {e}")))?;
         Replay::new(&rec)
     }
 }
@@ -395,9 +344,7 @@ impl Transport for Replay {
                 return Ok(done);
             }
         }
-        Err(Error::Malformed(
-            "recorded exchange has no DONE or ERROR".into(),
-        ))
+        Err(Error::Malformed("recorded exchange has no DONE or ERROR".into()))
     }
 }
 
@@ -444,13 +391,7 @@ mod tests {
     #[test]
     fn interrupted_dump_is_reported() {
         let mut acc = Vec::new();
-        let m = RawMsg {
-            ty: 0x20,
-            flags: NLM_F_DUMP_INTR,
-            seq: 1,
-            pid: 0,
-            payload: vec![],
-        };
+        let m = RawMsg { ty: 0x20, flags: NLM_F_DUMP_INTR, seq: 1, pid: 0, payload: vec![] };
         assert!(matches!(classify(&m, &mut acc), Err(Error::Interrupted)));
     }
 

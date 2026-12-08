@@ -30,9 +30,7 @@ caps OPTIONS:
 
 fn take_value(args: &[String], i: &mut usize, opt: &str) -> Result<String, String> {
     *i += 1;
-    args.get(*i)
-        .cloned()
-        .ok_or_else(|| format!("{opt} needs a value"))
+    args.get(*i).cloned().ok_or_else(|| format!("{opt} needs a value"))
 }
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
@@ -81,9 +79,7 @@ fn caps(args: &[String]) -> Result<ExitCode, String> {
         return Err("caps: --record and --replay exclude each other".into());
     }
     let source = match &replay {
-        Some(path) => {
-            CapsSource::Replay(std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?)
-        }
+        Some(path) => CapsSource::Replay(std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?),
         None => CapsSource::Kernel,
     };
     let (mut caps, recording) = read_caps(&source, record.is_some()).map_err(|e| e.to_string())?;
@@ -100,11 +96,7 @@ fn caps(args: &[String]) -> Result<ExitCode, String> {
             "axross-wifi: recording written to {path} (it holds the radios' MAC addresses and the SSIDs of running interfaces)"
         );
     }
-    let out = if json {
-        caps_json(&caps) + "\n"
-    } else {
-        report::render(&caps, verbose)
-    };
+    let out = if json { caps_json(&caps) + "\n" } else { report::render(&caps, verbose) };
     let mut stdout = std::io::stdout().lock();
     // a closed pipe (`| head`) is not an error
     let _ = stdout.write_all(out.as_bytes());

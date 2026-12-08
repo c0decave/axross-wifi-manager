@@ -42,9 +42,7 @@ impl RawMsg {
     /// For a generic netlink message: the command and the attributes.
     pub fn genl(&self) -> Result<(u8, &[u8]), Error> {
         if self.payload.len() < GENL_HDRLEN {
-            return Err(Error::Malformed(
-                "generic netlink message without its header".into(),
-            ));
+            return Err(Error::Malformed("generic netlink message without its header".into()));
         }
         Ok((self.payload[0], &self.payload[GENL_HDRLEN..]))
     }
@@ -54,9 +52,7 @@ impl RawMsg {
     pub fn after(&self, n: usize) -> Result<(&[u8], Attrs<'_>), Error> {
         let fixed = align4(n);
         if self.payload.len() < n {
-            return Err(Error::Malformed(format!(
-                "message shorter than its {n}-byte header"
-            )));
+            return Err(Error::Malformed(format!("message shorter than its {n}-byte header")));
         }
         let rest = self.payload.get(fixed..).unwrap_or(&[]);
         Ok((&self.payload[..n], Attrs::new(rest)))
@@ -95,10 +91,7 @@ pub fn parse(buf: &[u8]) -> Result<Vec<RawMsg>, Error> {
     while rest.len() >= NLMSG_HDRLEN {
         let len = u32::from_ne_bytes(rest[0..4].try_into().unwrap_or([0; 4])) as usize;
         if len < NLMSG_HDRLEN || len > rest.len() {
-            return Err(Error::Malformed(format!(
-                "netlink message claims {len} bytes, {} left",
-                rest.len()
-            )));
+            return Err(Error::Malformed(format!("netlink message claims {len} bytes, {} left", rest.len())));
         }
         out.push(RawMsg {
             ty: u16::from_ne_bytes([rest[4], rest[5]]),
@@ -116,20 +109,14 @@ pub fn parse(buf: &[u8]) -> Result<Vec<RawMsg>, Error> {
 /// an acknowledgement).
 pub fn error_of(m: &RawMsg) -> Result<(i32, Option<String>), Error> {
     if m.payload.len() < 4 {
-        return Err(Error::Malformed(
-            "NLMSG_ERROR without its error code".into(),
-        ));
+        return Err(Error::Malformed("NLMSG_ERROR without its error code".into()));
     }
     let errno = i32::from_ne_bytes(m.payload[0..4].try_into().unwrap_or([0; 4]));
     let mut text = None;
     if m.flags & NLM_F_ACK_TLVS != 0 && m.payload.len() >= 4 + NLMSG_HDRLEN {
         // the original request follows: only its header when capped
         let orig_len = u32::from_ne_bytes(m.payload[4..8].try_into().unwrap_or([0; 4])) as usize;
-        let skip = if m.flags & NLM_F_CAPPED != 0 {
-            NLMSG_HDRLEN
-        } else {
-            align4(orig_len)
-        };
+        let skip = if m.flags & NLM_F_CAPPED != 0 { NLMSG_HDRLEN } else { align4(orig_len) };
         if let Some(tlvs) = m.payload.get(4 + skip..) {
             for a in Attrs::new(tlvs).flatten() {
                 if a.kind == NLMSGERR_ATTR_MSG {
@@ -165,10 +152,7 @@ pub fn from_hex(s: &str) -> Result<Vec<u8>, Error> {
             _ => Err(Error::Malformed("not a hex digit".into())),
         }
     };
-    s.as_bytes()
-        .chunks(2)
-        .map(|p| Ok(digit(p[0])? << 4 | digit(p[1])?))
-        .collect()
+    s.as_bytes().chunks(2).map(|p| Ok(digit(p[0])? << 4 | digit(p[1])?)).collect()
 }
 
 #[cfg(test)]
@@ -188,10 +172,7 @@ mod tests {
         assert_eq!(msgs[0].ty, 0x10);
         let (cmd, attrs) = msgs[0].genl().unwrap();
         assert_eq!(cmd, 3);
-        assert_eq!(
-            Attrs::new(attrs).next().unwrap().unwrap().string(),
-            "nl80211"
-        );
+        assert_eq!(Attrs::new(attrs).next().unwrap().unwrap().string(), "nl80211");
         assert_eq!(msgs[1].ty, NLMSG_DONE);
         assert_eq!(msgs[0].to_bytes(), stream[..msgs[0].to_bytes().len()]);
     }
@@ -204,13 +185,7 @@ mod tests {
         let mut w = AttrWriter::new();
         w.string(NLMSGERR_ATTR_MSG, "invalid interface type");
         payload.extend_from_slice(w.as_slice());
-        let m = RawMsg {
-            ty: NLMSG_ERROR,
-            flags: NLM_F_ACK_TLVS | NLM_F_CAPPED,
-            seq: 1,
-            pid: 0,
-            payload,
-        };
+        let m = RawMsg { ty: NLMSG_ERROR, flags: NLM_F_ACK_TLVS | NLM_F_CAPPED, seq: 1, pid: 0, payload };
         let (errno, text) = error_of(&m).unwrap();
         assert_eq!(errno, -22);
         assert_eq!(text.as_deref(), Some("invalid interface type"));
@@ -218,10 +193,7 @@ mod tests {
 
     #[test]
     fn hex_roundtrip_and_bad_input() {
-        assert_eq!(
-            from_hex(&to_hex(&[0, 1, 0xab, 0xff])).unwrap(),
-            vec![0, 1, 0xab, 0xff]
-        );
+        assert_eq!(from_hex(&to_hex(&[0, 1, 0xab, 0xff])).unwrap(), vec![0, 1, 0xab, 0xff]);
         assert!(from_hex("abc").is_err());
         assert!(from_hex("zz").is_err());
         assert!(parse(&[20, 0, 0, 0, 1, 0]).is_ok());

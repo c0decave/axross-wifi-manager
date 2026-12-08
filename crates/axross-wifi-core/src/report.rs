@@ -19,12 +19,7 @@ fn support_line(out: &mut String, label: &str, s: &Support) {
 }
 
 fn reg_line(r: &RegDomain) -> String {
-    format!(
-        "{} (DFS region {}), {} rules",
-        r.alpha2,
-        r.dfs_region.label(),
-        r.rules.len()
-    )
+    format!("{} (DFS region {}), {} rules", r.alpha2, r.dfs_region.label(), r.rules.len())
 }
 
 /// The whole report; `verbose` adds every channel and every rule.
@@ -41,11 +36,7 @@ pub fn render(caps: &SystemCaps, verbose: bool) -> String {
                     rule.end_khz as f64 / 1e6,
                     rule.max_bw_khz / 1000,
                     rule.max_eirp_mbm / 100,
-                    if rule.flags.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" [{}]", rule.flags.join(", "))
-                    }
+                    if rule.flags.is_empty() { String::new() } else { format!(" [{}]", rule.flags.join(", ")) }
                 );
             }
         }
@@ -89,10 +80,7 @@ fn render_phy(out: &mut String, p: &Phy, verbose: bool) {
         let _ = writeln!(out, "  software types (no slot needed): {}", sw.join(", "));
     }
     if p.combinations.is_empty() {
-        let _ = writeln!(
-            out,
-            "  combinations: none advertised (one interface at a time)"
-        );
+        let _ = writeln!(out, "  combinations: none advertised (one interface at a time)");
     }
     for (i, c) in p.combinations.iter().enumerate() {
         let limits: Vec<String> = c
@@ -110,11 +98,7 @@ fn render_phy(out: &mut String, p: &Phy, verbose: bool) {
             limits.join(", "),
             c.max_interfaces,
             c.num_channels,
-            if c.sta_ap_bi_match {
-                ", STA/AP beacon intervals must match"
-            } else {
-                ""
-            },
+            if c.sta_ap_bi_match { ", STA/AP beacon intervals must match" } else { "" },
             if c.radar_detect_widths.is_empty() {
                 String::new()
             } else {
@@ -169,11 +153,7 @@ fn render_phy(out: &mut String, p: &Phy, verbose: bool) {
                     "    {} for {}{}{}",
                     if d.eht() { "HE + EHT" } else { "HE" },
                     t.join(", "),
-                    if d.he_widths().is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {}", d.he_widths().join(", "))
-                    },
+                    if d.he_widths().is_empty() { String::new() } else { format!(": {}", d.he_widths().join(", ")) },
                     if d.eht_320() { ", 320 MHz" } else { "" }
                 );
             }
@@ -193,22 +173,13 @@ fn render_phy(out: &mut String, p: &Phy, verbose: bool) {
                 if c.indoor_only {
                     flags.push("indoor".to_string());
                 }
-                let power = c
-                    .max_tx_power_mbm
-                    .map(|p| format!(" {:.1} dBm", p as f64 / 100.0))
-                    .unwrap_or_default();
+                let power = c.max_tx_power_mbm.map(|p| format!(" {:.1} dBm", p as f64 / 100.0)).unwrap_or_default();
                 let _ = writeln!(
                     out,
                     "      {} MHz [{}]{power}{}",
                     c.freq_mhz,
-                    c.number
-                        .map(|n| n.to_string())
-                        .unwrap_or_else(|| "?".into()),
-                    if flags.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" ({})", flags.join(", "))
-                    }
+                    c.number.map(|n| n.to_string()).unwrap_or_else(|| "?".into()),
+                    if flags.is_empty() { String::new() } else { format!(" ({})", flags.join(", ")) }
                 );
             }
         }
@@ -219,9 +190,7 @@ fn render_phy(out: &mut String, p: &Phy, verbose: bool) {
         let _ = writeln!(
             out,
             "  multiple BSSID: up to {} interfaces",
-            m.max_interfaces
-                .map(|v| v.to_string())
-                .unwrap_or_else(|| "?".into())
+            m.max_interfaces.map(|v| v.to_string()).unwrap_or_else(|| "?".into())
         );
     }
     if let Some(n) = p.max_scan_ssids {
@@ -234,10 +203,7 @@ fn render_phy(out: &mut String, p: &Phy, verbose: bool) {
         let _ = writeln!(
             out,
             "  regulatory: self-managed{}",
-            p.regulatory
-                .as_ref()
-                .map(|r| format!(", {}", reg_line(r)))
-                .unwrap_or_default()
+            p.regulatory.as_ref().map(|r| format!(", {}", reg_line(r))).unwrap_or_default()
         );
     }
     let a: Assessment = p.assess();
@@ -258,12 +224,7 @@ fn render_phy(out: &mut String, p: &Phy, verbose: bool) {
     if !p.interfaces.is_empty() {
         let _ = writeln!(out, "  interfaces:");
         for i in &p.interfaces {
-            let mut s = format!(
-                "    {} ({}, ifindex {})",
-                i.name,
-                i.iftype.label(),
-                i.ifindex
-            );
+            let mut s = format!("    {} ({}, ifindex {})", i.name, i.iftype.label(), i.ifindex);
             if let Some(f) = i.freq_mhz {
                 let _ = write!(s, ", {f} MHz");
             }
