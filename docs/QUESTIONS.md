@@ -23,3 +23,9 @@ Each has a safe default that is built now; a decision changes only that part.
 - **Q7. Bridging a network into an existing LAN** (L2, instead of our routed subnets).
   - Not built: every network is its own routed subnet.
   - Wanted?
+- **Q8. dnsmasq's user.**
+  - Built: dnsmasq drops to its own user as packaged (Debian/Ubuntu: `dnsmasq`) after opening its files.
+  - Keep that, or run it as root for simplicity? Root is less safe.
+- **Q9. Screenshots in the README.**
+  - Rendering needs a GPU stack (wgpu + Mesa) that is not in this sandbox.
+  - Should CI render them (egui_kittest on lavapipe, as axross-files-matrix does) for the first release?

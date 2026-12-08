@@ -1,6 +1,6 @@
 # axross-wifi-manager: design
 
-Status: 2026-12-08. Research and design (phase 0), written before the code and kept in step with it. The open decisions are in [QUESTIONS.md](QUESTIONS.md).
+Status: 2026-12-08. Research and design (phase 0), written before the code and updated to it after phases 1-8 were built. The open decisions are in [QUESTIONS.md](QUESTIONS.md).
 
 axross-wifi-manager brings up and manages **several Wi-Fi networks at once** on Linux:
 
@@ -39,11 +39,11 @@ These bind every phase and are checked in review.
 
 | Crate | Kind | What | Depends on |
 |---|---|---|---|
-| `axross-wifi-core` | lib | The model: capabilities, profiles, zones and policies. Validation against the capabilities, address planning, config generation (hostapd, wpa_supplicant, dnsmasq, dhcpcd), the nftables ruleset (JSON), routes and rules, route suggestions, the redactor, PBKDF2. **Pure**: no I/O, no processes, no sockets. | serde, serde_json, toml |
+| `axross-wifi-core` | lib | The model: capabilities, profiles, zones and policies. Validation against the capabilities, address planning, config generation (hostapd, wpa_supplicant, dnsmasq, dhcpcd, networkd/udev runtime files), the nftables ruleset (JSON), routes and rules, route suggestions, the redactor, PBKDF2, example fixtures (tests, `--demo`). **Pure**: no I/O, no processes, no sockets, `#![forbid(unsafe_code)]`. | serde, serde_json, toml |
 | `axross-wifi-netlink` | lib | Our own small netlink layer over `libc`: generic netlink, nl80211 (read capabilities, interfaces, regulatory; create or delete interfaces; join mesh or IBSS; scan, survey), rtnetlink (links, addresses, routes, rules), sysfs device facts. A `Transport` trait with the real socket, a recorder and a replay. | core, libc, serde |
-| `axross-wifi-client` | lib | Used by CLI and GUI: local read-only capabilities, profile and secret store (files), the helper's D-Bus proxy. | core, netlink, zbus, toml |
-| `axross-wifi-helper` | bin `axross-wifi-helper` | The privileged D-Bus service: polkit, allowlist, executor (reconcile), process supervision, takeover and handback, nftables, autostart. | core, netlink, zbus, libc |
-| `axross-wifi-cli` | bin `axross-wifi` | The command line. | core, client |
+| `axross-wifi-client` | lib | Used by CLI and GUI: local read-only capabilities and host state, the plan preview, profile and secret store (files), the helper's D-Bus proxy. | core, netlink, zbus |
+| `axross-wifi-helper` | bin `axross-wifi-helper` | The privileged D-Bus service: polkit, allowlist, executor (reconcile), process supervision, takeover and handback, nftables, autostart. | core, netlink, zbus, libc, toml, async-signal, futures-lite |
+| `axross-wifi-cli` | bin `axross-wifi` | The command line. | core, client, libc (terminal echo) |
 | `axross-wifi-gui` | bin `axross-wifi-manager` | The egui app: canvas, lists, detail, firewall matrix, log, radios. | core, client, eframe |
 
 The core holds every decision about *what* is done. The helper only does it. A plan shown by the GUI or by `axross-wifi profile plan` is computed by the same code that the helper runs, and the helper computes it again from the profile instead of trusting the client's copy.
@@ -73,14 +73,16 @@ Name: `io.github.c0decave.AxrossWifi1`. Object path: `/io/github/c0decave/Axross
 | Method | polkit action | What |
 |---|---|---|
 | `Version() → s` | none | protocol and program version |
-| `Status() → s` | none | JSON: running profile, units, interfaces, pending confirmation; never secrets |
-| `Apply(s profile_toml, s secrets_json, u confirm_seconds) → s` | `…apply` | reconcile to the profile; returns the confirmation id (empty when nothing needs confirming) |
-| `Confirm(s id)` | `…apply` | keep the firewall and routing change; only the caller that applied may confirm |
-| `Stop()` | `…apply` | tear everything down, hand the cards back |
-| `Scan(s phy, b show_networks) → s` | `…scan` | channel survey (§ 8.4) |
-| `Autostart(s name, s profile_toml, s secrets_json, b enable)` | `…autostart` | store or remove the boot profile, enable or disable the unit |
-| `Logs(t since) → s` | none | the helper's log ring (redacted) |
-| signal `Changed(s json)` | | state changes and log lines |
+| `Status() → s` | none | JSON: running profile, units, interfaces, networks, zones, pending confirmation, the last jobs; never secrets |
+| `Logs(t since) → (t, as)` | none | the helper's log ring after `since` (redacted) and the number to ask for next |
+| `Apply(s profile_toml, s secrets_toml, b confirm) → t` | `…apply` | queue a reconcile to the profile; returns a job number. The job's result in `Status` carries the confirmation id when the firewall or routing changed and `confirm` is set |
+| `Confirm(s id) → t` | `…apply` | keep the pending change; only the user who applied it (or root) may |
+| `Stop() → t` | `…apply` | tear everything down, hand the cards back |
+| `Scan(s phy, b show_networks) → t` | `…scan` | channel survey (§ 8.4); the result is in the job |
+| `Autostart(s profile_toml, s secrets_toml, b enable) → t` | `…autostart` | store or remove the boot profile, enable or disable the unit |
+| `StartAutostart() → t` | root only | bring the stored boot profile up (the autostart unit calls it) |
+
+The changing methods only check, parse and **queue a job** for the worker thread, which owns the executor: a D-Bus handler never waits for hostapd or a radar check. Clients poll `Status` (the CLI and the GUI do, a few times a second while a job runs); there are no signals to subscribe to.
 
 **polkit actions** (`dist/polkit/io.github.c0decave.axross-wifi.policy`):
 
@@ -101,18 +103,20 @@ The helper asks `org.freedesktop.PolicyKit1.Authority.CheckAuthorization` with t
    - It adds and removes routes and rules carrying protocol 213 (§ 5.6), in tables 31000-31099.
 4. **Forwarding sysctls.** It writes `net.ipv4.conf.<if>.forwarding`, `net.ipv6.conf.<if>.forwarding` and `net.ipv4.ip_forward` (old values recorded and restored).
 5. **Programs.** It starts and stops `hostapd`, `wpa_supplicant`, `dnsmasq` and `dhcpcd` from fixed absolute paths, with argument vectors it builds itself. Their configuration files are written by the helper from the validated plan.
-6. **nftables.** It runs `nft -j -f FILE` with a ruleset whose every command names the table `inet axross_wifi`. The helper checks this on the JSON before running it.
+6. **nftables.** It runs `nft -j -f FILE` (after `nft -c`) with a ruleset whose every command names the table `inet axross_wifi`. The helper checks this on the JSON before running it, and reads `nft -j list chains` to find other firewalls in the way.
 7. **Takeover and handback** (§ 3.6):
    - NetworkManager `SetManaged`/`Managed` on the selected devices;
    - a runtime udev rule for `axw*`;
    - runtime `.network` files `00-axross-wifi-*.network` for systemd-networkd, and `networkctl reload`.
-8. **Autostart.** It writes `/var/lib/axross-wifi/autostart.toml` (+ secrets, 0600) and enables or disables `axross-wifi-autostart.service`.
+8. **Autostart.** It writes `/var/lib/axross-wifi/autostart.toml` (+ secrets, 0600) and enables or disables `axross-wifi-autostart.service` over systemd's D-Bus API.
+
+Files are written only below `/run/axross-wifi/`, `/var/lib/axross-wifi/`, `/run/udev/rules.d/00-axross-wifi*` and `/run/systemd/network/00-axross-wifi-*` (atomically, never through a symlink); sysctls only `net.ipv4.ip_forward`, `net.ipv4.conf.IF.forwarding`, `net.ipv6.conf.IF.forwarding` and `net.ipv6.conf.IF.accept_ra` with the values 0, 1 or 2. Programs get an empty environment except `PATH`.
 
 The paths of the programs are fixed (searched in `/usr/sbin`, `/usr/bin`, `/sbin`, `/bin`, in that order). They can be changed only in the root-owned `/etc/axross-wifi/helper.toml`.
 
 **Small and auditable:**
 
-- the helper is one crate of a few thousand lines, with `#![forbid(unsafe_code)]` (the `unsafe` netlink socket code lives in the netlink crate);
+- the helper is one crate of a few thousand lines with `#![deny(unsafe_code)]`: the only `unsafe` is one `kill(2)` wrapper (std has no SIGTERM); the netlink socket's `unsafe` lives in the netlink crate;
 - every D-Bus method is one function: authorize, parse with a size limit (256 KiB per argument), validate, act;
 - nothing the client sends is executed, written or interpreted except through the core's typed model;
 - the systemd unit bounds it to `CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_KILL CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE CAP_CHOWN` (no `CAP_SYS_MODULE`: the helper never loads modules) and sets `ProtectSystem=strict`, `ReadWritePaths=/run/axross-wifi /var/lib/axross-wifi /run/udev/rules.d /run/systemd/network`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6 AF_PACKET`, `SystemCallFilter=@system-service`, `LockPersonality=yes`, `MemoryDenyWriteExecute=yes`.
@@ -199,7 +203,7 @@ For **nftables**:
 | AP (all security modes, several SSIDs per radio) | **hostapd**, one process per radio: the first network on `interface=`, the others as `bss=` sections | the reference AP daemon; multi-BSS, SAE, OWE (incl. transition), PMF, 802.1X with its internal EAP server or an external RADIUS server |
 | station | **wpa_supplicant** (`-D nl80211`), one per interface, own control socket | can run beside a system iwd or NetworkManager on other cards; iwd cannot (one daemon per system) |
 | mesh, open | nl80211 `JOIN_MESH` from the helper | no extra program needed |
-| mesh with SAE | wpa_supplicant `mode=5` | needs a wpa_supplicant built with `CONFIG_MESH` (off in upstream's defconfig; the error is shown when missing) |
+| mesh with SAE | wpa_supplicant `mode=5`, `sae_password` as hex | needs a wpa_supplicant built with `CONFIG_MESH` (off in upstream's defconfig; the error is shown when missing) |
 | IBSS, open | nl80211 `JOIN_IBSS` | |
 | IBSS with WPA2-PSK | wpa_supplicant `mode=1`, `proto=RSN` (IBSS RSN) | |
 | channel survey | nl80211 `TRIGGER_SCAN`/`GET_SCAN`/`GET_SURVEY` on an interface of the radio | no monitor interface needed (§ 8.4) |
@@ -234,7 +238,7 @@ So the generator:
   - hostapd takes `sae_password` raw and splits it at the markers `|mac=`, `|vlanid=`, `|pk=`, `|id=`. So an SAE password must be printable ASCII (0x20-0x7e), 8-128 characters, and must not contain `|`. The profile check says so before anything runs.
 - **passphrases** (WPA2): 8-63 printable ASCII (IEEE 802.11).
 - **EAP user file**: identities are printable without `"`. Passwords are written as unquoted hex, which the parser accepts.
-- **certificates and keys** are copied into the runtime directory. Only paths we generated appear in the config.
+- **certificates and keys** are secrets too: the client sends their PEM text with the other secrets (the user can read the files; the helper never opens a path a user names). The helper writes them into the unit's runtime directory; only paths we generated appear in the config.
 - **dnsmasq**: interface names (`axw…`, validated: `[a-z0-9]`, ≤ 15) and addresses (our types, formatted by us). There are no user strings except the DNS domain, which must be a valid hostname label set.
 - **every value** is checked for being free of control characters and below 1000 bytes before writing, as a second line of defence. A failure is a bug and stops the apply.
 
@@ -444,15 +448,15 @@ Tabs:
 
 1. **Canvas.**
    - **Columns, left to right:** radios → networks (interfaces) → zones → uplinks.
-   - **Building.** A palette adds an AP, station, mesh, IBSS, zone or uplink. Dragging a network onto a radio assigns it, and dragging it onto a zone puts it there. Dragging from a zone's port to another zone or an uplink creates a policy edge; a click on the edge chooses allow, allow+NAT, internet-only or deny.
-   - **Live validation.** Every change runs `core::validate`: nodes with errors get a red outline and the reasons on hover. Each radio shows its use against the combination ("AP 3/8 · channels 1/1"). Suggestions appear as dashed edges to accept or dismiss.
+   - **Building.** A palette adds an AP, station, mesh, IBSS, zone or uplink; the Radios tab adds a detected card. Wires are dragged from ports: a network's left port onto a radio assigns it, its right port onto a zone puts it there, a zone's port onto another zone or an uplink creates a policy (internet-only to an uplink, allow between zones); a click on a policy chooses allow, allow+NAT, internet-only or deny, or removes it. Delete removes the selected node (refused while networks depend on it).
+   - **Live validation.** Every change runs the planner (without secrets, so no key derivation on the window's thread) plus the secret rules: nodes with errors get a red outline and the reasons on hover, and the findings list below names them all. Each radio shows its AP count against its combination ("AP 3/2048"). Route suggestions are in the CLI (`routes suggest --apply`).
    - **Navigation.** Pan, zoom, keyboard focus and delete. Positions are saved in the profile's `[layout]`.
 2. **Networks**: a list and the details of the selected one (SSID, security with secret fields, channel, addressing, zone), the same model as the canvas.
 3. **Firewall**: the zone matrix (from × to, action per cell), the private-destination switch, host access, and the generated ruleset (read-only JSON or nft text), with the warnings about other firewalls.
 4. **Radios**: the capability cards (phase 1) and the channel survey.
 5. **Log**: the helper's redacted log ring and the units' state.
 
-Every helper call runs on a worker thread; results come back over a channel and repaint the window.
+Every helper call, file access and netlink read runs on a worker thread; results come back over a channel and repaint the window. `axross-wifi-manager --demo` runs the whole window on simulated radios with the example profile and touches no files; `--replay FILE` reads radios from a recording.
 
 ### 6.3 CLI
 
@@ -465,12 +469,13 @@ Every helper call runs on a worker thread; results come back over a channel and 
 | plan preview | `axross-wifi profile plan NAME [--configs]` (secrets redacted) |
 | Apply + confirm dialog | `axross-wifi up NAME [--confirm-timeout S] [--yes]`, `axross-wifi confirm ID` |
 | Stop | `axross-wifi down` |
-| network on/off | `axross-wifi net up\|down NAME NET` (sets `enabled` in the profile and applies) |
+| network on/off | `axross-wifi net up\|down NAME NET` (sets `enabled` in the profile and applies when NAME runs) |
 | Networks tab | `axross-wifi net list NAME`, `axross-wifi net add NAME --role ap --radio R --ssid S …`, `net set`, `net rm` |
-| canvas policy edges | `axross-wifi policy add NAME FROM TO ACTION`, `policy rm`, `zone add\|rm` |
+| canvas policy edges | `axross-wifi policy add NAME FROM TO ACTION`, `policy rm`, `policy list`, `zone add\|rm` |
+| radios in a profile | `axross-wifi radio add NAME ID --phy\|--mac\|--usb\|--pci … [--band] [--channel] [--width] [--country] [--dfs]`, `radio rm` |
 | Suggest | `axross-wifi routes suggest NAME [--apply ID]` |
 | Firewall tab | `axross-wifi fw show [NAME] [--json\|--live]` |
-| secrets | `axross-wifi secret set NAME` (from the terminal without echo or stdin, never argv), `secret list`, `secret rm` |
+| secrets | `axross-wifi secret set NAME [--file PATH]` (from the terminal without echo, stdin or a file such as a PEM; never argv), `secret list`, `secret rm` |
 | autostart | `axross-wifi autostart enable\|disable NAME`, `autostart status` |
 | Log | `axross-wifi status [--json]`, `axross-wifi log` |
 
@@ -547,7 +552,7 @@ The parser rejects unknown keys and is versioned (`format`). The GUI and the CLI
 
 - sends the profile and its secrets to the helper;
 - the helper stores them under `/var/lib/axross-wifi/autostart/` (0600, root);
-- it enables `axross-wifi-autostart.service`: `Type=oneshot`, `After=network-pre.target NetworkManager.service systemd-networkd.service`, `ExecStart=/usr/libexec/axross-wifi-helper --autostart`. That starts the helper, which brings the stored profile up and keeps running.
+- it enables `axross-wifi-autostart.service`: `Type=oneshot`, `After=dbus.service network-pre.target NetworkManager.service systemd-networkd.service iwd.service`, which calls the helper's `StartAutostart` with `busctl`. That starts the helper (D-Bus activation), which brings the stored profile up and keeps running.
 
 There is no confirmation timer at boot; the profile was confirmed when it was enabled. **Without autostart nothing survives a reboot.**
 
@@ -619,18 +624,21 @@ No network access of our own, no update check (updates come with the distributio
 3. **Helper.**
    - The executor against a fake system (records every netlink call, file and process). Covers the order, the diff, rollback on a failing step, confirm-or-revert, crash cleanup from a journal, handback.
    - polkit and D-Bus with a fake authority.
-4. **GUI.** The canvas model (pure), and egui frames run headless (`Context::run` without a renderer) with simulated pointer input: drag a network onto a radio, draw a policy edge, validation outlines.
-5. **hwsim in CI** (GitHub `ubuntu-24.04`). `modprobe mac80211_hwsim radios=3` (from `linux-modules-extra-$(uname -r)` or `linux-modules`; if the runner's kernel lacks it, built from the kernel source of the running version, hash logged). Each scenario puts a client in a network namespace with one hwsim radio (`iw phy phyN set netns`) and runs the real helper (as root, without D-Bus, through its `--run-profile` test entry) against these profiles:
+4. **GUI.** The canvas model (pure), a wire dragged in a real egui frame (`Context::run_ui` without a renderer) with simulated pointer input, and every tab of the window rendered headless in demo mode.
+5. **hwsim in CI** (GitHub `ubuntu-24.04`, `scripts/ci/`). `mac80211_hwsim radios=5` (from the running kernel's modules or `linux-modules-extra-$(uname -r)`; if the runner's kernel lacks it, built from the kernel source of the running version, hash logged). Each scenario puts clients in network namespaces with hwsim radios of their own (`iw phy phyN set netns`) and runs the real helper (as root, without D-Bus, through its `--run-profile` test entry) against these profiles, then checks that nothing of ours is left:
    - `caps` and `caps --json` against three radios;
    - open AP + client (wpa_supplicant in the netns), DHCP lease from dnsmasq, ping;
    - multi-SSID (two BSS on one radio) with separate subnets and zones, isolation between them checked by ping;
    - WPA2-PSK, WPA3-SAE (PMF required), transition mode with a WPA2-only and an SAE client;
    - OWE and OWE transition;
    - Enterprise with hostapd's internal EAP server (PEAP-MSCHAPv2, test certificates generated in the job) and a client;
-   - mesh open (nl80211 join) between two radios, and SAE mesh when wpa_supplicant has `CONFIG_MESH`;
+   - open mesh and open IBSS (nl80211 joins) with a peer made with `iw`;
    - NAT: client → uplink (a veth pair into a third namespace as "internet"), masquerade checked by the source address seen there; internet-only blocks a private destination;
    - firewall: our table only (`nft list tables` before and after), atomic replace, revert without confirm;
-   - takeover with NetworkManager present (NM installed in the job), handback.
+   - a Wi-Fi uplink (station) to an AP of the job's own, with dhcpcd, the host's default route unchanged;
+   - through D-Bus and polkit as the runner user with the installed files (`scripts/ci/hwsim-dbus.sh`): `up --yes`, `status`, `log`, `fw show`, `scan`, `down`; then a card taken from NetworkManager (NM installed in the job, limited to `wlan*`) and handed back.
+
+   Not in CI yet: SAE mesh and RSN IBSS through wpa_supplicant (the generated configs are unit-tested; the runner's wpa_supplicant build decides), DFS (hwsim's world domain has no radar channels to clear), the networkd DHCP server, iwd (refused by design).
 
 ## 10. Phases
 
@@ -638,13 +646,14 @@ No network access of our own, no update check (updates come with the distributio
 |---|---|---|
 | 0 | research, design, questions | done |
 | 1 | workspace, capability detection (nl80211 + sysfs), `caps` text/JSON/record/replay, capability cards in egui, CI skeleton | done |
-| 2 | core model: profile TOML, validation, address planning, config generators, PBKDF2, redactor | |
-| 3 | netlink write side (interfaces, joins, scan/survey, rtnetlink) | |
-| 4 | helper: D-Bus, polkit, allowlist, executor, supervision, takeover/handback, journal, confirm-or-revert | |
-| 5 | firewall and routing: zones, policies, nft JSON, policy routing, suggestions, other-firewall detection | |
-| 6 | client library and full CLI; autostart | |
-| 7 | GUI: canvas builder, lists, firewall matrix, log, survey | |
-| 8 | hwsim CI scenarios, docs, review, release (crates.io, signed binaries) | |
+| 2 | core model: profile TOML, validation, address planning, config generators, PBKDF2, redactor | done |
+| 3 | netlink write side (interfaces, joins, scan/survey, rtnetlink) | done |
+| 4 | helper: D-Bus, polkit, allowlist, executor, supervision, takeover/handback, journal, confirm-or-revert | done |
+| 5 | firewall and routing: zones, policies, nft JSON, policy routing, suggestions, other-firewall detection | done |
+| 6 | client library and full CLI; autostart | done |
+| 7 | GUI: canvas builder, lists, firewall matrix, log, survey | done |
+| 8 | hwsim CI scenarios, docs | done (CI not run yet: the push waits) |
+| 9 | three independent reviews and their fixes; real sticks; release (crates.io, signed binaries, screenshots from CI) | next |
 
 ## 11. Supply chain
 
@@ -657,10 +666,13 @@ Every dependency goes through axross's gate (`security/supply-chain-cargo.toml`,
 | `toml` | 1.1.8 (+ `toml_writer` 1.1.3, new: reviewed) | profiles (user decision: TOML) | `toml_edit` (keeps comments; more code); JSON (not the user's choice) |
 | `zbus` | 5.19.0 | helper service, polkit call, NetworkManager/networkd/iwd, client proxy | `dbus` (libdbus C binding), own Unix socket (§ 1.3) |
 | `eframe` / `egui` | 0.37.0 (glow, x11, wayland) | GUI, like the other axross apps; 0.38 is younger than 14 days | — |
+| `async-signal` / `futures-lite` | 0.2.14 / 2.6.1 (in the tree through zbus) | SIGTERM/SIGINT/SIGHUP in the helper without `unsafe` (tear down, hand back) | `signal-hook` (not in the tree), own `sigaction` (`unsafe`) |
+
+Every locked crate (332 crate versions) has a reviewed baseline entry; all but `toml_writer` (reviewed for this project) come from axross-amp's and axross-files-matrix's baselines at the same versions, and the lock was pinned to those versions where cargo picked newer ones.
 
 There is **no** tokio, no argument-parsing crate (the CLI parses by hand; every option is in `--help`), no logging framework, no netlink crate and no nftables crate.
 
-**Programs at run time** (from the distribution, not bundled): hostapd, wpa_supplicant, dnsmasq, dhcpcd, nft, udevadm, networkctl (optional).
+**Programs at run time** (from the distribution, not bundled): hostapd, wpa_supplicant, dnsmasq, dhcpcd, nft, udevadm; `busctl` (systemd) for the autostart unit.
 
 **CI actions:**
 

@@ -1,24 +1,33 @@
 # axross-wifi-manager
 
-Bring up and manage **several Wi-Fi networks at once** on Linux. You get access points with several SSIDs per card, Wi-Fi uplinks, 802.11s mesh and IBSS, and a channel survey.
+Bring up and manage **several Wi-Fi networks at once** on Linux. You get access points with several SSIDs per card, Wi-Fi uplinks, 802.11s mesh and IBSS, and a channel survey for planning.
 
-It checks what each USB stick or PCIe card can do, plans addresses, DHCP and DNS, suggests routes and sets nftables rules for "what goes where". It comes as an egui GUI with a canvas to build the setup, and as a CLI with the same actions.
+It checks what each USB stick or PCIe card can do, plans addresses, DHCP and DNS, suggests routes and sets nftables rules for "what goes where". It comes as an egui GUI with a canvas to build the setup, and as a CLI with the same actions. Changes go through a small privileged helper (systemd + polkit) with an allowlist.
 
-**Status: early development.** Capability detection works, the rest is being built ([docs/DESIGN.md](docs/DESIGN.md) § 10). It has been tested against simulated radios only, not yet on real sticks.
+**Status: before the first release.** Everything is built and tested against simulated radios (mac80211_hwsim in CI). It has **not yet been run on real sticks**. Screenshots follow with the first release.
 
 ## Quickstart
 
-From source (Rust 1.95 or newer, Linux):
+From source (Rust 1.95 or newer, Linux), with hostapd, wpa_supplicant, dnsmasq, dhcpcd and nftables installed:
 
 ```sh
-cargo install axross-wifi-cli        # the command line: axross-wifi
-cargo install axross-wifi-gui        # the GUI: axross-wifi-manager
-axross-wifi caps                     # what every radio supports
-axross-wifi caps --json
-axross-wifi-manager
-```
+cargo build --release
+sudo dist/install.sh target/release          # helper, D-Bus, polkit and systemd files
 
-Reading the capabilities needs no privileges. Bringing networks up goes through a small privileged helper (systemd + polkit), described in the long README.
+axross-wifi caps                             # what every radio supports
+axross-wifi-manager --demo                   # the GUI on simulated radios
+axross-wifi-manager                          # the GUI on yours
+
+axross-wifi profile new lab
+axross-wifi radio add lab r1 --phy phy1 --channel 6 --country DE
+axross-wifi zone add lab guest
+axross-wifi zone add lab wan --uplink --if eth0
+axross-wifi net add lab guest --role ap --radio r1 --ssid Guest --zone guest --security wpa2-wpa3 --secret guest-psk
+axross-wifi secret set guest-psk
+axross-wifi policy add lab guest wan internet
+axross-wifi up lab                           # asks polkit; firewall changes are reverted unless you keep them
+axross-wifi down
+```
 
 More: **[the full README](docs/README-full.md)**, the [design](docs/DESIGN.md), the [open questions](docs/QUESTIONS.md).
 
