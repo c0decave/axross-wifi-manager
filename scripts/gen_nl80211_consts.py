@@ -29,6 +29,8 @@ ENUMS = {
     "nl80211_bss": ("NL80211_BSS_", False),
     "nl80211_survey_info": ("NL80211_SURVEY_INFO_", False),
     "nl80211_mntr_flags": ("NL80211_MNTR_FLAG_", False),
+    "nl80211_wiphy_radio_attrs": ("NL80211_WIPHY_RADIO_ATTR_", False),
+    "nl80211_wiphy_radio_freq_range": ("NL80211_WIPHY_RADIO_FREQ_ATTR_", False),
 }
 FLAG_ENUMS = {
     "nl80211_feature_flags": "NL80211_FEATURE_",

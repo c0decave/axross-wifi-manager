@@ -126,6 +126,16 @@ fn card(ui: &mut egui::Ui, p: &Palette, phy: &Phy) {
                     &format!("{}; total ≤ {}; channels ≤ {}", limits.join(", "), c.max_interfaces, c.num_channels),
                 );
             }
+            for r in &phy.radios {
+                let ranges: Vec<String> =
+                    r.freq_ranges_khz.iter().map(|(a, b)| format!("{}-{} MHz", a / 1000, b / 1000)).collect();
+                kv(
+                    ui,
+                    p,
+                    &format!("Radio {}", r.index),
+                    &format!("{}; {} combination(s) of its own", ranges.join(", "), r.combinations.len()),
+                );
+            }
             let ciphers: Vec<String> = phy.ciphers.iter().map(|c| c.name()).collect();
             kv(ui, p, "Ciphers", &ciphers.join(", "));
             if !phy.interfaces.is_empty() {

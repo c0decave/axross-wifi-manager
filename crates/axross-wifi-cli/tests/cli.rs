@@ -151,3 +151,26 @@ fn caps_from_a_recording() {
     assert_eq!(c, 2);
     assert!(e.contains("unknown option"));
 }
+
+/// The takeover flags land in the profile, each with its warning.
+#[test]
+fn takeover_flags_are_explicit_and_warned() {
+    let home = std::env::temp_dir().join(format!("axw-cli-flags-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    assert_eq!(run(&home, &["profile", "new", "t"], None).0, 0);
+    let (c, _, e) = run(
+        &home,
+        &["radio", "add", "t", "r1", "--phy", "phy0", "--allow-uplink", "--force-session", "--release-from-iwd"],
+        None,
+    );
+    assert_eq!(c, 0, "{e}");
+    assert!(e.contains("uplink") && e.contains("remote session"), "{e}");
+    let toml = std::fs::read_to_string(home.join("axross-wifi/profiles/t.toml")).unwrap();
+    for k in ["allow_uplink_takeover = true", "force_session_takeover = true", "release_from_iwd = true"] {
+        assert!(toml.contains(k), "{k}: {toml}");
+    }
+    let (c, _, _) = run(&home, &["radio", "add", "t", "r2", "--phy", "phy1", "--force"], None);
+    assert_eq!(c, 2, "an unknown option is a usage error");
+    let _ = std::fs::remove_dir_all(&home);
+}

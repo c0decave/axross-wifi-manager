@@ -82,6 +82,17 @@ fn render_phy(out: &mut String, p: &Phy, verbose: bool) {
     if p.combinations.is_empty() {
         let _ = writeln!(out, "  combinations: none advertised (one interface at a time)");
     }
+    for r in &p.radios {
+        let ranges: Vec<String> =
+            r.freq_ranges_khz.iter().map(|(a, b)| format!("{}-{} MHz", a / 1000, b / 1000)).collect();
+        let _ = writeln!(
+            out,
+            "  radio {}: {}; {} combination(s) of its own (checked as well)",
+            r.index,
+            ranges.join(", "),
+            r.combinations.len()
+        );
+    }
     for (i, c) in p.combinations.iter().enumerate() {
         let limits: Vec<String> = c
             .limits

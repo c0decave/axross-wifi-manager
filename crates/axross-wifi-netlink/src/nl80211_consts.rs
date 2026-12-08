@@ -947,6 +947,15 @@ pub const MNTR_FLAG_OTHER_BSS: u16 = 4;
 pub const MNTR_FLAG_COOK_FRAMES: u16 = 5;
 pub const MNTR_FLAG_ACTIVE: u16 = 6;
 
+// enum nl80211_wiphy_radio_attrs
+pub const WIPHY_RADIO_ATTR_INDEX: u16 = 1;
+pub const WIPHY_RADIO_ATTR_FREQ_RANGE: u16 = 2;
+pub const WIPHY_RADIO_ATTR_INTERFACE_COMBINATION: u16 = 3;
+
+// enum nl80211_wiphy_radio_freq_range
+pub const WIPHY_RADIO_FREQ_ATTR_START: u16 = 1;
+pub const WIPHY_RADIO_FREQ_ATTR_END: u16 = 2;
+
 // enum nl80211_feature_flags
 pub const FEATURE_FLAG_NAMES: &[(u32, &str)] = &[
     (0x1, "sk-tx-status"),

@@ -801,7 +801,24 @@ impl App {
                                 changed = true;
                             }
                             changed |= ui.checkbox(&mut r.dfs, "DFS").changed();
+                            changed |= ui
+                                .checkbox(&mut r.allow_uplink_takeover, "may take the uplink card")
+                                .on_hover_text("Also a card that carries the host's default route: that connection drops while the card is ours.")
+                                .changed();
+                            changed |= ui
+                                .checkbox(&mut r.force_session_takeover, "even with a remote session")
+                                .on_hover_text("Also a card that carries a connection from another machine (SSH): it drops. Apply then always asks to keep or revert; without an answer the card is handed back.")
+                                .changed();
                         });
+                        if r.allow_uplink_takeover || r.force_session_takeover {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}: taking this card may cut your own connection; unless you keep the change in time it is reverted",
+                                    r.id
+                                ))
+                                .color(pal.accent),
+                            );
+                        }
                     }
                     if changed {
                         self.changed();

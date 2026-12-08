@@ -332,6 +332,24 @@ pub struct IfaceCombination {
     pub beacon_int_min_gcd: Option<u32>,
 }
 
+/// One of the physical radios of a multi-radio wiphy
+/// (`NL80211_ATTR_WIPHY_RADIOS`, Linux 6.12 and later): the frequencies it
+/// serves and the combinations it allows on its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WiphyRadio {
+    pub index: u32,
+    /// (start, end) in kHz.
+    pub freq_ranges_khz: Vec<(u32, u32)>,
+    pub combinations: Vec<IfaceCombination>,
+}
+
+impl WiphyRadio {
+    pub fn covers(&self, freq_mhz: u32) -> bool {
+        let k = freq_mhz.saturating_mul(1000);
+        self.freq_ranges_khz.iter().any(|(a, b)| *a <= k && k <= *b)
+    }
+}
+
 /// The DFS state of a radar channel (`enum nl80211_dfs_state`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -659,7 +677,13 @@ pub struct Phy {
     pub supported_iftypes: Vec<IfType>,
     /// Types that need no slot in a combination (usually monitor, AP/VLAN).
     pub software_iftypes: Vec<IfType>,
+    /// The combinations of the whole wiphy (for a multi-radio wiphy: of all
+    /// its radios together).
     pub combinations: Vec<IfaceCombination>,
+    /// The physical radios of a multi-radio wiphy, each with its own
+    /// combinations (empty for the usual one-radio wiphy).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub radios: Vec<WiphyRadio>,
     pub bands: Vec<Band>,
     pub ciphers: Vec<Cipher>,
     pub features: Features,
@@ -695,6 +719,7 @@ impl Phy {
             supported_iftypes: Vec::new(),
             software_iftypes: Vec::new(),
             combinations: Vec::new(),
+            radios: Vec::new(),
             bands: Vec::new(),
             ciphers: Vec::new(),
             features: Features::default(),

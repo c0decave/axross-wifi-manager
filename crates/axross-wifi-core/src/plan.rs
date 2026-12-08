@@ -892,6 +892,7 @@ pub fn plan(
             req.radar_widths.push(width_enum(c.width_mhz));
             req.region = caps.regulatory.as_ref().map(|r| r.dfs_region);
         }
+        req.freq_mhz = rp.channel.as_ref().map(|c| c.freq_mhz);
         let verdict = combo::check(phy, &req);
         if let ComboVerdict::DoesNotFit { reasons } = &verdict {
             cx.err(&subject, format!("{} cannot run these interfaces together: {}", phy.name, reasons.join("; ")));

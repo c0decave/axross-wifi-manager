@@ -34,6 +34,10 @@ pub struct ComboRequest {
     pub region: Option<DfsRegion>,
     /// Beacon intervals (TU) of the beaconing interfaces (AP, mesh, IBSS).
     pub beacon_intervals: Vec<u32>,
+    /// The fixed channel's frequency, when there is one: on a multi-radio
+    /// wiphy it picks the physical radio whose combinations apply too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freq_mhz: Option<u32>,
 }
 
 /// The answer, with the reason for every combination that does not fit.
@@ -90,15 +94,45 @@ pub fn check(phy: &Phy, req: &ComboRequest) -> ComboVerdict {
         };
     }
     let mut reasons = Vec::new();
+    let mut fits = None;
     for (i, c) in phy.combinations.iter().enumerate() {
         match why_not(c, &counted, req) {
             None => {
-                return ComboVerdict::Fits { combination: Some(i) };
+                fits = Some(i);
+                break;
             }
             Some(r) => reasons.push(format!("combination {}: {r}", i + 1)),
         }
     }
-    ComboVerdict::DoesNotFit { reasons }
+    let Some(i) = fits else { return ComboVerdict::DoesNotFit { reasons } };
+    // a multi-radio wiphy: the physical radio of the channel must allow it
+    // too (mac80211 checks both)
+    if !phy.radios.is_empty() {
+        let radios: Vec<_> = match req.freq_mhz {
+            Some(f) => phy.radios.iter().filter(|r| r.covers(f)).collect(),
+            None => phy.radios.iter().collect(),
+        };
+        if radios.is_empty() {
+            return ComboVerdict::DoesNotFit {
+                reasons: vec![format!("no radio of {} serves {} MHz", phy.name, req.freq_mhz.unwrap_or(0))],
+            };
+        }
+        let mut per_radio = Vec::new();
+        let ok = radios.iter().any(|r| {
+            r.combinations.is_empty()
+                || r.combinations.iter().enumerate().any(|(j, c)| match why_not(c, &counted, req) {
+                    None => true,
+                    Some(why) => {
+                        per_radio.push(format!("radio {} combination {}: {why}", r.index, j + 1));
+                        false
+                    }
+                })
+        });
+        if !ok {
+            return ComboVerdict::DoesNotFit { reasons: per_radio };
+        }
+    }
+    ComboVerdict::Fits { combination: Some(i) }
 }
 
 /// Only the type rule (no channels, radar, beacons): used by the capability
@@ -155,11 +189,9 @@ fn why_not(c: &IfaceCombination, counted: &[IfType], req: &ComboRequest) -> Opti
             return Some(format!("no radar detection at {}", w.label()));
         }
     }
-    if let Some(region) = req.region
-        && !req.radar_widths.is_empty()
-        && !c.radar_detect_regions.is_empty()
-        && !c.radar_detect_regions.contains(&region)
-    {
+    // (the kernel takes an unknown region as "unset": BIT(NL80211_DFS_UNSET))
+    let region = req.region.unwrap_or(DfsRegion::Unset);
+    if !req.radar_widths.is_empty() && !c.radar_detect_regions.is_empty() && !c.radar_detect_regions.contains(&region) {
         return Some(format!("no radar detection in the {} region", region.label()));
     }
     let bis: Vec<u32> = req.beacon_intervals.iter().copied().filter(|b| *b > 0).collect();
@@ -319,6 +351,57 @@ mod tests {
         assert!(check(&gcd_phy, &r).fits());
         let r4 = ComboRequest { beacon_intervals: vec![100, 150], ..r };
         assert!(!check(&gcd_phy, &r4).fits());
+    }
+
+    #[test]
+    fn an_unknown_dfs_region_counts_as_unset() {
+        let mut p = hwsim_phy();
+        p.combinations[0].radar_detect_regions = vec![DfsRegion::Etsi];
+        let r = ComboRequest {
+            ifaces: vec![IfType::Ap, IfType::Ap],
+            channels: 1,
+            radar_widths: vec![ChanWidth::W20],
+            ..Default::default()
+        };
+        // the kernel checks BIT(NL80211_DFS_UNSET) when no region is set
+        assert!(!check(&p, &r).fits());
+        assert!(check(&p, &ComboRequest { region: Some(DfsRegion::Etsi), ..r.clone() }).fits());
+        p.combinations[0].radar_detect_regions.push(DfsRegion::Unset);
+        assert!(check(&p, &r).fits());
+    }
+
+    #[test]
+    fn a_multi_radio_wiphy_checks_the_radio_of_the_channel() {
+        use crate::caps::WiphyRadio;
+        // the wiphy as a whole allows four APs; the 2.4 GHz radio only one
+        let mut p = hwsim_phy();
+        let mut one = p.combinations[0].clone();
+        one.limits = vec![IfaceLimit { max: 1, types: vec![IfType::Station, IfType::Ap] }];
+        one.max_interfaces = 1;
+        let four = p.combinations[0].clone();
+        p.radios = vec![
+            WiphyRadio { index: 0, freq_ranges_khz: vec![(2_400_000, 2_500_000)], combinations: vec![one] },
+            WiphyRadio { index: 1, freq_ranges_khz: vec![(5_150_000, 5_895_000)], combinations: vec![four] },
+        ];
+        let two_aps = |f| ComboRequest {
+            ifaces: vec![IfType::Ap, IfType::Ap],
+            channels: 1,
+            freq_mhz: Some(f),
+            ..Default::default()
+        };
+        match check(&p, &two_aps(2437)) {
+            ComboVerdict::DoesNotFit { reasons } => {
+                assert!(reasons[0].starts_with("radio 0 combination 1"), "{reasons:?}")
+            }
+            v => panic!("{v:?}"),
+        }
+        assert!(check(&p, &two_aps(5180)).fits());
+        assert!(!check(&p, &two_aps(5955)).fits(), "no radio serves 6 GHz here");
+        // no fixed channel: some radio must allow it
+        assert!(check(&p, &ComboRequest { freq_mhz: None, ..two_aps(0) }).fits());
+        // a radio without combinations of its own adds no limit
+        p.radios[0].combinations.clear();
+        assert!(check(&p, &two_aps(2437)).fits());
     }
 
     #[test]

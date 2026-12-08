@@ -38,7 +38,13 @@ Profiles (files in ~/.config/axross-wifi)
                           what would be done (secrets redacted)
   radio add NAME ID (--phy P | --mac M | --usb V:P | --pci SLOT)
             [--band 2.4|5|6] [--channel N|auto] [--width 20|40|80|160]
-            [--country CC] [--dfs] [--allow-uplink]
+            [--country CC] [--dfs] [--allow-uplink] [--force-session]
+            [--release-from-iwd]
+                          --allow-uplink: may take the card of the host's
+                          uplink (its connection drops); --force-session:
+                          even while it carries a remote session (SSH):
+                          only with the keep-or-revert confirmation;
+                          --release-from-iwd: may restart iwd without it
   radio rm NAME ID
   net list NAME
   net add NAME ID --role ap|station|mesh|ibss --radio R --ssid S --zone Z
@@ -464,7 +470,19 @@ fn radio(a: &mut Args) -> Result<ExitCode, String> {
                     "--width" => r.width = a.value(&o)?.parse().map_err(|_| "a width in MHz")?,
                     "--country" => r.country = Some(a.value(&o)?.to_ascii_uppercase()),
                     "--dfs" => r.dfs = true,
-                    "--allow-uplink" => r.allow_uplink_takeover = true,
+                    "--allow-uplink" => {
+                        eprintln!(
+                            "warning: {id} may take the card of the host's uplink; the connection through it drops while the card is ours"
+                        );
+                        r.allow_uplink_takeover = true
+                    }
+                    "--force-session" => {
+                        eprintln!(
+                            "warning: {id} may take a card that carries a remote session (SSH): it drops; only `up` with the keep-or-revert confirmation brings the card back if you cannot answer"
+                        );
+                        r.force_session_takeover = true
+                    }
+                    "--release-from-iwd" => r.release_from_iwd = true,
                     other => return Err(format!("radio add: unknown option {other:?}")),
                 }
             }
