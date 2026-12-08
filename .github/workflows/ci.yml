@@ -2,6 +2,7 @@ name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_call:
 
@@ -69,11 +70,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Rust (rustup, stable, with clippy and rustfmt)
-        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      # (pinned: a new clippy must not fail the build by itself)
+      - name: Rust (rustup, 1.99.1, with clippy and rustfmt)
+        run: rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt && rustup default 1.99.1
       - name: Generated nl80211 constants match the kernel header (Linux v6.12)
         run: |
           curl -fsSL -o "$RUNNER_TEMP/nl80211.h" "https://raw.githubusercontent.com/torvalds/linux/v6.12/include/uapi/linux/nl80211.h"
+          echo "8d15b4ab02c3a608b1facde7d1136d1a0a7a174b8be0f4be98561398abe0383f  $RUNNER_TEMP/nl80211.h" | sha256sum -c -
           python3 -I scripts/gen_nl80211_consts.py "$RUNNER_TEMP/nl80211.h" --check
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -97,8 +100,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Rust (rustup, stable)
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Rust (rustup, 1.99.1)
+        run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
       - run: cargo build --locked -p axross-wifi-cli -p axross-wifi-helper
       - name: The programs the helper runs, and the test tools
         run: |
