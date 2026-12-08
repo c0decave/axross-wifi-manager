@@ -43,19 +43,29 @@ pub fn wep_key(s: &str) -> Result<Vec<u8>, String> {
     Err("5 or 13 characters, or 10 or 26 hex digits".into())
 }
 
-/// A RADIUS shared secret or a key password: 1-128 printable ASCII (hostapd
-/// reads these raw to the end of the line).
+/// A RADIUS shared secret or a key password: 8-128 printable ASCII (hostapd
+/// reads these raw to the end of the line). Every secret has at least 5
+/// characters, so that the log redactor (which leaves strings shorter than
+/// 4 alone) never misses one.
 pub fn line_secret(s: &str) -> Result<(), String> {
-    if !(1..=128).contains(&s.len()) || !printable(s) {
-        return Err("1 to 128 printable ASCII characters".into());
+    if !(8..=128).contains(&s.len()) || !printable(s) {
+        return Err("8 to 128 printable ASCII characters".into());
     }
     Ok(())
 }
 
-/// An EAP password (written as hex): 1-128 bytes, no NUL.
+/// A key's password: 4-128 printable ASCII.
+pub fn key_password(s: &str) -> Result<(), String> {
+    if !(4..=128).contains(&s.len()) || !printable(s) {
+        return Err("4 to 128 printable ASCII characters".into());
+    }
+    Ok(())
+}
+
+/// An EAP password (written as hex): 8-128 bytes, no NUL.
 pub fn eap_password(s: &str) -> Result<(), String> {
-    if !(1..=128).contains(&s.len()) || s.contains('\0') {
-        return Err("1 to 128 characters".into());
+    if !(8..=128).contains(&s.len()) || s.contains('\0') {
+        return Err("8 to 128 characters".into());
     }
     Ok(())
 }
@@ -148,7 +158,7 @@ pub fn check_network(n: &Network, secrets: &Secrets) -> Vec<String> {
                     if e.private_key_password.is_some()
                         && let Some(v) = need(secrets, &e.private_key_password, "the key password", &mut out)
                     {
-                        rule(&mut out, "the key password", &e.private_key_password, line_secret(v));
+                        rule(&mut out, "the key password", &e.private_key_password, key_password(v));
                     }
                     for u in &e.users {
                         if let Err(err) = eap_identity(&u.identity) {
@@ -186,7 +196,7 @@ pub fn check_network(n: &Network, secrets: &Secrets) -> Vec<String> {
                 if e.private_key_password.is_some()
                     && let Some(v) = need(secrets, &e.private_key_password, "the key password", &mut out)
                 {
-                    rule(&mut out, "the key password", &e.private_key_password, eap_password(v));
+                    rule(&mut out, "the key password", &e.private_key_password, key_password(v));
                 }
             }
         }
@@ -214,6 +224,9 @@ mod tests {
         assert_eq!(wep_key("0102030405").unwrap(), vec![1, 2, 3, 4, 5]);
         assert!(wep_key("abcdef").is_err());
         assert!(line_secret("radius secret").is_ok());
+        assert!(line_secret("short").is_err());
+        assert!(eap_password("Zq9").is_err(), "the redactor would miss it");
+        assert!(key_password("abcd").is_ok() && key_password("abc").is_err());
         assert!(line_secret("x\ny").is_err());
         assert!(eap_identity("alice@example.org").is_ok());
         assert!(eap_identity("a\"b").is_err());

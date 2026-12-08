@@ -93,7 +93,8 @@ pub fn suggest(profile: &Profile, plan: &Plan, host: &HostState) -> Vec<Suggesti
                 r.table,
                 r.dev,
                 match r.gateway {
-                    crate::plan::Gateway::FromMain => " (its gateway is taken from its DHCP lease and followed)",
+                    crate::plan::Gateway::FromLease => " (its gateway is taken from its DHCP lease and followed; dhcpcd itself installs no routes)",
+                    crate::plan::Gateway::FromMain => " (its gateway is taken from the main table and followed)",
                     _ => "",
                 }
             ),

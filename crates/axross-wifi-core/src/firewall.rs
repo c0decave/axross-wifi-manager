@@ -99,8 +99,15 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
         json!({"delete": {"table": table()}}),
         json!({"add": {"table": table()}}),
     ];
+    // (bridged ports belong to their LAN: with br_netfilter their frames
+    // pass the IP hooks under the port's name, and must not hit our drops)
     let ours: Vec<String> = {
-        let mut v: Vec<String> = plan.interfaces.iter().map(|i| i.name.clone()).collect();
+        let mut v: Vec<String> = plan
+            .interfaces
+            .iter()
+            .filter(|i| crate::plan::bridge_of(plan, &i.name).is_none())
+            .map(|i| i.name.clone())
+            .collect();
         v.sort();
         v.dedup();
         v
@@ -152,13 +159,37 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
         let v: Vec<String> = dhcp_ifs.into_iter().collect();
         cmds.push(rule("input", vec![ifmatch("iifname", &v), dport("udp", &[67, 547]), verdict("accept")], "DHCP"));
     }
-    if !dns_ifs.is_empty() {
-        let v: Vec<String> = dns_ifs.into_iter().collect();
-        cmds.push(rule(
-            "input",
-            vec![ifmatch("iifname", &v), l4proto(&["tcp", "udp"]), dport("th", &[53]), verdict("accept")],
-            "DNS",
-        ));
+    // DNS only to the network's own router address (not to another
+    // network's dnsmasq, nor to a resolver of the host's on 0.0.0.0)
+    for i in &dns_ifs {
+        for np in &plan.networks {
+            for (f, _, gw) in np.v4.iter().filter(|(f, _, _)| f == i) {
+                cmds.push(rule(
+                    "input",
+                    vec![
+                        ifmatch("iifname", std::slice::from_ref(f)),
+                        json!({"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "daddr"}}, "right": gw.to_string()}}),
+                        l4proto(&["tcp", "udp"]),
+                        dport("th", &[53]),
+                        verdict("accept"),
+                    ],
+                    "DNS",
+                ));
+            }
+            for (f, sn) in np.v6.iter().filter(|(f, _)| f == i) {
+                cmds.push(rule(
+                    "input",
+                    vec![
+                        ifmatch("iifname", std::slice::from_ref(f)),
+                        json!({"match": {"op": "==", "left": {"payload": {"protocol": "ip6", "field": "daddr"}}, "right": sn.host(1).to_string()}}),
+                        l4proto(&["tcp", "udp"]),
+                        dport("th", &[53]),
+                        verdict("accept"),
+                    ],
+                    "DNS",
+                ));
+            }
+        }
     }
     if !client_ifs.is_empty() {
         let v: Vec<String> = client_ifs.into_iter().collect();
@@ -201,6 +232,20 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
         "replies",
     ));
     cmds.push(rule("forward", vec![ifmatch("iifname", &ours), ct_state(&["invalid"]), verdict("drop")], ""));
+    // client isolation also through the router: nothing back into the same
+    // interface (a hairpin past hostapd's ap_isolate)
+    for np in &plan.networks {
+        if profile.network(&np.id).is_some_and(|n| n.isolate_clients) {
+            for i in np.ifaces.iter().filter(|i| ours.contains(i)) {
+                let one = std::slice::from_ref(i);
+                cmds.push(rule(
+                    "forward",
+                    vec![ifmatch("iifname", one), ifmatch("oifname", one), verdict("drop")],
+                    &format!("{} isolated", np.id),
+                ));
+            }
+        }
+    }
     // networks in one zone reach each other
     for z in &profile.zones {
         let ifs = zone_ifs(&z.id);
@@ -264,8 +309,14 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
                     &label,
                 ));
                 if profile.settings.nat66 {
-                    let set6: Vec<Value> =
-                        merge_v6(PRIVATE_V6.to_vec()).iter().map(|n| prefix(n.addr, n.len)).collect();
+                    let mut p6: Vec<V6Net> = PRIVATE_V6.to_vec();
+                    for i in &to {
+                        p6.extend(host.addrs.iter().filter(|a| &a.ifname == i).filter_map(|a| match a.addr {
+                            crate::net::IfAddr::V6 { addr, len } => Some(V6Net::containing(addr, len)),
+                            _ => None,
+                        }));
+                    }
+                    let set6: Vec<Value> = merge_v6(p6).iter().map(|n| prefix(n.addr, n.len)).collect();
                     cmds.push(rule(
                         "forward",
                         vec![
@@ -292,7 +343,97 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
     cmds.push(rule("forward", vec![ifmatch("iifname", &ours), verdict("drop")], "no policy: dropped"));
     cmds.push(rule("forward", vec![ifmatch("oifname", &ours), verdict("drop")], "no policy: dropped"));
     cmds.extend(nat);
+    cmds.extend(bridge_table(profile, plan));
     json!({"nftables": cmds})
+}
+
+/// The bridge-family table: isolated networks bridged into a LAN may not
+/// reach our other ports in the same bridge (hostapd's ap_isolate covers
+/// one BSS only). Empty when nothing is bridged and isolated.
+fn bridge_table(profile: &Profile, plan: &Plan) -> Vec<Value> {
+    let mut rules = Vec::new();
+    for b in &plan.bridges {
+        for np in &plan.networks {
+            if !profile.network(&np.id).is_some_and(|n| n.isolate_clients && n.bridge.is_some()) {
+                continue;
+            }
+            for i in np.ifaces.iter().filter(|i| b.members.contains(i)) {
+                let others: Vec<String> = b.members.clone();
+                rules.push(json!({"add": {"rule": {
+                    "family": "bridge", "table": TABLE, "chain": "forward",
+                    "expr": [ifmatch("iifname", std::slice::from_ref(i)), ifmatch("oifname", &others), verdict("drop")],
+                    "comment": format!("{} isolated in {}", np.id, b.name)
+                }}}));
+            }
+        }
+    }
+    if rules.is_empty() {
+        return rules;
+    }
+    let t = json!({"family": "bridge", "name": TABLE});
+    let mut v = vec![
+        json!({"add": {"table": t.clone()}}),
+        json!({"delete": {"table": t.clone()}}),
+        json!({"add": {"table": t}}),
+        json!({"add": {"chain": {"family": "bridge", "table": TABLE, "name": "forward", "type": "filter", "hook": "forward", "prio": 0, "policy": "accept"}}}),
+    ];
+    v.extend(rules);
+    v
+}
+
+/// Whether a ruleset has the bridge-family table.
+pub fn has_bridge_table(v: &Value) -> bool {
+    v["nftables"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|c| c.pointer("/add/table/family").and_then(Value::as_str) == Some("bridge")))
+}
+
+/// Removes our bridge-family table (only run when one was made).
+pub fn remove_bridge() -> Value {
+    let t = json!({"family": "bridge", "name": TABLE});
+    json!({"nftables": [{"add": {"table": t.clone()}}, {"delete": {"table": t}}]})
+}
+
+/// Rules the helper adds when it switched forwarding on for interfaces that
+/// were not routers before (docs/DESIGN.md § 5.3): they may forward only to
+/// and from our networks, never between the host's other networks (a LAN
+/// neighbour must not route through this host into a VPN or a container
+/// network). `v4_guard`: system interfaces whose IPv4 forwarding was off;
+/// `v6_guard`: IPv6 forwarding (all) was off.
+pub fn guard_rules(v4_guard: &[String], v6_guard: bool, ours: &[String]) -> Vec<Value> {
+    let mut v = Vec::new();
+    if ours.is_empty() {
+        return v;
+    }
+    let not_ours = |key: &str| json!({"match": {"op": "!=", "left": {"meta": {"key": key}}, "right": {"set": ours}}});
+    if !v4_guard.is_empty() {
+        v.push(rule(
+            "forward",
+            vec![ifmatch("iifname", v4_guard), not_ours("oifname"), nfproto("ipv4"), verdict("drop")],
+            "forwarding was off here: only to our networks",
+        ));
+    }
+    if v6_guard {
+        v.push(rule(
+            "forward",
+            vec![not_ours("iifname"), not_ours("oifname"), nfproto("ipv6"), verdict("drop")],
+            "IPv6 forwarding was off: only our networks",
+        ));
+    }
+    v
+}
+
+/// The interfaces our catch-all rules name (ours, not bridged).
+pub fn ours(plan: &Plan) -> Vec<String> {
+    let mut v: Vec<String> = plan
+        .interfaces
+        .iter()
+        .filter(|i| crate::plan::bridge_of(plan, &i.name).is_none())
+        .map(|i| i.name.clone())
+        .collect();
+    v.sort();
+    v.dedup();
+    v
 }
 
 /// The command that removes our table (and nothing else): create, then
@@ -329,7 +470,8 @@ pub fn only_our_table(v: &Value) -> bool {
                 } else {
                     (item.get("family"), item.get("table"))
                 };
-                if fam.and_then(Value::as_str) != Some(FAMILY) || name.and_then(Value::as_str) != Some(TABLE) {
+                let fam_ok = matches!(fam.and_then(Value::as_str), Some(FAMILY) | Some("bridge"));
+                if !fam_ok || name.and_then(Value::as_str) != Some(TABLE) {
                     return false;
                 }
             }
@@ -490,5 +632,236 @@ mod tests {
         let pl = plan(&p, Some(&crate::profile::Secrets::default()), &caps3(), &host(), &[]);
         assert!(only_our_table(&pl.nft));
         assert_eq!(pl.nft["nftables"].as_array().unwrap().len(), 7);
+    }
+}
+
+/// A small evaluator of the rulesets this module makes, so that the tests
+/// check what a packet meets, not how the rules read.
+#[cfg(test)]
+pub(crate) mod eval {
+    use std::net::IpAddr;
+
+    use serde_json::Value;
+
+    #[derive(Clone, Debug)]
+    pub struct Packet {
+        pub hook: &'static str,
+        pub iif: &'static str,
+        pub oif: &'static str,
+        pub daddr: IpAddr,
+        pub l4: &'static str,
+        pub dport: u16,
+        pub ct: &'static str,
+    }
+
+    impl Packet {
+        pub fn fwd(iif: &'static str, oif: &'static str, daddr: &str) -> Packet {
+            Packet { hook: "forward", iif, oif, daddr: daddr.parse().unwrap(), l4: "tcp", dport: 443, ct: "new" }
+        }
+        pub fn input(iif: &'static str, daddr: &str, l4: &'static str, dport: u16) -> Packet {
+            Packet { hook: "input", iif, oif: "", daddr: daddr.parse().unwrap(), l4, dport, ct: "new" }
+        }
+    }
+
+    fn str_in(right: &Value, v: &str) -> bool {
+        match right {
+            Value::String(s) => s == v,
+            Value::Object(o) => {
+                o.get("set").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(v)))
+            }
+            _ => false,
+        }
+    }
+
+    fn num_in(right: &Value, v: u64) -> bool {
+        match right {
+            Value::Number(n) => n.as_u64() == Some(v),
+            Value::Object(o) => {
+                o.get("set").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x.as_u64() == Some(v)))
+            }
+            _ => false,
+        }
+    }
+
+    fn addr_in(right: &Value, a: IpAddr) -> bool {
+        let one = |x: &Value| -> bool {
+            if let Some(s) = x.as_str() {
+                return s.parse::<IpAddr>().ok() == Some(a);
+            }
+            let p = &x["prefix"];
+            match (p["addr"].as_str().and_then(|s| s.parse::<IpAddr>().ok()), p["len"].as_u64(), a) {
+                (Some(IpAddr::V4(n)), Some(l), IpAddr::V4(x)) => crate::net::V4Net::containing(n, l as u8).contains(x),
+                (Some(IpAddr::V6(n)), Some(l), IpAddr::V6(x)) => crate::net::V6Net::containing(n, l as u8).contains(x),
+                _ => false,
+            }
+        };
+        match right {
+            Value::Object(o) if o.contains_key("set") => o["set"].as_array().is_some_and(|v| v.iter().any(one)),
+            other => one(other),
+        }
+    }
+
+    fn matches(m: &Value, p: &Packet) -> bool {
+        let op = m["op"].as_str().unwrap_or("==");
+        let left = &m["left"];
+        let right = &m["right"];
+        let v4 = p.daddr.is_ipv4();
+        let hit = if let Some(k) = left.pointer("/meta/key").and_then(Value::as_str) {
+            match k {
+                "iifname" => str_in(right, p.iif),
+                "oifname" => str_in(right, p.oif),
+                "nfproto" => str_in(right, if v4 { "ipv4" } else { "ipv6" }),
+                "l4proto" => str_in(right, p.l4),
+                other => panic!("meta {other}"),
+            }
+        } else if left.pointer("/ct/key").is_some() {
+            str_in(&serde_json::json!({"set": right}), p.ct) || str_in(right, p.ct)
+        } else if let Some(pl) = left.get("payload") {
+            match (pl["protocol"].as_str().unwrap_or(""), pl["field"].as_str().unwrap_or("")) {
+                ("ip", "daddr") => v4 && addr_in(right, p.daddr),
+                ("ip6", "daddr") => !v4 && addr_in(right, p.daddr),
+                ("udp", "dport") => p.l4 == "udp" && num_in(right, p.dport as u64),
+                ("tcp", "dport") => p.l4 == "tcp" && num_in(right, p.dport as u64),
+                ("th", "dport") => num_in(right, p.dport as u64),
+                other => panic!("payload {other:?}"),
+            }
+        } else {
+            panic!("left {left}")
+        };
+        // a protocol field of another family never matches, also not with !=
+        let family_gate = match left.get("payload").and_then(|pl| pl["protocol"].as_str()) {
+            Some("ip") => v4,
+            Some("ip6") => !v4,
+            _ => true,
+        };
+        family_gate && if op == "!=" { !hit } else { hit }
+    }
+
+    /// The verdict the ruleset gives a packet ("accept" or "drop").
+    pub fn verdict(rs: &Value, p: &Packet) -> String {
+        let cmds = rs["nftables"].as_array().unwrap();
+        let chain = cmds
+            .iter()
+            .filter_map(|c| c.pointer("/add/chain"))
+            .find(|c| c["hook"] == p.hook && c["family"] == "inet")
+            .expect("no base chain");
+        let name = chain["name"].as_str().unwrap();
+        for r in
+            cmds.iter().filter_map(|c| c.pointer("/add/rule")).filter(|r| r["chain"] == name && r["family"] == "inet")
+        {
+            let mut ok = true;
+            let mut v = None;
+            for e in r["expr"].as_array().unwrap() {
+                if let Some(m) = e.get("match") {
+                    if !matches(m, p) {
+                        ok = false;
+                        break;
+                    }
+                } else if e.get("accept").is_some() {
+                    v = Some("accept");
+                } else if e.get("drop").is_some() {
+                    v = Some("drop");
+                }
+            }
+            if ok && let Some(v) = v {
+                return v.into();
+            }
+        }
+        chain["policy"].as_str().unwrap().into()
+    }
+}
+
+#[cfg(test)]
+mod semantics {
+    use super::eval::{Packet, verdict};
+    use super::*;
+    use crate::fixtures::{PROFILE, caps3, host, secrets};
+    use crate::host::HostAddr;
+    use crate::net::IfAddr;
+    use crate::plan::plan;
+
+    /// The example profile with eth0 on a public subnet (so that the
+    /// uplink's own LAN is not inside 10/8 already).
+    fn setup(edit: impl FnOnce(&mut Profile)) -> (Value, crate::plan::Plan) {
+        let mut p = Profile::from_toml(PROFILE).unwrap();
+        edit(&mut p);
+        let mut s = secrets();
+        s.0.insert("lab-sae".into(), "lab sae password".into());
+        let mut h = host();
+        h.addrs = vec![
+            HostAddr { ifname: "eth0".into(), addr: IfAddr::V4 { addr: "203.0.113.5".parse().unwrap(), len: 24 } },
+            HostAddr { ifname: "eth0".into(), addr: IfAddr::V6 { addr: "2001:db8:5::5".parse().unwrap(), len: 64 } },
+        ];
+        h.routes.iter_mut().for_each(|r| r.gateway = Some("203.0.113.1".parse().unwrap()));
+        let pl = plan(&p, Some(&s), &caps3(), &h, &[]);
+        assert!(!pl.has_errors(), "{:#?}", pl.diags);
+        (pl.nft.clone(), pl)
+    }
+
+    #[test]
+    fn what_goes_where() {
+        let (rs, pl) = setup(|_| {});
+        let gw = |net: &str| pl.networks.iter().find(|n| n.id == net).unwrap().v4[0].2.to_string();
+        // guest -> internet: yes; guest -> the uplink's own LAN, private space: no
+        assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "eth0", "198.51.100.7")), "accept");
+        assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "eth0", "203.0.113.9")), "drop", "the uplink's subnet");
+        assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "eth0", "192.168.1.1")), "drop");
+        // no policy guest -> lab, nor to a foreign interface (catch-all)
+        assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "axw0a1", "10.42.2.5")), "drop");
+        assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "docker0", "172.17.0.2")), "drop");
+        // foreign traffic is not ours
+        assert_eq!(verdict(&rs, &Packet::fwd("eth0", "docker0", "172.17.0.2")), "accept");
+        // NAT without nat66: no IPv6 out
+        assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "eth0", "2001:db8:99::1")), "drop");
+        // replies come back
+        let mut reply = Packet::fwd("eth0", "axw0a0", "10.42.1.100");
+        reply.ct = "established";
+        assert_eq!(verdict(&rs, &reply), "accept");
+        // isolated clients: no hairpin through the router
+        assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "axw0a0", "10.42.1.101")), "drop");
+        // the host: guest only DHCP and DNS at its own router; lab also SSH
+        assert_eq!(verdict(&rs, &Packet::input("axw0a0", "255.255.255.255", "udp", 67)), "accept");
+        assert_eq!(verdict(&rs, &Packet::input("axw0a0", &gw("guest"), "udp", 53)), "accept");
+        assert_eq!(verdict(&rs, &Packet::input("axw0a0", &gw("lab"), "udp", 53)), "drop", "another network's DNS");
+        assert_eq!(verdict(&rs, &Packet::input("axw0a0", &gw("guest"), "tcp", 22)), "drop", "host_access none");
+        assert_eq!(verdict(&rs, &Packet::input("axw0a1", &gw("lab"), "tcp", 22)), "accept", "host_access ssh");
+        assert_eq!(verdict(&rs, &Packet::input("axw0a1", &gw("lab"), "tcp", 80)), "drop");
+        // the host's own uplink is not touched
+        assert_eq!(verdict(&rs, &Packet::input("eth0", "203.0.113.5", "tcp", 22)), "accept");
+    }
+
+    #[test]
+    fn deny_wins_and_nat66() {
+        // eth0 in two zones: guest -> wan internet, guest -> other deny
+        let (rs, _) = setup(|p| {
+            p.zones.push(crate::profile::Zone {
+                id: "other".into(),
+                kind: crate::profile::ZoneKind::Uplink,
+                interfaces: vec!["eth0".into()],
+                host_access: crate::profile::HostAccess::None,
+            });
+            p.policies.push(crate::profile::Policy { from: "guest".into(), to: "other".into(), action: Action::Deny });
+        });
+        assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "eth0", "198.51.100.7")), "drop", "deny first");
+        let (rs, _) = setup(|p| p.settings.nat66 = true);
+        assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "eth0", "2001:db8:99::1")), "accept");
+        assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "eth0", "2001:db8:5::9")), "drop", "the uplink's own IPv6 LAN");
+        assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "eth0", "fd00::1")), "drop");
+    }
+
+    #[test]
+    fn guards() {
+        let (mut rs, pl) = setup(|_| {});
+        let ours = ours(&pl);
+        let extra = guard_rules(&["eth0".into()], true, &ours);
+        rs["nftables"].as_array_mut().unwrap().extend(extra);
+        assert_eq!(verdict(&rs, &Packet::fwd("eth0", "wg0", "10.9.0.1")), "drop", "a LAN neighbour into the VPN");
+        assert_eq!(verdict(&rs, &Packet::fwd("eth0", "axw0a0", "10.42.1.5")), "drop", "no policy into guest");
+        let mut reply = Packet::fwd("eth0", "axw0a0", "10.42.1.100");
+        reply.ct = "established";
+        assert_eq!(verdict(&rs, &reply), "accept");
+        assert_eq!(verdict(&rs, &Packet::fwd("wg0", "docker0", "fd00::1")), "drop", "IPv6 between foreign interfaces");
+        assert_eq!(verdict(&rs, &Packet::fwd("wg0", "docker0", "10.1.1.1")), "accept", "foreign IPv4 not guarded here");
+        assert!(only_our_table(&rs));
     }
 }

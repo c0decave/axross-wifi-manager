@@ -17,6 +17,12 @@ pub struct HostLink {
     /// The wiphy index of a wireless interface.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phy: Option<u32>,
+    /// A Linux bridge (`/sys/class/net/NAME/bridge` exists).
+    #[serde(default)]
+    pub bridge: bool,
+    /// The bridge this interface is a port of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +86,17 @@ pub struct HostState {
     /// A dhcpcd running in manager mode (it would also act on our
     /// interfaces).
     pub dhcpcd_manager: bool,
+    /// Interfaces that carry a connection from another machine to this one
+    /// right now (an SSH session): taking them over would cut it.
+    #[serde(default)]
+    pub session_ifaces: Vec<String>,
+    /// br_netfilter is loaded and bridged IPv4 goes through the IP hooks.
+    #[serde(default)]
+    pub br_netfilter: bool,
+    /// Programs the helper needs that are not installed (only the helper
+    /// fills this).
+    #[serde(default)]
+    pub missing_programs: Vec<String>,
     /// What could not be read.
     pub notes: Vec<String>,
 }
@@ -157,5 +174,100 @@ impl HostState {
 
     pub fn manager_of(&self, ifname: &str) -> Vec<&Manager> {
         self.managed.iter().filter(|m| m.ifname == ifname).map(|m| &m.manager).collect()
+    }
+}
+
+/// The interfaces that carry a TCP connection from another machine to this
+/// one right now (an SSH session, a remote desktop), from the text of
+/// `/proc/net/tcp` and `/proc/net/tcp6`: an established socket whose local
+/// address is on one of the host's interfaces and whose peer is not the
+/// host itself.
+pub fn session_ifaces(tcp: &str, tcp6: &str, addrs: &[HostAddr]) -> Vec<String> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    fn v4(hex: &str) -> Option<IpAddr> {
+        // the kernel prints the address in host byte order (little endian)
+        let n = u32::from_str_radix(hex, 16).ok()?;
+        Some(IpAddr::V4(Ipv4Addr::from(n.swap_bytes())))
+    }
+    fn v6(hex: &str) -> Option<IpAddr> {
+        if hex.len() != 32 {
+            return None;
+        }
+        let mut b = [0u8; 16];
+        for w in 0..4 {
+            let n = u32::from_str_radix(&hex[w * 8..w * 8 + 8], 16).ok()?;
+            b[w * 4..w * 4 + 4].copy_from_slice(&n.to_le_bytes());
+        }
+        let a = Ipv6Addr::from(b);
+        Some(match a.to_ipv4_mapped() {
+            Some(m) => IpAddr::V4(m),
+            None => IpAddr::V6(a),
+        })
+    }
+    let own: Vec<IpAddr> = addrs
+        .iter()
+        .map(|a| match a.addr {
+            IfAddr::V4 { addr, .. } => IpAddr::V4(addr),
+            IfAddr::V6 { addr, .. } => IpAddr::V6(addr),
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (text, parse) in [(tcp, v4 as fn(&str) -> Option<IpAddr>), (tcp6, v6 as fn(&str) -> Option<IpAddr>)] {
+        for line in text.lines().skip(1) {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if f.len() < 4 || f[3] != "01" {
+                continue;
+            }
+            let (Some((la, _)), Some((ra, _))) = (f[1].split_once(':'), f[2].split_once(':')) else { continue };
+            let (Some(local), Some(remote)) = (parse(la), parse(ra)) else { continue };
+            if remote.is_loopback() || local.is_loopback() || own.contains(&remote) {
+                continue;
+            }
+            for a in addrs {
+                let ip = match a.addr {
+                    IfAddr::V4 { addr, .. } => IpAddr::V4(addr),
+                    IfAddr::V6 { addr, .. } => IpAddr::V6(addr),
+                };
+                if ip == local && !out.contains(&a.ifname) {
+                    out.push(a.ifname.clone());
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The package that brings a program, by distribution family.
+pub fn package_hint(program: &str) -> &'static str {
+    match program {
+        "hostapd" => "hostapd",
+        "wpa_supplicant" => "wpasupplicant (Debian/Ubuntu) or wpa_supplicant (Fedora/Arch)",
+        "dnsmasq" => "dnsmasq-base (Debian/Ubuntu) or dnsmasq (Fedora/Arch)",
+        "dhcpcd" => "dhcpcd-base (Debian/Ubuntu) or dhcpcd (Fedora/Arch)",
+        "nft" => "nftables",
+        "udevadm" => "udev (systemd)",
+        _ => "its package",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sessions_from_proc() {
+        // 192.168.1.20:22 <- 192.168.1.50:51000 established on wlan0;
+        // 127.0.0.1 and a listening socket are not sessions
+        let tcp = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 1401A8C0:0016 3201A8C0:C738 01 00000000:00000000 02:000A7B2E 00000000     0        0 1 1\n   1: 0100007F:1F90 0100007F:D3B4 01 00000000:00000000 00:00000000 00000000  1000        0 2 1\n   2: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 3 1\n";
+        // [2001:db8::5]:22 <- [2001:db8::9] on eth0
+        let tcp6 = "  sl  local_address                         remote_address                        st\n   0: B80D0120000000000000000005000000:0016 B80D0120000000000000000009000000:D000 01 0\n";
+        let addrs = vec![
+            HostAddr { ifname: "wlan0".into(), addr: IfAddr::V4 { addr: "192.168.1.20".parse().unwrap(), len: 24 } },
+            HostAddr { ifname: "eth0".into(), addr: IfAddr::V6 { addr: "2001:db8::5".parse().unwrap(), len: 64 } },
+            HostAddr { ifname: "lo".into(), addr: IfAddr::V4 { addr: "127.0.0.1".parse().unwrap(), len: 8 } },
+        ];
+        assert_eq!(session_ifaces(tcp, tcp6, &addrs), vec!["eth0", "wlan0"]);
+        assert!(session_ifaces("header\n", "", &addrs).is_empty());
     }
 }

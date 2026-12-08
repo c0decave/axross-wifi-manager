@@ -49,6 +49,9 @@ pub struct Diag {
 pub struct Takeover {
     pub ifname: String,
     pub manager: Manager,
+    /// The phy (iwd's drop-in names it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phy: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +113,13 @@ pub struct IfacePlan {
     /// must not share the phy's address).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mac: Option<String>,
+    /// A station in a bridge: made in 4-address mode.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub four_addr: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,9 +224,12 @@ pub struct Sysctl {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", tag = "via", content = "value")]
 pub enum Gateway {
-    /// The gateway of the default route the main table has on the device
-    /// (an uplink's DHCP lease): looked up when applying, and followed.
+    /// The gateway of the default route the main table has on the device:
+    /// looked up when applying, and followed.
     FromMain,
+    /// The router of dhcpcd's lease on the device (dhcpcd installs no
+    /// default route for an uplink): looked up when applying, and followed.
+    FromLease,
     Fixed(IpAddr),
     /// On-link (no gateway).
     OnLink,
@@ -286,6 +299,33 @@ pub struct Plan {
     pub diags: Vec<Diag>,
     /// The confirmation time for firewall and routing changes.
     pub confirm_seconds: u32,
+    /// Interfaces this plan takes that carry the host's uplink or a remote
+    /// session: such a plan is applied only with the keep-or-revert
+    /// confirmation.
+    #[serde(default)]
+    pub session_risk: Vec<String>,
+    /// IPv6 is forwarded (net.ipv6.conf.all.forwarding; the helper keeps
+    /// router advertisements working on the other interfaces).
+    #[serde(default)]
+    pub ipv6_forwarding: bool,
+    /// Bridges this plan creates or joins.
+    #[serde(default)]
+    pub bridges: Vec<BridgePlan>,
+}
+
+/// A network bridged into a wired LAN.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BridgePlan {
+    /// The bridge (an existing one, or `axwbrN` made by the helper).
+    pub name: String,
+    /// The helper makes it (and puts `port` into it).
+    pub create: bool,
+    /// The wired port put into a bridge the helper makes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
+    /// Our interfaces in it (an AP joins through hostapd's `bridge=`, a
+    /// 4-address station through the helper).
+    pub members: Vec<String>,
 }
 
 impl Plan {
@@ -392,6 +432,8 @@ impl Survey {
                 country: None,
                 dfs: false,
                 allow_uplink_takeover: false,
+                force_session_takeover: false,
+                release_from_iwd: false,
             };
             if let Ok(c) = plan_channel(phy, &radio, &self.channels) {
                 out.push((band, c.number));
@@ -592,7 +634,8 @@ fn channel_ok(phy: &Phy, radio: &Radio, number: u32) -> Result<ChannelPlan, Stri
     let center_index = match radio.band {
         Band::G2 => (center_mhz.saturating_sub(2407)) / 5,
         Band::G5 => (center_mhz - 5000) / 5,
-        Band::G6 => (center_mhz - 5950) / 5,
+        Band::G6 if center_mhz == 5935 => 2,
+        Band::G6 => center_mhz.saturating_sub(5950) / 5,
     };
     // the band must offer the width
     let band = phy.bands.iter().find(|b| b.band == radio.band.caps_band());
@@ -687,23 +730,44 @@ pub fn plan(
         {
             cx.err(&subject, format!("country {c:?}: two upper-case letters (ISO 3166)"));
         }
-        // the phy's current netdevs: parked, taken over, never the uplink
+        // the phy's current netdevs: parked, taken over, never the uplink or
+        // the caller's session without an explicit flag
         let defaults: Vec<String> = host.default_uplinks().iter().filter_map(|r| r.dev.clone()).collect();
         for i in &phy.interfaces {
             if crate::net::is_own_ifname(&i.name) {
                 continue;
             }
-            if defaults.contains(&i.name) {
-                if radio.allow_uplink_takeover {
+            if host.session_ifaces.contains(&i.name) {
+                if radio.force_session_takeover {
                     cx.warn(
                         &subject,
-                        format!("{} carries the host's default route; taking it over cuts that connection", i.name),
+                        format!(
+                            "{} carries a connection from another machine right now (an SSH session?): it drops when the card is taken; unless you keep the change in time, the card is handed back",
+                            i.name
+                        ),
                     );
+                    plan.session_risk.push(i.name.clone());
                 } else {
                     cx.err(
                         &subject,
                         format!(
-                            "{} carries the host's default route: the uplink card stays with the system (set allow_uplink_takeover = true to take it anyway)",
+                            "{} carries a connection from another machine right now (an SSH session?): taking the card would cut it (set force_session_takeover = true to take it anyway, with the keep-or-revert confirmation)",
+                            i.name
+                        ),
+                    );
+                }
+            } else if defaults.contains(&i.name) {
+                if radio.allow_uplink_takeover {
+                    cx.warn(
+                        &subject,
+                        format!("{} carries the host's default route: the connection through it may drop while the card is ours", i.name),
+                    );
+                    plan.session_risk.push(i.name.clone());
+                } else {
+                    cx.err(
+                        &subject,
+                        format!(
+                            "{} carries the host's default route: the uplink card stays with the system (set allow_uplink_takeover = true to take it anyway; the connection through it may drop)",
                             i.name
                         ),
                     );
@@ -711,19 +775,26 @@ pub fn plan(
             }
             for m in host.manager_of(&i.name) {
                 match m {
+                    Manager::Iwd if radio.release_from_iwd => {
+                        cx.warn(
+                            &subject,
+                            format!("iwd manages {}: it is restarted without {} (its other connections drop for a moment) and restarted again on stop", i.name, phy.name),
+                        );
+                        let t = Takeover { ifname: i.name.clone(), manager: m.clone(), phy: Some(phy.name.clone()) };
+                        if !rp.takeovers.contains(&t) {
+                            rp.takeovers.push(t);
+                        }
+                    }
                     Manager::Iwd => cx.err(
                         &subject,
                         format!(
-                            "iwd manages {} and cannot release it while running: add `-P {}` to iwd's command line (an iwd.service drop-in) and restart iwd",
-                            i.name, phy.name
+                            "iwd manages {} and cannot release it while running: allow the helper to restart iwd without {} (release_from_iwd = true; it is undone on stop), or add `-P {}` to iwd yourself",
+                            i.name, phy.name, phy.name
                         ),
                     ),
-                    Manager::Process(p) => cx.err(
-                        &subject,
-                        format!("{} is used by {p}; stop it first", i.name),
-                    ),
+                    Manager::Process(p) => cx.err(&subject, format!("{} is used by {p}; stop it first", i.name)),
                     Manager::NetworkManager | Manager::Networkd => {
-                        rp.takeovers.push(Takeover { ifname: i.name.clone(), manager: m.clone() })
+                        rp.takeovers.push(Takeover { ifname: i.name.clone(), manager: m.clone(), phy: Some(phy.name.clone()) })
                     }
                 }
             }
@@ -795,6 +866,7 @@ pub fn plan(
                     created_by: if n.role == Role::Ap && !first_ap { CreatedBy::Hostapd } else { CreatedBy::Helper },
                     ssid,
                     mac: None,
+                    four_addr: n.role == Role::Station && n.bridge.is_some(),
                 });
                 if n.role != Role::Station {
                     req.beacon_intervals.push(n.beacon_interval.unwrap_or(100));
@@ -841,7 +913,8 @@ pub fn plan(
         plan.radios.push(rp);
     }
 
-    // networks with interfaces: addresses
+    // bridged networks, then the others' addresses
+    plan_bridges(&mut cx, &mut plan);
     plan_addresses(&mut cx, &mut plan);
     if !cx.diags.iter().any(|d| d.level == Level::Error) || secrets.is_none() {
         generate::units(&mut cx_view(&mut cx), &mut plan);
@@ -857,6 +930,18 @@ pub fn plan(
                 "the base chain {f} drops forwarded traffic: our rules cannot override it (nftables runs every base chain); allow our interfaces (axw*) there yourself"
             ),
         );
+    }
+    // the programs come from the distribution, never bundled
+    let mut needed: Vec<&str> = plan.units.iter().map(|u| u.kind.program()).collect();
+    if !plan.interfaces.is_empty() {
+        needed.extend(["nft", "udevadm"]);
+    }
+    needed.sort();
+    needed.dedup();
+    for prog in needed {
+        if host.missing_programs.iter().any(|m| m == prog) {
+            cx.err("host", format!("{prog} is not installed: install the package {}", crate::host::package_hint(prog)));
+        }
     }
     if host.dhcpcd_manager && plan.interfaces.iter().any(|i| i.iftype != IfType::Station) {
         cx.warn(
@@ -917,6 +1002,30 @@ fn check_structure(cx: &mut Ctx<'_>) {
         if !(1..=32).contains(&len) {
             cx.err(&s, format!("the SSID has {len} bytes: 1 to 32"));
         }
+        if n.security.mode == SecMode::OweTransition {
+            let owe = n.security.owe_ssid.clone().unwrap_or_else(|| format!("{}-owe", n.ssid));
+            if !(1..=32).contains(&owe.len()) {
+                cx.err(&s, format!("the OWE SSID {owe:?} has {} bytes: 1 to 32 (set security.owe_ssid)", owe.len()));
+            }
+        }
+        if let SubnetSel::Fixed(f) = n.ipv4
+            && let Some(e) = subnet_problem(&f)
+        {
+            cx.err(&s, format!("{f}: {e}"));
+        }
+        if let Some(e) = &n.security.eap
+            && e.server_domain.is_none()
+            && n.role == Role::Station
+            && n.security.mode.enterprise()
+        {
+            cx.warn(&s, "no eap.server_domain: any certificate of the CA is accepted (an impostor with a certificate from the same CA could collect the password)");
+        }
+        if let Some(e) = &n.security.eap
+            && let Some(d) = &e.server_domain
+            && !valid_domain(d)
+        {
+            cx.err(&s, format!("eap.server_domain {d:?} is not a domain name"));
+        }
         if n.ssid.chars().any(char::is_control) {
             cx.warn(&s, "the SSID contains control characters; it is written as hex, but clients may show it oddly");
         }
@@ -956,10 +1065,10 @@ fn check_structure(cx: &mut Ctx<'_>) {
     for z in &p.zones {
         let s = format!("zone:{}", z.id);
         for i in &z.interfaces {
-            if !valid_ifname(i) || crate::net::is_own_ifname(i) {
-                cx.err(&s, format!("{i:?} is not a system interface name"));
+            if !crate::net::valid_system_ifname(i) {
+                cx.err(&s, format!("{i:?} is not a system interface name (not all, default, lo, nor one of ours)"));
             } else if !cx.host.links.is_empty() && cx.host.link(i).is_none() {
-                cx.warn(&s, format!("there is no interface {i} on this host now"));
+                cx.err(&s, format!("there is no interface {i} on this host"));
             }
         }
         let has_net = p.networks.iter().any(|n| n.enabled && n.zone == z.id);
@@ -994,6 +1103,36 @@ fn check_structure(cx: &mut Ctx<'_>) {
     if !(8..=30).contains(&p.settings.ipv4_subnet_len) {
         cx.err("profile", "ipv4_subnet_len: 8 to 30");
     }
+    if let Some(e) = subnet_problem(&p.settings.ipv4_pool) {
+        cx.err("profile", format!("ipv4_pool {}: {e}", p.settings.ipv4_pool));
+    }
+}
+
+/// Subnets for our networks come from private space only (RFC 1918,
+/// RFC 6598), 8 to 30 bits long: a public or special range would hijack it
+/// for the host.
+pub fn subnet_problem(n: &V4Net) -> Option<String> {
+    let private: [V4Net; 4] =
+        [crate::net::PRIVATE_V4[0], crate::net::PRIVATE_V4[1], crate::net::PRIVATE_V4[2], crate::net::PRIVATE_V4[3]];
+    if !(8..=30).contains(&n.len) {
+        return Some("the prefix length must be 8 to 30".into());
+    }
+    if !private.iter().any(|p| p.len <= n.len && p.contains(n.addr)) {
+        return Some("not private address space (10/8, 172.16/12, 192.168/16, 100.64/10)".into());
+    }
+    None
+}
+
+/// A DNS name: labels of letters, digits and '-', dots between.
+pub fn valid_domain(d: &str) -> bool {
+    !d.is_empty()
+        && d.len() <= 253
+        && d.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && !l.starts_with('-')
+        })
 }
 
 fn check_security(cx: &mut Ctx<'_>, n: &Network, a: &crate::caps::Assessment, radio: &Radio) {
@@ -1066,6 +1205,93 @@ fn check_security(cx: &mut Ctx<'_>, n: &Network, a: &crate::caps::Assessment, ra
     }
 }
 
+/// Networks bridged into a wired LAN (docs/DESIGN.md § 4.1): into an
+/// existing Linux bridge, or into a bridge of our own around an unaddressed
+/// wired port. They get no subnet, no DHCP and no zone policies: they are
+/// part of that LAN.
+fn plan_bridges(cx: &mut Ctx<'_>, plan: &mut Plan) {
+    let p = cx.profile;
+    let mut own_n = 0;
+    for n in p.networks.iter().filter(|n| n.enabled) {
+        let Some(target) = n.bridge.clone() else { continue };
+        let s = format!("network:{}", n.id);
+        if !matches!(n.role, Role::Ap | Role::Station) {
+            cx.err(&s, "only an access point or a station can be bridged");
+            continue;
+        }
+        if !crate::net::valid_system_ifname(&target) {
+            cx.err(&s, format!("bridge {target:?}: a system interface name (a bridge such as br0, or a wired port)"));
+            continue;
+        }
+        if p.zone(&n.zone).is_some_and(|z| z.kind != ZoneKind::Uplink) {
+            cx.err(&s, "a bridged network belongs to the LAN it is bridged into: put it in an uplink zone (zone policies do not apply to it)");
+        }
+        if matches!(n.ipv4, SubnetSel::Fixed(_)) || n.dhcp == DhcpServer::Networkd {
+            cx.info(&s, "bridged: the LAN's own DHCP serves it; ipv4, ipv6 and dhcp are not used");
+        }
+        let members: Vec<String> =
+            plan.interfaces.iter().filter(|i| i.network == n.id).map(|i| i.name.clone()).collect();
+        if n.role == Role::Station {
+            cx.warn(
+                &s,
+                "a client bridge needs an access point that accepts 4-address frames (WDS); most home routers do not",
+            );
+        }
+        let links_known = !cx.host.links.is_empty();
+        let link = cx.host.link(&target).cloned();
+        let (name, create, port) = match link {
+            Some(l) if l.bridge => (target.clone(), false, None),
+            Some(l) => {
+                if l.phy.is_some() {
+                    cx.err(&s, format!("{target} is a wireless interface: bridge into a wired port or a bridge"));
+                    continue;
+                }
+                if let Some(m) = &l.master {
+                    cx.err(&s, format!("{target} is already in the bridge {m}: name that bridge"));
+                    continue;
+                }
+                if cx.host.addrs.iter().any(|a| a.ifname == target) || cx.host.session_ifaces.contains(&target) {
+                    cx.err(
+                        &s,
+                        format!(
+                            "{target} has addresses: putting it into a bridge would move its network (and could cut your connection). Make a bridge with it yourself (e.g. br0) and name the bridge"
+                        ),
+                    );
+                    continue;
+                }
+                match plan.bridges.iter().find(|b| b.port.as_deref() == Some(target.as_str())) {
+                    Some(b) => (b.name.clone(), true, Some(target.clone())),
+                    None => {
+                        let nm = format!("axwbr{own_n}");
+                        own_n += 1;
+                        (nm, true, Some(target.clone()))
+                    }
+                }
+            }
+            None if links_known => {
+                cx.err(&s, format!("there is no interface {target} on this host"));
+                continue;
+            }
+            None => (target.clone(), false, None),
+        };
+        match plan.bridges.iter_mut().find(|b| b.name == name) {
+            Some(b) => b.members.extend(members),
+            None => plan.bridges.push(BridgePlan { name, create, port, members }),
+        }
+    }
+    if !plan.bridges.is_empty() && cx.host.br_netfilter {
+        cx.warn(
+            "host",
+            "br_netfilter is loaded: bridged IPv4 also passes the IP firewall hooks of every table (ours leaves bridged ports alone; another firewall's drop rules may block the bridged clients)",
+        );
+    }
+}
+
+/// The bridge an interface is in, if any.
+pub fn bridge_of<'a>(plan: &'a Plan, ifname: &str) -> Option<&'a BridgePlan> {
+    plan.bridges.iter().find(|b| b.members.iter().any(|m| m == ifname))
+}
+
 fn plan_addresses(cx: &mut Ctx<'_>, plan: &mut Plan) {
     let p = cx.profile;
     let mut taken: Vec<V4Net> = cx.host.used_v4();
@@ -1085,6 +1311,17 @@ fn plan_addresses(cx: &mut Ctx<'_>, plan: &mut Plan) {
         let ifaces: Vec<String> =
             plan.interfaces.iter().filter(|i| i.network == n.id).map(|i| i.name.clone()).collect();
         if ifaces.is_empty() {
+            continue;
+        }
+        if n.bridge.is_some() {
+            plan.networks.push(NetPlan {
+                id: n.id.clone(),
+                role: n.role,
+                zone: n.zone.clone(),
+                ifaces,
+                v4: Vec::new(),
+                v6: Vec::new(),
+            });
             continue;
         }
         let s = format!("network:{}", n.id);
@@ -1174,8 +1411,12 @@ fn plan_addresses(cx: &mut Ctx<'_>, plan: &mut Plan) {
 fn plan_zones(cx: &mut Ctx<'_>, plan: &mut Plan) {
     let p = cx.profile;
     for z in &p.zones {
-        let mut ifs: Vec<String> = z.interfaces.clone();
-        for np in plan.networks.iter().filter(|n| n.zone == z.id) {
+        // (a refused name never reaches a rule or a sysctl, not even in a
+        // plan that is not applied)
+        let mut ifs: Vec<String> =
+            z.interfaces.iter().filter(|i| crate::net::valid_system_ifname(i)).cloned().collect();
+        let bridged = |id: &str| p.network(id).is_some_and(|n| n.bridge.is_some());
+        for np in plan.networks.iter().filter(|n| n.zone == z.id && !bridged(&n.id)) {
             ifs.extend(np.ifaces.iter().cloned());
         }
         ifs.sort();
@@ -1219,15 +1460,17 @@ fn plan_forwarding_and_routes(cx: &mut Ctx<'_>, plan: &mut Plan) {
                 fwd6.insert(i.clone());
             }
         }
-        // policy routing when the uplink is not the host's default
+        // policy routing when the uplink is not the host's default: none
+        // when the zone holds the host's default interface; else its first
+        // system interface, else its first station
         let Some(zto) = p.zone(&pol.to) else { continue };
         if zto.kind != ZoneKind::Uplink || !matches!(pol.action, Action::Nat | Action::Internet) {
             continue;
         }
-        let uplink_dev = to[0].clone();
-        if best_default.as_deref() == Some(uplink_dev.as_str()) {
+        if best_default.as_ref().is_some_and(|d| to.contains(d)) {
             continue;
         }
+        let uplink_dev = to.iter().find(|i| !crate::net::is_own_ifname(i)).unwrap_or(&to[0]).clone();
         let table = match uplink_tables.get(&uplink_dev) {
             Some(t) => *t,
             None => {
@@ -1238,16 +1481,22 @@ fn plan_forwarding_and_routes(cx: &mut Ctx<'_>, plan: &mut Plan) {
                 let t = next_table;
                 next_table += 1;
                 uplink_tables.insert(uplink_dev.clone(), t);
-                let gateway = p
-                    .networks
-                    .iter()
-                    .find(|n| {
-                        n.role == Role::Station
-                            && plan.networks.iter().any(|np| np.id == n.id && np.ifaces.contains(&uplink_dev))
-                    })
-                    .and_then(|n| n.static_ipv4.as_ref().and_then(|s| s.gateway))
-                    .map(|g| Gateway::Fixed(IpAddr::V4(g)))
-                    .unwrap_or(Gateway::FromMain);
+                let station = p.networks.iter().find(|n| {
+                    n.role == Role::Station
+                        && plan.networks.iter().any(|np| np.id == n.id && np.ifaces.contains(&uplink_dev))
+                });
+                let gateway = match station {
+                    Some(n) if n.client == ClientMode::Static => n
+                        .static_ipv4
+                        .as_ref()
+                        .and_then(|s| s.gateway)
+                        .map(|g| Gateway::Fixed(IpAddr::V4(g)))
+                        .unwrap_or(Gateway::OnLink),
+                    // dhcpcd installs no default route (nogateway): the
+                    // router comes from its lease
+                    Some(n) if n.client == ClientMode::Dhcpcd && !n.default_route => Gateway::FromLease,
+                    _ => Gateway::FromMain,
+                };
                 plan.routes.push(RoutePlan {
                     table: t,
                     dst: None,
@@ -1293,19 +1542,27 @@ fn plan_forwarding_and_routes(cx: &mut Ctx<'_>, plan: &mut Plan) {
             ),
         );
     }
+    // networks in one zone reach each other: their interfaces forward too
+    for (zid, ifs) in plan.zones.clone() {
+        let own: Vec<&String> = ifs.iter().filter(|i| crate::net::is_own_ifname(i)).collect();
+        if own.len() >= 2 {
+            for i in own {
+                fwd4.insert(i.clone());
+                if plan.networks.iter().any(|n| n.zone == zid && n.v6.iter().any(|(f, _)| f == i)) {
+                    fwd6.insert(i.clone());
+                }
+            }
+        }
+    }
     for i in &fwd4 {
         plan.sysctls.push(Sysctl { key: format!("net/ipv4/conf/{i}/forwarding"), value: "1".into() });
     }
-    for i in &fwd6 {
-        plan.sysctls.push(Sysctl { key: format!("net/ipv6/conf/{i}/forwarding"), value: "1".into() });
-        // an uplink with forwarding on would ignore router advertisements
-        // unless accept_ra is 2
-        if !crate::net::is_own_ifname(i)
-            || plan.networks.iter().any(|n| n.role == Role::Station && n.ifaces.contains(i))
-        {
-            plan.sysctls.push(Sysctl { key: format!("net/ipv6/conf/{i}/accept_ra"), value: "2".into() });
-        }
-    }
+    // IPv6 forwards only with net.ipv6.conf.all.forwarding (per-interface
+    // forwarding only changes host/router behaviour): the helper sets it,
+    // keeps router advertisements working where they were accepted
+    // (accept_ra 1 -> 2) and drops IPv6 between interfaces that are not
+    // ours when it was off before
+    plan.ipv6_forwarding = !fwd6.is_empty();
 }
 
 /// The frequency of a band's channel (for tests and the GUI).
@@ -1479,5 +1736,154 @@ pub(crate) mod tests {
         s.0.insert("lab-sae".into(), "fine password".into());
         let pl = plan(&p, Some(&s), &caps3(), &host(), &[]);
         assert!(pl.errors().any(|d| d.message.contains("overlaps")), "{:#?}", pl.diags);
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use crate::fixtures::{PROFILE, caps3, host, secrets};
+
+    fn s() -> Secrets {
+        let mut s = secrets();
+        s.0.insert("lab-sae".into(), "lab sae password".into());
+        s
+    }
+
+    #[test]
+    fn reserved_and_own_names_are_not_zone_interfaces() {
+        for bad in ["all", "default", "lo", "axw0a0", "nosuch0"] {
+            let text = PROFILE.replace("interfaces = [\"eth0\"]", &format!("interfaces = [\"{bad}\"]"));
+            let p = Profile::from_toml(&text).unwrap();
+            let pl = plan(&p, Some(&s()), &caps3(), &host(), &[]);
+            assert!(pl.errors().any(|d| d.subject == "zone:wan"), "{bad}: {:#?}", pl.diags);
+            assert!(!pl.sysctls.iter().any(|x| x.key.contains("/all/") || x.key.contains("/default/")));
+        }
+    }
+
+    #[test]
+    fn the_session_card_is_refused_unless_forced() {
+        let p = Profile::from_toml(PROFILE).unwrap();
+        let mut h = host();
+        h.session_ifaces = vec!["wlan1".into()];
+        let pl = plan(&p, Some(&s()), &caps3(), &h, &[]);
+        assert!(pl.errors().any(|d| d.subject == "radio:r1" && d.message.contains("SSH")), "{:#?}", pl.diags);
+        let mut p2 = p.clone();
+        p2.radios[0].force_session_takeover = true;
+        let pl = plan(&p2, Some(&s()), &caps3(), &h, &[]);
+        assert!(!pl.has_errors(), "{:#?}", pl.diags);
+        assert_eq!(pl.session_risk, vec!["wlan1"]);
+        // the uplink card with its flag: allowed, but a risk too
+        let mut h2 = host();
+        h2.routes.push(crate::host::HostRoute {
+            dst: None,
+            gateway: None,
+            dev: Some("wlan1".into()),
+            table: 254,
+            metric: 50,
+            protocol: 16,
+            v6: false,
+        });
+        let mut p3 = p.clone();
+        p3.radios[0].allow_uplink_takeover = true;
+        let pl = plan(&p3, Some(&s()), &caps3(), &h2, &[]);
+        assert!(!pl.has_errors() && pl.session_risk == vec!["wlan1"], "{:#?}", pl.diags);
+    }
+
+    #[test]
+    fn iwd_release_only_on_request() {
+        let p = Profile::from_toml(PROFILE).unwrap();
+        let mut h = host();
+        h.managed = vec![crate::host::Managed { ifname: "wlan1".into(), manager: Manager::Iwd }];
+        assert!(plan(&p, Some(&s()), &caps3(), &h, &[]).errors().any(|d| d.message.contains("iwd")));
+        let mut p2 = p.clone();
+        p2.radios[0].release_from_iwd = true;
+        let pl = plan(&p2, Some(&s()), &caps3(), &h, &[]);
+        assert!(!pl.has_errors(), "{:#?}", pl.diags);
+        assert_eq!(
+            pl.radios[0].takeovers[0],
+            Takeover { ifname: "wlan1".into(), manager: Manager::Iwd, phy: Some("phy1".into()) }
+        );
+    }
+
+    #[test]
+    fn subnets_and_owe_ssids_are_checked() {
+        for bad in ["8.8.8.0/24", "127.0.0.0/8", "10.42.9.0/31", "224.0.0.0/24"] {
+            let text = PROFILE.replace(
+                "security = { mode = \"wpa3\", secret = \"lab-sae\" }",
+                &format!("security = {{ mode = \"wpa3\", secret = \"lab-sae\" }}\nipv4 = \"{bad}\""),
+            );
+            let p = Profile::from_toml(&text).unwrap();
+            assert!(plan(&p, Some(&s()), &caps3(), &host(), &[]).errors().any(|d| d.subject == "network:lab"), "{bad}");
+        }
+        let text = PROFILE.replace(
+            "ssid = \"Guest\"\nsecurity = { mode = \"wpa2-wpa3\", secret = \"guest-psk\" }",
+            "ssid = \"A-very-long-guest-network-name\"\nsecurity = { mode = \"owe-transition\" }",
+        );
+        let p = Profile::from_toml(&text).unwrap();
+        assert!(plan(&p, Some(&s()), &caps3(), &host(), &[]).errors().any(|d| d.message.contains("OWE SSID")));
+        // 6 GHz channel 2 does not underflow
+        let mut phy = crate::fixtures::hwsim(1);
+        let mut b6 = crate::caps::Band::new(crate::caps::BandId::Ghz6);
+        b6.channels = vec![crate::caps::Channel { freq_mhz: 5935, number: Some(2), ..Default::default() }];
+        phy.bands.push(b6);
+        let mut r = Profile::from_toml(PROFILE).unwrap().radios[0].clone();
+        r.band = Band::G6;
+        r.channel = ChannelSel::Fixed(2);
+        assert_eq!(plan_channel(&phy, &r, &[]).unwrap().center_index, 2);
+    }
+
+    #[test]
+    fn ipv6_forwarding_is_global_and_zone_forwarding() {
+        let mut p = Profile::from_toml(PROFILE).unwrap();
+        p.policies.push(crate::profile::Policy {
+            from: "guest".into(),
+            to: "lab".into(),
+            action: crate::profile::Action::Allow,
+        });
+        let pl = plan(&p, Some(&s()), &caps3(), &host(), &[]);
+        assert!(pl.ipv6_forwarding);
+        assert!(!pl.sysctls.iter().any(|x| x.key.starts_with("net/ipv6")), "no per-interface IPv6 forwarding");
+        // policy routing: the zone holding the host's default needs none
+        let mut p2 = Profile::from_toml(PROFILE).unwrap();
+        p2.zones.iter_mut().find(|z| z.id == "wan2").unwrap().interfaces.push("eth0".into());
+        let pl2 = plan(&p2, Some(&s()), &caps3(), &host(), &[]);
+        assert!(pl2.routes.is_empty() && pl2.rules.is_empty(), "{:?}", pl2.routes);
+        // a dhcpcd uplink's router comes from its lease
+        let pl3 = plan(&Profile::from_toml(PROFILE).unwrap(), Some(&s()), &caps3(), &host(), &[]);
+        assert_eq!(pl3.routes[0].gateway, Gateway::FromLease);
+    }
+
+    #[test]
+    fn bridges() {
+        let text = format!(
+            "{}\n[[network]]\nid = \"lan-ap\"\nrole = \"ap\"\nradio = \"r1\"\nssid = \"Office\"\nzone = \"wan\"\nbridge = \"br0\"\nisolate_clients = true\n\n[[network]]\nid = \"port-ap\"\nrole = \"ap\"\nradio = \"r1\"\nssid = \"Port\"\nzone = \"wan\"\nbridge = \"eth1\"\n",
+            PROFILE
+        );
+        let p = Profile::from_toml(&text).unwrap();
+        let pl = plan(&p, Some(&s()), &caps3(), &host(), &[]);
+        assert!(!pl.has_errors(), "{:#?}", pl.diags);
+        let br0 = pl.bridges.iter().find(|b| b.name == "br0").unwrap();
+        assert!(!br0.create && br0.members.len() == 1);
+        let own = pl.bridges.iter().find(|b| b.create).unwrap();
+        assert_eq!((own.name.as_str(), own.port.as_deref()), ("axwbr0", Some("eth1")));
+        // no subnet, no dnsmasq, not in a zone, not in our drops
+        let lan = pl.networks.iter().find(|n| n.id == "lan-ap").unwrap();
+        assert!(lan.v4.is_empty() && lan.v6.is_empty());
+        assert!(!pl.units.iter().any(|u| u.kind == UnitKind::Dnsmasq && u.networks.contains(&"lan-ap".to_string())));
+        assert!(!pl.zones["wan"].contains(&lan.ifaces[0]));
+        assert!(!crate::firewall::ours(&pl).contains(&lan.ifaces[0]));
+        let h = &pl.units.iter().find(|u| u.kind == UnitKind::Hostapd).unwrap().files[0].content;
+        assert!(h.contains("\nbridge=br0\n") && h.contains("\nbridge=axwbr0\n"), "{h}");
+        // isolation inside the bridge: the bridge-family table
+        assert!(crate::firewall::has_bridge_table(&pl.nft));
+        // a port with addresses is refused (it would move its network)
+        let bad = text.replace("bridge = \"eth1\"", "bridge = \"eth0\"");
+        let p = Profile::from_toml(&bad).unwrap();
+        assert!(plan(&p, Some(&s()), &caps3(), &host(), &[]).errors().any(|d| d.message.contains("has addresses")));
+        // into an internal zone: refused
+        let bad = text.replace("zone = \"wan\"\nbridge = \"br0\"", "zone = \"guest\"\nbridge = \"br0\"");
+        let p = Profile::from_toml(&bad).unwrap();
+        assert!(plan(&p, Some(&s()), &caps3(), &host(), &[]).errors().any(|d| d.message.contains("uplink zone")));
     }
 }

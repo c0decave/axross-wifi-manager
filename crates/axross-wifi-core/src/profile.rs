@@ -181,9 +181,18 @@ pub struct Radio {
     #[serde(default, skip_serializing_if = "is_false")]
     pub dfs: bool,
     /// Take this card even though it carries the host's default route
-    /// (docs/QUESTIONS.md Q3).
+    /// (docs/QUESTIONS.md Q3): the connection through it may drop.
     #[serde(default, skip_serializing_if = "is_false")]
     pub allow_uplink_takeover: bool,
+    /// Take this card even though a connection from another machine (an
+    /// SSH session) runs through it right now. Only with the
+    /// keep-or-revert confirmation: unconfirmed, it is handed back.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub force_session_takeover: bool,
+    /// iwd manages this card: let the helper restart iwd without it (a
+    /// runtime drop-in with `-P PHY`), undone on stop and revert.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub release_from_iwd: bool,
 }
 
 fn default_band() -> Band {
@@ -357,6 +366,10 @@ pub struct EapClient {
     pub secret: Option<String>,
     /// Secret name of the CA certificate (PEM) the server must chain to.
     pub ca_cert: String,
+    /// The server's name must end in this (wpa_supplicant
+    /// `domain_suffix_match`): without it any certificate of the CA passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_domain: Option<String>,
     /// TLS: the client certificate and key (secret names of PEM texts).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_cert: Option<String>,
@@ -508,6 +521,13 @@ pub struct Network {
     /// Station: let this uplink become the host's default route.
     #[serde(default, skip_serializing_if = "is_false")]
     pub default_route: bool,
+    /// Bridge this network into a wired LAN instead of giving it a subnet
+    /// of its own: an existing Linux bridge (`br0`), or an unaddressed
+    /// wired port the helper puts into a bridge of its own. AP: the LAN's
+    /// DHCP serves the clients. Station: a client bridge (4-address mode;
+    /// the AP must accept it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge: Option<String>,
 }
 
 fn default_subnet() -> SubnetSel {
@@ -548,6 +568,7 @@ impl Network {
             client: ClientMode::Dhcpcd,
             static_ipv4: None,
             default_route: false,
+            bridge: None,
         }
     }
 

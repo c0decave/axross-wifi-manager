@@ -269,6 +269,20 @@ pub fn valid_ifname(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-')
 }
 
+/// Names that are not interfaces but switch something for all of them
+/// (`/proc/sys/net/*/conf/all`, `default`) or must never be touched (`lo`).
+pub const RESERVED_IFNAMES: [&str; 4] = ["all", "default", "lo", "bonding_masters"];
+
+pub fn is_reserved_ifname(s: &str) -> bool {
+    RESERVED_IFNAMES.contains(&s)
+}
+
+/// A system interface a profile may name (an uplink, a LAN port): a valid
+/// name, not reserved, not one of ours.
+pub fn valid_system_ifname(s: &str) -> bool {
+    valid_ifname(s) && !is_reserved_ifname(s) && !s.starts_with(OWN_IF_PREFIX)
+}
+
 /// Our own interfaces' prefix: the helper creates and deletes only these.
 pub const OWN_IF_PREFIX: &str = "axw";
 
@@ -327,5 +341,9 @@ mod tests {
         assert!(!valid_ifname(".."));
         assert!(!valid_ifname("a/b"));
         assert!(is_own_ifname("axw1s0") && !is_own_ifname("wlan0"));
+        for r in ["all", "default", "lo", "axw0a0", "a/b"] {
+            assert!(!valid_system_ifname(r), "{r}");
+        }
+        assert!(valid_system_ifname("eth0") && valid_system_ifname("ciwan0"));
     }
 }

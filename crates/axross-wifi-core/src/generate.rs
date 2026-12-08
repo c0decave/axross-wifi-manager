@@ -45,6 +45,15 @@ impl File {
         let _ = writeln!(self.text, "{k}={v}");
     }
 
+    /// `key value` (dhcpcd's syntax), with the same check as `kv`.
+    fn kv_space(&mut self, k: &str, v: &str) {
+        if !safe_value(v) || v.contains(' ') {
+            self.bad.push(k.to_string());
+            return;
+        }
+        let _ = writeln!(self.text, "{k} {v}");
+    }
+
     fn secret_kv(&mut self, k: &str, v: &str) {
         self.secrets.push(v.to_string());
         self.kv(k, v);
@@ -111,10 +120,12 @@ pub(crate) fn units(cx: &mut GenCtx<'_>, plan: &mut Plan) {
         let rp = plan.radios.iter().find(|r| r.phy == i.phy);
         match n.role {
             Role::Station => {
-                out.push(wpa_station(cx, n, &i.name));
+                let bridge = crate::plan::bridge_of(plan, &i.name).map(|b| b.name.clone());
+                out.push(wpa_station(cx, n, &i.name, bridge.as_deref()));
                 match n.client {
-                    ClientMode::Dhcpcd => out.push(dhcpcd(n, &i.name)),
-                    ClientMode::Networkd | ClientMode::Static | ClientMode::None => {}
+                    // a bridged station has no address of its own
+                    ClientMode::Dhcpcd if bridge.is_none() => out.push(dhcpcd(cx, n, &i.name)),
+                    ClientMode::Dhcpcd | ClientMode::Networkd | ClientMode::Static | ClientMode::None => {}
                 }
             }
             Role::Mesh | Role::Ibss => {
@@ -145,7 +156,7 @@ pub(crate) fn units(cx: &mut GenCtx<'_>, plan: &mut Plan) {
             let v4 = np.and_then(|x| x.v4.iter().find(|(f, _, _)| *f == i.name).cloned());
             let v6 = np.and_then(|x| x.v6.iter().find(|(f, _)| *f == i.name).cloned());
             if v4.is_some() || v6.is_some() {
-                out.push(dnsmasq(n, &i.name, v4, v6));
+                out.push(dnsmasq(cx, n, &i.name, v4, v6));
             }
         }
     }
@@ -249,11 +260,14 @@ fn hostapd(cx: &mut GenCtx<'_>, plan: &Plan, rp: &crate::plan::RadioPlan, aps: &
             f.line("");
             f.kv("bss", &iface.name);
         }
+        if let Some(b) = crate::plan::bridge_of(plan, &iface.name) {
+            // bridged into a wired LAN: hostapd puts the BSS into the bridge
+            f.kv("bridge", &b.name);
+        }
         bss_lines(cx, &mut f, n, iface, aps, &dir, &mut eap_files, &subject);
     }
     let mut files = vec![f.finish("hostapd.conf", cx.diags, &subject)];
     files.extend(eap_files);
-    let _ = plan;
     Unit {
         id,
         kind: UnitKind::Hostapd,
@@ -456,7 +470,7 @@ fn wpa_head(f: &mut File, dir: &str) {
     f.kv("update_config", 0);
 }
 
-fn wpa_station(cx: &mut GenCtx<'_>, n: &Network, ifname: &str) -> Unit {
+fn wpa_station(cx: &mut GenCtx<'_>, n: &Network, ifname: &str, bridge: Option<&str>) -> Unit {
     let id = format!("wpa-{}", n.id);
     let dir = unit_dir(&id);
     let subject = format!("network:{}", n.id);
@@ -522,6 +536,9 @@ fn wpa_station(cx: &mut GenCtx<'_>, n: &Network, ifname: &str) -> Unit {
                     f.kv("\tphase2", "\"auth=MSCHAPV2\"");
                 }
                 f.kv("\tca_cert", format!("\"{dir}/ca.pem\""));
+                if let Some(d) = e.server_domain.as_ref().filter(|d| crate::plan::valid_domain(d)) {
+                    f.kv("\tdomain_suffix_match", format!("\"{d}\""));
+                }
                 extra.push(GenFile {
                     name: "ca.pem".into(),
                     content: secret(cx.secrets, &Some(e.ca_cert.clone())),
@@ -560,18 +577,24 @@ fn wpa_station(cx: &mut GenCtx<'_>, n: &Network, ifname: &str) -> Unit {
     f.line("}");
     let mut files = vec![f.finish("wpa_supplicant.conf", cx.diags, &subject)];
     files.extend(extra);
+    let mut args = vec![
+        Arg::Lit("-i".into()),
+        Arg::Lit(ifname.into()),
+        Arg::Lit("-D".into()),
+        Arg::Lit("nl80211".into()),
+        Arg::Lit("-c".into()),
+        Arg::File("wpa_supplicant.conf".into()),
+    ];
+    if let Some(b) = bridge {
+        // a client bridge: the EAPOL frames come in on the bridge
+        args.push(Arg::Lit("-b".into()));
+        args.push(Arg::Lit(b.into()));
+    }
     Unit {
         id,
         kind: UnitKind::WpaSupplicant,
         files,
-        args: vec![
-            Arg::Lit("-i".into()),
-            Arg::Lit(ifname.into()),
-            Arg::Lit("-D".into()),
-            Arg::Lit("nl80211".into()),
-            Arg::Lit("-c".into()),
-            Arg::File("wpa_supplicant.conf".into()),
-        ],
+        args,
         ready: Ready::WpaConnected,
         ifaces: vec![ifname.into()],
         networks: vec![n.id.clone()],
@@ -628,6 +651,7 @@ fn wpa_join(cx: &mut GenCtx<'_>, n: &Network, ifname: &str, freq: u32) -> Unit {
 }
 
 fn dnsmasq(
+    cx: &mut GenCtx<'_>,
     n: &Network,
     ifname: &str,
     v4: Option<(String, crate::net::V4Net, std::net::Ipv4Addr)>,
@@ -636,6 +660,16 @@ fn dnsmasq(
     let id = format!("dnsmasq-{ifname}");
     let dir = unit_dir(&id);
     let mut f = File::new(&format!("dnsmasq for network {} on {ifname}", n.id));
+    // IPv6 leaves the zone only through an allow edge, or NAT with nat66
+    let p = cx.profile;
+    let v6_egress = p.policies.iter().any(|x| {
+        x.from == n.zone
+            && match x.action {
+                crate::profile::Action::Allow => true,
+                crate::profile::Action::Nat | crate::profile::Action::Internet => p.settings.nat66,
+                crate::profile::Action::Deny => false,
+            }
+    });
     f.kv("interface", ifname);
     f.line("bind-interfaces");
     f.line("no-hosts");
@@ -643,6 +677,10 @@ fn dnsmasq(
     f.kv("log-facility", "-");
     f.kv("pid-file", format!("{dir}/dnsmasq.pid"));
     f.kv("dhcp-leasefile", format!("{dir}/leases"));
+    // no client names or addresses in the log (docs/DESIGN.md § 8.2)
+    f.line("quiet-dhcp");
+    f.line("quiet-dhcp6");
+    f.line("quiet-ra");
     if !n.dns {
         f.kv("port", 0);
     }
@@ -662,6 +700,11 @@ fn dnsmasq(
     if let Some((_, sn)) = &v6 {
         f.kv("listen-address", sn.host(1));
         f.line("enable-ra");
+        if !v6_egress {
+            // nothing leaves the zone over IPv6: announce no default router,
+            // or clients send their IPv6 internet traffic into a black hole
+            f.kv("ra-param", format!("{ifname},60,0"));
+        }
         let mode = match n.ipv6 {
             Ipv6Mode::Slaac => "ra-only,64,12h".to_string(),
             Ipv6Mode::SlaacDhcp => "ra-stateless,64,12h".to_string(),
@@ -674,10 +717,11 @@ fn dnsmasq(
             f.kv("dhcp-range", format!("::,constructor:{ifname},{mode}"));
         }
     }
+    let subject = format!("network:{}", n.id);
     Unit {
         id,
         kind: UnitKind::Dnsmasq,
-        files: vec![GenFile { name: "dnsmasq.conf".into(), content: f.text, secrets: Vec::new() }],
+        files: vec![f.finish("dnsmasq.conf", cx.diags, &subject)],
         args: vec![
             Arg::Lit("--keep-in-foreground".into()),
             Arg::Lit("--conf-file".into()),
@@ -689,21 +733,37 @@ fn dnsmasq(
     }
 }
 
-fn dhcpcd(n: &Network, ifname: &str) -> Unit {
+/// dhcpcd for a Wi-Fi uplink. The network on the other side is not trusted:
+/// it may push routes that pull the host's traffic through it (TunnelVision,
+/// CVE-2024-3661, DHCP options 121/249/33; IPv6 route information in router
+/// advertisements). So dhcpcd takes an address and nothing else: no routes
+/// from options, no default route (the helper takes the router from the
+/// lease into a policy-routing table of its own) unless the profile makes
+/// this uplink the host's default, no IPv6 router solicitation, no hooks
+/// that touch the host (resolv.conf, hostname, NTP).
+fn dhcpcd(cx: &mut GenCtx<'_>, n: &Network, ifname: &str) -> Unit {
     let id = format!("dhcpcd-{}", n.id);
     let mut f = File::new(&format!("dhcpcd for station {}", n.id));
-    if !n.default_route {
-        // a lower priority than the host's own default route
+    f.line("ipv4only");
+    f.line("noipv6rs");
+    f.line("noipv4ll");
+    f.line("nooption classless_static_routes");
+    f.line("nooption ms_classless_static_routes");
+    f.line("nooption static_routes");
+    if n.default_route {
+        f.line("# this uplink may become the host's default route (default_route = true)");
+    } else {
+        f.line("nogateway");
         f.line("metric 3000");
     }
-    f.line("nohook resolv.conf");
-    f.line("nohook wpa_supplicant");
-    f.line("nohook hostname");
-    f.line("noipv4ll");
+    for hook in ["resolv.conf", "wpa_supplicant", "hostname", "ntp.conf", "timesyncd.conf", "chrony.conf", "ypbind"] {
+        f.kv_space("nohook", hook);
+    }
+    let subject = format!("network:{}", n.id);
     Unit {
         id,
         kind: UnitKind::Dhcpcd,
-        files: vec![GenFile { name: "dhcpcd.conf".into(), content: f.text, secrets: Vec::new() }],
+        files: vec![f.finish("dhcpcd.conf", cx.diags, &subject)],
         args: vec![
             Arg::Lit("-B".into()),
             Arg::Lit("-f".into()),
@@ -924,7 +984,7 @@ id = "corp"
         // (the PEM label is put together, so that no file holds a key header)
         let label = ["PRIVATE", "KEY"].join(" ");
         let s = Secrets::from_toml(&
-            "srv-cert = \"-----BEGIN CERTIFICATE-----\\nMII\\n\"\nsrv-key = \"-----BEGIN KEYLABEL-----\\nMII\\n\"\nalice-pw = \"pa\\\"ss #1\"\nbob-pw = \"bobpass\"\nmesh-pw = \"mesh password\"\n"
+            "srv-cert = \"-----BEGIN CERTIFICATE-----\\nMII\\n\"\nsrv-key = \"-----BEGIN KEYLABEL-----\\nMII\\n\"\nalice-pw = \"pa\\\"ss #1\"\nbob-pw = \"bobpass99\"\nmesh-pw = \"mesh password\"\n"
                 .replace("KEYLABEL", &label),
         )
         .unwrap();
@@ -936,7 +996,7 @@ id = "corp"
         let users = file(&pl, "hostapd-r1", "eap-users-axw0a0");
         assert!(users.contains("* PEAP,TTLS\n"));
         assert!(users.contains(&format!("\"alice\" MSCHAPV2 {} [2]\n", crate::crypto::hex(b"pa\"ss #1"))));
-        assert!(users.contains(&format!("\"bob\" TTLS-MSCHAPV2 {} [2]\n", crate::crypto::hex(b"bobpass"))));
+        assert!(users.contains(&format!("\"bob\" TTLS-MSCHAPV2 {} [2]\n", crate::crypto::hex(b"bobpass99"))));
         // OWE transition: two BSS that point at each other, the OWE one hidden
         assert!(h.contains("bss=axw0a1\n") && h.contains("bss=axw0a2\n"));
         let open = &h[h.find("bss=axw0a1").unwrap()..h.find("bss=axw0a2").unwrap()];
@@ -961,9 +1021,62 @@ id = "corp"
         let red = serde_json::to_string(&pl.redacted()).unwrap();
         assert!(!red.contains(&label), "the server key leaked");
         for v in
-            [crate::crypto::hex(b"pa\"ss #1"), crate::crypto::hex(b"bobpass"), crate::crypto::hex(b"mesh password")]
+            [crate::crypto::hex(b"pa\"ss #1"), crate::crypto::hex(b"bobpass99"), crate::crypto::hex(b"mesh password")]
         {
             assert!(!red.contains(&v), "{v} leaked");
         }
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use crate::fixtures::{PROFILE, caps3, host, secrets};
+    use crate::plan::plan;
+    use crate::profile::Profile;
+
+    #[test]
+    fn dhcpcd_takes_an_address_and_nothing_else() {
+        let mut s = secrets();
+        s.0.insert("lab-sae".into(), "lab sae password".into());
+        let p = Profile::from_toml(PROFILE).unwrap();
+        let pl = plan(&p, Some(&s), &caps3(), &host(), &[]);
+        let c = &pl.units.iter().find(|u| u.id == "dhcpcd-uplink").unwrap().files[0].content;
+        for line in [
+            "nooption classless_static_routes",
+            "nooption ms_classless_static_routes",
+            "nooption static_routes",
+            "nogateway",
+            "noipv6rs",
+            "ipv4only",
+            "nohook resolv.conf",
+        ] {
+            assert!(c.lines().any(|l| l == line), "{line} missing:\n{c}");
+        }
+        // as the host's default route: the gateway, but still no option routes
+        let mut p2 = p.clone();
+        p2.networks.iter_mut().find(|n| n.id == "uplink").unwrap().default_route = true;
+        let pl2 = plan(&p2, Some(&s), &caps3(), &host(), &[]);
+        let c2 = &pl2.units.iter().find(|u| u.id == "dhcpcd-uplink").unwrap().files[0].content;
+        assert!(!c2.lines().any(|l| l == "nogateway") && c2.contains("nooption classless_static_routes"));
+    }
+
+    #[test]
+    fn dnsmasq_is_quiet_and_announces_no_router_without_ipv6_egress() {
+        let mut s = secrets();
+        s.0.insert("lab-sae".into(), "lab sae password".into());
+        let pl = plan(&Profile::from_toml(PROFILE).unwrap(), Some(&s), &caps3(), &host(), &[]);
+        let d = &pl.units.iter().find(|u| u.id == "dnsmasq-axw0a0").unwrap().files[0].content;
+        assert!(d.contains("quiet-dhcp\n") && d.contains("ra-param=axw0a0,60,0\n"), "{d}");
+    }
+
+    #[test]
+    fn unsafe_values_stop_the_plan() {
+        let mut f = super::File::new("t");
+        f.kv("ssid", "a\nb");
+        f.kv("x", "y".repeat(1000));
+        let mut diags = Vec::new();
+        let g = f.finish("t.conf", &mut diags, "network:x");
+        assert_eq!(diags.len(), 2, "{diags:?}");
+        assert!(!g.content.contains("a\nb"));
     }
 }

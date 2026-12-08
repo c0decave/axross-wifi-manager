@@ -98,8 +98,12 @@ pub fn caps3() -> SystemCaps {
 pub fn host() -> HostState {
     HostState {
         links: vec![
-            HostLink { ifindex: 2, name: "eth0".into(), up: true, phy: None },
-            HostLink { ifindex: 10, name: "wlan0".into(), up: true, phy: Some(0) },
+            HostLink { ifindex: 2, name: "eth0".into(), up: true, phy: None, bridge: false, master: None },
+            HostLink { ifindex: 3, name: "eth1".into(), up: false, phy: None, bridge: false, master: None },
+            HostLink { ifindex: 4, name: "br0".into(), up: true, phy: None, bridge: true, master: None },
+            HostLink { ifindex: 10, name: "wlan0".into(), up: true, phy: Some(0), bridge: false, master: None },
+            HostLink { ifindex: 11, name: "wlan1".into(), up: true, phy: Some(1), bridge: false, master: None },
+            HostLink { ifindex: 12, name: "wlan2".into(), up: true, phy: Some(2), bridge: false, master: None },
         ],
         addrs: vec![HostAddr {
             ifname: "eth0".into(),
@@ -117,6 +121,9 @@ pub fn host() -> HostState {
         managed: vec![Managed { ifname: "wlan1".into(), manager: Manager::NetworkManager }],
         foreign_forward_drop: vec![],
         dhcpcd_manager: false,
+        session_ifaces: vec![],
+        br_netfilter: false,
+        missing_programs: vec![],
         notes: vec![],
     }
 }
