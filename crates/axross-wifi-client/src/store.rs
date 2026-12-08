@@ -1,7 +1,9 @@
-//! Profiles and secrets on disk (docs/DESIGN.md § 7.1):
-//! `$XDG_CONFIG_HOME/axross-wifi/profiles/NAME.toml` and
-//! `$XDG_CONFIG_HOME/axross-wifi/secrets.toml`, the folder 0700, the files
-//! 0600, written atomically.
+//! Profiles on disk (docs/DESIGN.md § 7.1,
+//! `$XDG_CONFIG_HOME/axross-wifi/profiles/NAME.toml`, the folder 0700, the
+//! files 0600, written atomically) and secrets: in the desktop's keyring
+//! (Secret Service) when there is one, else in
+//! `$XDG_CONFIG_HOME/axross-wifi/secrets.toml` (0600). `AXW_SECRETS=file`
+//! or `=keyring` chooses explicitly.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -11,9 +13,16 @@ use std::path::{Path, PathBuf};
 use axross_wifi_core::net::V6Net;
 use axross_wifi_core::profile::{Profile, Secrets, valid_profile_name};
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Store {
     pub root: PathBuf,
+    keyring: Option<crate::keyring::Keyring>,
+}
+
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Store({}, keyring: {})", self.root.display(), self.keyring.is_some())
+    }
 }
 
 impl Store {
@@ -23,11 +32,27 @@ impl Store {
             Some(x) => PathBuf::from(x),
             None => PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?).join(".config"),
         };
-        Ok(Store { root: base.join("axross-wifi") })
+        let keyring = match std::env::var("AXW_SECRETS").as_deref() {
+            Ok("file") => None,
+            Ok("keyring") => Some(
+                crate::keyring::Keyring::open().ok_or("AXW_SECRETS=keyring, but no keyring runs on the session bus")?,
+            ),
+            _ => crate::keyring::Keyring::open(),
+        };
+        Ok(Store { root: base.join("axross-wifi"), keyring })
     }
 
+    /// A store in a folder, secrets in its file only (tests, scripts).
     pub fn at(root: &Path) -> Store {
-        Store { root: root.to_path_buf() }
+        Store { root: root.to_path_buf(), keyring: None }
+    }
+
+    /// Where new secrets go.
+    pub fn secrets_where(&self) -> String {
+        match &self.keyring {
+            Some(_) => "the desktop's keyring".into(),
+            None => self.secrets_path().display().to_string(),
+        }
     }
 
     fn profiles_dir(&self) -> PathBuf {
@@ -92,7 +117,48 @@ impl Store {
         self.root.join("secrets.toml")
     }
 
+    /// Every secret: the file's, and over them the keyring's.
     pub fn secrets(&self) -> Result<Secrets, String> {
+        let mut s = self.file_secrets()?;
+        if let Some(k) = &self.keyring {
+            for (n, v) in k.all()? {
+                s.0.insert(n, v);
+            }
+        }
+        Ok(s)
+    }
+
+    /// Store one secret (in the keyring when there is one).
+    pub fn set_secret(&self, name: &str, value: &str) -> Result<(), String> {
+        match &self.keyring {
+            Some(k) => k.set(name, value),
+            None => {
+                let mut s = self.file_secrets()?;
+                s.0.insert(name.to_string(), value.to_string());
+                self.save_secrets(&s)
+            }
+        }
+    }
+
+    /// Remove one secret from wherever it is; false when there was none.
+    pub fn remove_secret(&self, name: &str) -> Result<bool, String> {
+        let mut found = false;
+        if let Some(k) = &self.keyring {
+            found |= k.remove(name)?;
+        }
+        let p = self.secrets_path();
+        if p.exists() {
+            // (an oversized or broken file must not keep a secret from going)
+            let mut s = self.file_secrets().unwrap_or_default();
+            if s.0.remove(name).is_some() {
+                found = true;
+                self.save_secrets(&s)?;
+            }
+        }
+        Ok(found)
+    }
+
+    fn file_secrets(&self) -> Result<Secrets, String> {
         let p = self.secrets_path();
         match fs::metadata(&p) {
             Err(_) => Ok(Secrets::default()),
@@ -171,10 +237,10 @@ mod tests {
         assert_eq!(s.load("lab").unwrap(), p);
         assert!(s.load("../etc").is_err());
         assert!(s.profile_path("Bad Name").is_err());
-        let mut sec = s.secrets().unwrap();
-        sec.0.insert("x".into(), "y y y".into());
-        s.save_secrets(&sec).unwrap();
+        s.set_secret("x", "y y y").unwrap();
         assert_eq!(s.secrets().unwrap().get("x"), Some("y y y"));
+        assert!(s.remove_secret("x").unwrap() && !s.remove_secret("x").unwrap());
+        s.set_secret("x", "y y y").unwrap();
         fs::set_permissions(s.secrets_path(), fs::Permissions::from_mode(0o644)).unwrap();
         assert!(s.secrets().is_err(), "readable by others: refused");
         s.remove("lab").unwrap();

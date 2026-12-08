@@ -45,6 +45,9 @@ pub struct App {
     delete_armed: bool,
     helper: Option<Result<serde_json::Value, String>>,
     last_poll: Option<Instant>,
+    /// A status request is out (never more than one).
+    status_out: bool,
+    logs_out: bool,
     busy: Option<String>,
     message: Option<(bool, String)>,
     confirm: Option<(String, Instant, u32)>,
@@ -78,6 +81,8 @@ impl App {
             delete_armed: false,
             helper: None,
             last_poll: None,
+            status_out: false,
+            logs_out: false,
             busy: None,
             message: None,
             confirm: None,
@@ -177,16 +182,36 @@ impl App {
                     Err(e) => self.message = Some((false, e)),
                 },
                 Res::HelperStatus(r) => {
-                    if let Ok(v) = &r
-                        && self.confirm.is_none()
-                        && let Some(pc) = v["pending_confirmation"].as_object()
-                        && let (Some(id), Some(left)) = (pc["id"].as_str(), pc["seconds_left"].as_u64())
-                    {
-                        self.confirm = Some((id.to_string(), Instant::now(), left as u32));
+                    self.status_out = false;
+                    // the countdown is the helper's own
+                    if let Ok(v) = &r {
+                        match v["pending_confirmation"].as_object() {
+                            Some(pc) => {
+                                if let (Some(id), Some(left)) = (pc["id"].as_str(), pc["seconds_left"].as_u64()) {
+                                    self.confirm = Some((id.to_string(), Instant::now(), left as u32));
+                                }
+                            }
+                            None => {
+                                if self.confirm.take().is_some() && self.busy.is_none() {
+                                    self.message = Some((
+                                        true,
+                                        "the change is no longer pending (kept or reverted: see the log)".into(),
+                                    ));
+                                }
+                            }
+                        }
                     }
                     self.helper = Some(r);
                 }
+                Res::Scan(r) => {
+                    self.busy = None;
+                    match r {
+                        Ok(v) => self.scan = Some(v),
+                        Err(e) => self.message = Some((false, format!("scan: {e}"))),
+                    }
+                }
                 Res::Logs(r) => {
+                    self.logs_out = false;
                     if let Ok((next, lines)) = r {
                         self.log_next = next;
                         self.log.extend(lines);
@@ -208,9 +233,7 @@ impl App {
                                     .unwrap_or(30);
                                 self.confirm = Some((id, Instant::now(), secs));
                             }
-                            if what == "scan" {
-                                self.scan = j.result.clone();
-                            } else if what == "confirm" {
+                            if what == "confirm" || what == "revert" {
                                 self.confirm = None;
                             }
                             self.message = Some((true, format!("{what}: {}", j.message)));
@@ -226,8 +249,12 @@ impl App {
         let due = self.last_poll.is_none_or(|t| t.elapsed() > Duration::from_millis(1500));
         if due && !self.demo {
             self.last_poll = Some(Instant::now());
-            self.send(Req::HelperStatus);
-            if self.tab == Tab::Log {
+            if !self.status_out {
+                self.status_out = true;
+                self.send(Req::HelperStatus);
+            }
+            if self.tab == Tab::Log && !self.logs_out {
+                self.logs_out = true;
                 self.send(Req::Logs(self.log_next));
             }
         }
@@ -364,6 +391,22 @@ impl App {
             }
             return;
         };
+        // iwd: ask before the helper may restart it without a card
+        let iwd: Vec<String> = pl
+            .errors()
+            .filter(|d| d.message.starts_with("iwd manages"))
+            .filter_map(|d| d.subject.strip_prefix("radio:").map(str::to_string))
+            .collect();
+        let mut allow_iwd = false;
+        if !iwd.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("iwd manages {}: it cannot let go of a card while it runs.", iwd.join(", "))).color(p.accent));
+                allow_iwd = ui
+                    .button("Let the helper restart iwd without it")
+                    .on_hover_text("iwd restarts (its other connections drop for a moment) and is restarted as before when you stop or revert")
+                    .clicked();
+            });
+        }
         egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
             if pl.diags.is_empty() {
                 ui.label(RichText::new("No findings: the plan fits the radios.").color(p.ok));
@@ -380,6 +423,12 @@ impl App {
                 }
             }
         });
+        if allow_iwd && let Some(prof) = self.profile.as_mut() {
+            for r in prof.radios.iter_mut().filter(|r| iwd.contains(&r.id)) {
+                r.release_from_iwd = true;
+            }
+            self.changed();
+        }
     }
 
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
@@ -387,7 +436,7 @@ impl App {
         let left = (secs as i64) - since.elapsed().as_secs() as i64;
         if left <= 0 {
             self.confirm = None;
-            self.message = Some((false, "not confirmed: the firewall and routing were reverted".into()));
+            self.message = Some((false, "not confirmed: everything went back to the last confirmed state".into()));
             return;
         }
         egui::Window::new("Keep these changes?")
@@ -396,8 +445,8 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 let p = theme::of(ui);
-                ui.label("The firewall and the routing changed. If you can still reach what you need, keep them.");
-                ui.label(RichText::new(format!("Reverted in {left} s")).font(theme::mono()).color(p.cool));
+                ui.label("The networks, the firewall or the routing changed. If you can still reach what you need, keep them.");
+                ui.label(RichText::new(format!("Back to the last confirmed state in {left} s")).font(theme::mono()).color(p.cool));
                 ui.horizontal(|ui| {
                     let keep = egui::Button::new(RichText::new("Keep").color(p.accent_ink).strong()).fill(p.accent);
                     if ui.add(keep).clicked() {
@@ -405,7 +454,8 @@ impl App {
                         self.send(Req::Confirm(id.clone()));
                     }
                     if ui.button("Revert now").clicked() {
-                        self.confirm = Some((id.clone(), since, 0));
+                        self.busy = Some("reverting".into());
+                        self.send(Req::Revert(id.clone()));
                     }
                 });
             });
@@ -897,6 +947,11 @@ impl App {
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         self.poll();
         let ctx = ui.ctx().clone();
+        if !self.demo {
+            // keep asking the helper while idle: a change applied from the
+            // CLI shows its countdown here too
+            ctx.request_repaint_after(Duration::from_secs(2));
+        }
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         egui::Panel::bottom("findings").resizable(true).show(ui, |ui| self.findings(ui));
         egui::CentralPanel::default().show(ui, |ui| match self.tab {

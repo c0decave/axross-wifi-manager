@@ -5,6 +5,7 @@
 
 mod caps;
 pub mod helper;
+pub mod keyring;
 pub mod store;
 
 pub use caps::{CapsSource, caps_json, host_state, preview, read_caps};

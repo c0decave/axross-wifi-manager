@@ -1,7 +1,7 @@
 //! The command line: every action of the GUI (docs/DESIGN.md § 6.3),
 //! parsed by hand (no argument crate: every option is in `--help`).
 
-use std::io::{BufRead, Write};
+use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -132,7 +132,10 @@ pub fn run(argv: &[String]) -> Result<ExitCode, String> {
         "routes" => routes(&mut a),
         "fw" => fw(&mut a),
         "up" => up(&mut a),
-        "down" => down(),
+        "down" => {
+            no_more(&mut a)?;
+            down()
+        }
         "confirm" => confirm(&mut a),
         "status" => status(&mut a),
         "log" => log(&mut a),
@@ -186,7 +189,19 @@ fn caps(args: &[String]) -> Result<ExitCode, String> {
     }
     if let (Some(path), Some(rec)) = (&record, recording) {
         let text = serde_json::to_string_pretty(&rec).map_err(|e| e.to_string())?;
-        std::fs::write(path, text + "\n").map_err(|e| format!("{path}: {e}"))?;
+        // it holds MAC addresses and SSIDs: for the user only
+        {
+            use std::io::Write as _;
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(path)
+                .map_err(|e| format!("{path}: {e}"))?;
+            f.write_all((text + "\n").as_bytes()).map_err(|e| format!("{path}: {e}"))?;
+        }
         eprintln!(
             "axross-wifi: recording written to {path} (it holds the radios' MAC addresses and the SSIDs of running interfaces)"
         );
@@ -219,7 +234,7 @@ fn scan(a: &mut Args) -> Result<ExitCode, String> {
     let h = helper()?;
     let job = h.wait(h.scan(&phy, show)?, Duration::from_secs(60))?;
     finish(&job)?;
-    let v = job.result.unwrap_or_default();
+    let v = h.scan_result(job.id)?;
     if json {
         out(&format!("{}\n", serde_json::to_string_pretty(&v).unwrap_or_default()));
         return Ok(ExitCode::SUCCESS);
@@ -421,6 +436,8 @@ fn radio(a: &mut Args) -> Result<ExitCode, String> {
                 country: None,
                 dfs: false,
                 allow_uplink_takeover: false,
+                force_session_takeover: false,
+                release_from_iwd: false,
             };
             while let Some(o) = a.next() {
                 match o.as_str() {
@@ -790,14 +807,13 @@ fn fw(a: &mut Args) -> Result<ExitCode, String> {
             let host = host_state(&caps);
             preview(&p, None, &caps, &host).nft
         }
+        // what runs, as the helper applied it
         None => {
             let st = helper()?.status()?;
-            let name = st["profile"].as_str().ok_or("nothing runs; give a profile name")?.to_string();
-            let s = store()?;
-            let p = s.load(&name)?;
-            let caps = load_caps(&None)?;
-            let host = host_state(&caps);
-            preview(&p, None, &caps, &host).nft
+            if st["profile"].is_null() || st["firewall"].is_null() {
+                return Err("nothing runs; give a profile name to see its firewall".into());
+            }
+            st["firewall"].clone()
         }
     };
     if json {
@@ -820,12 +836,31 @@ fn up(a: &mut Args) -> Result<ExitCode, String> {
         }
     }
     let st = store()?;
-    let p = st.load(&name)?;
+    let mut p = st.load(&name)?;
     let secrets = st.secrets()?;
     // check here first: the helper checks again, but errors are cheaper now
     if let Ok(caps) = load_caps(&None) {
         let host = host_state(&caps);
-        let plan = preview(&p, Some(&secrets), &caps, &host);
+        let mut plan = preview(&p, Some(&secrets), &caps, &host);
+        // iwd cannot let go of a card while it runs: ask before the helper
+        // restarts it without the card (undone on stop and on revert)
+        let iwd: Vec<String> = plan
+            .errors()
+            .filter(|d| d.message.starts_with("iwd manages"))
+            .filter_map(|d| d.subject.strip_prefix("radio:").map(str::to_string))
+            .collect();
+        if !iwd.is_empty()
+            && term::ask(&format!(
+                "iwd manages {}: restart iwd without these cards while {name} runs (its other connections drop for a moment)? [y/N] ",
+                iwd.join(", ")
+            ))
+        {
+            for r in p.radios.iter_mut().filter(|r| iwd.contains(&r.id)) {
+                r.release_from_iwd = true;
+            }
+            st.save(&mut p)?;
+            plan = preview(&p, Some(&secrets), &caps, &host);
+        }
         print_diags(&plan);
         if plan.has_errors() {
             return Ok(ExitCode::from(1));
@@ -836,17 +871,23 @@ fn up(a: &mut Args) -> Result<ExitCode, String> {
     finish(&job)?;
     out(&format!("{name} is up\n"));
     if let Some(id) = job.confirm_id {
-        let secs = p.settings.confirm_seconds.clamp(10, 300);
+        let secs = h
+            .status()
+            .ok()
+            .and_then(|s| s["pending_confirmation"]["seconds_left"].as_u64())
+            .unwrap_or(p.settings.confirm_seconds.clamp(10, 300) as u64);
         let keep = yes
             || term::ask(&format!(
-                "Keep the firewall and routing changes? They are reverted in {secs} s otherwise [y/N] "
+                "Keep these changes? Everything goes back to the last confirmed state in {secs} s otherwise [y/N] "
             ));
         if keep {
             let j = h.wait(h.confirm(&id)?, Duration::from_secs(30))?;
             finish(&j)?;
             out("kept\n");
         } else {
-            out(&format!("not confirmed: reverted within {secs} s (keep them with `axross-wifi confirm {id}`)\n"));
+            let j = h.wait(h.revert(&id)?, Duration::from_secs(120))?;
+            finish(&j)?;
+            out("reverted: back to the last confirmed state\n");
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -868,7 +909,13 @@ fn confirm(a: &mut Args) -> Result<ExitCode, String> {
 }
 
 fn status(a: &mut Args) -> Result<ExitCode, String> {
-    let json = a.rest().iter().any(|x| x == "--json");
+    let mut json = false;
+    for x in a.rest() {
+        match x.as_str() {
+            "--json" => json = true,
+            other => return Err(format!("status: unknown option {other:?}")),
+        }
+    }
     let st = match helper()?.status() {
         Ok(s) => s,
         Err(e) if e == axross_wifi_client::helper::NOT_RUNNING => {
@@ -921,7 +968,13 @@ fn status(a: &mut Args) -> Result<ExitCode, String> {
 }
 
 fn log(a: &mut Args) -> Result<ExitCode, String> {
-    let follow = a.rest().iter().any(|x| x == "--follow" || x == "-f");
+    let mut follow = false;
+    for x in a.rest() {
+        match x.as_str() {
+            "--follow" | "-f" => follow = true,
+            other => return Err(format!("log: unknown option {other:?}")),
+        }
+    }
     let h = helper()?;
     let mut since = 0;
     loop {
@@ -968,22 +1021,34 @@ fn autostart(a: &mut Args) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The most a secret may hold (a PEM certificate chain fits).
+const SECRET_MAX: u64 = 64 * 1024;
+
+fn read_capped(r: impl std::io::Read, what: &str) -> Result<String, String> {
+    let mut v = Vec::new();
+    r.take(SECRET_MAX + 1).read_to_end(&mut v).map_err(|e| format!("{what}: {e}"))?;
+    if v.len() as u64 > SECRET_MAX {
+        return Err(format!("{what}: more than {} KiB", SECRET_MAX / 1024));
+    }
+    String::from_utf8(v).map_err(|_| format!("{what}: not UTF-8 text"))
+}
+
 fn secret(a: &mut Args) -> Result<ExitCode, String> {
     let sub = a.positional("secret command (set, list, rm)")?;
     let st = store()?;
-    let mut s = st.secrets()?;
     match sub.as_str() {
         "list" => {
-            for k in s.0.keys() {
+            no_more(a)?;
+            for k in st.secrets()?.0.keys() {
                 out(&format!("{k}\n"));
             }
         }
         "rm" => {
             let name = a.positional("NAME")?;
-            if s.0.remove(&name).is_none() {
+            no_more(a)?;
+            if !st.remove_secret(&name)? {
                 return Err(format!("no secret {name}"));
             }
-            st.save_secrets(&s)?;
         }
         "set" => {
             let name = a.positional("NAME")?;
@@ -996,7 +1061,7 @@ fn secret(a: &mut Args) -> Result<ExitCode, String> {
                 }
             }
             let value = match file {
-                Some(f) => std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?,
+                Some(f) => read_capped(std::fs::File::open(&f).map_err(|e| format!("{f}: {e}"))?, &f)?,
                 None if term::is_tty() => {
                     let v = term::read_hidden(&format!("{name}: "))?;
                     let again = term::read_hidden("again: ")?;
@@ -1005,19 +1070,28 @@ fn secret(a: &mut Args) -> Result<ExitCode, String> {
                     }
                     v
                 }
+                // all of stdin (a PEM file has many lines); one final newline
+                // is not part of a passphrase
                 None => {
-                    let mut line = String::new();
-                    std::io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())?;
-                    line.trim_end_matches(['\n', '\r']).to_string()
+                    let v = read_capped(std::io::stdin().lock(), "stdin")?;
+                    if v.matches('\n').count() <= 1 { v.trim_end_matches(['\n', '\r']).to_string() } else { v }
                 }
             };
             if value.is_empty() {
                 return Err("empty secret".into());
             }
-            s.0.insert(name, value);
-            st.save_secrets(&s)?;
+            st.set_secret(&name, &value)?;
+            eprintln!("axross-wifi: {name} stored in {}", st.secrets_where());
         }
         other => return Err(format!("secret: unknown command {other:?}")),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// No arguments left (a typo is an error, not ignored).
+fn no_more(a: &mut Args) -> Result<(), String> {
+    match a.next() {
+        None => Ok(()),
+        Some(x) => Err(format!("unknown option {x:?}")),
+    }
 }

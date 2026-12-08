@@ -21,21 +21,45 @@ pub fn ask(q: &str) -> bool {
 }
 
 /// Echo off while a secret is typed (termios, the one place with
-/// `unsafe`: two libc calls on stdin's own settings).
+/// `unsafe`: libc calls on stdin's own settings). Ctrl-C while echo is off
+/// puts it back before the program ends.
 #[allow(unsafe_code)]
 mod echo {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static SAVED_SET: AtomicBool = AtomicBool::new(false);
+    static mut SAVED: Option<libc::termios> = None;
+
+    extern "C" fn on_interrupt(_: libc::c_int) {
+        // SAFETY: tcsetattr and _exit are async-signal-safe; SAVED is
+        // written before the handler is installed and not changed while it
+        // is.
+        unsafe {
+            if SAVED_SET.load(Ordering::SeqCst)
+                && let Some(t) = *std::ptr::addr_of!(SAVED)
+            {
+                libc::tcsetattr(0, libc::TCSANOW, &t);
+            }
+            libc::_exit(130);
+        }
+    }
+
     pub struct Off(Option<libc::termios>);
 
     impl Off {
         pub fn new() -> Off {
-            // SAFETY: termios is plain data; tcgetattr fills it for fd 0
-            // and tcsetattr only reads it.
+            // SAFETY: termios is plain data; tcgetattr fills it for fd 0,
+            // tcsetattr only reads it; the handler is installed after SAVED
+            // is written.
             unsafe {
                 let mut t: libc::termios = std::mem::zeroed();
                 if libc::tcgetattr(0, &mut t) != 0 {
                     return Off(None);
                 }
                 let old = t;
+                *std::ptr::addr_of_mut!(SAVED) = Some(old);
+                SAVED_SET.store(true, Ordering::SeqCst);
+                libc::signal(libc::SIGINT, on_interrupt as *const () as libc::sighandler_t);
                 t.c_lflag &= !libc::ECHO;
                 t.c_lflag |= libc::ECHONL;
                 if libc::tcsetattr(0, libc::TCSANOW, &t) != 0 {
@@ -48,11 +72,14 @@ mod echo {
 
     impl Drop for Off {
         fn drop(&mut self) {
-            if let Some(t) = self.0 {
-                // SAFETY: restores the settings read in new().
-                unsafe {
+            // SAFETY: restores the settings read in new(), then the default
+            // handler.
+            unsafe {
+                if let Some(t) = self.0 {
                     libc::tcsetattr(0, libc::TCSANOW, &t);
                 }
+                SAVED_SET.store(false, Ordering::SeqCst);
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
             }
         }
     }

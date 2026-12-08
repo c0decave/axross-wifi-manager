@@ -14,7 +14,7 @@ fn fixture() -> String {
 
 fn run(home: &Path, args: &[&str], stdin: Option<&str>) -> (i32, String, String) {
     let mut c = Command::new(bin());
-    c.args(args).env("XDG_CONFIG_HOME", home).env("HOME", home);
+    c.args(args).env("XDG_CONFIG_HOME", home).env("HOME", home).env("AXW_SECRETS", "file");
     c.stdin(if stdin.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() });
     c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = c.spawn().unwrap();
@@ -87,6 +87,19 @@ fn build_a_profile_and_plan_it() {
     let (c, _, e) = run(&home, &["secret", "set", "guest-psk"], Some("guest passphrase 1\n"));
     assert_eq!(c, 0, "{e}");
     run(&home, &["secret", "set", "home-psk"], Some("home network key\n"));
+    // a PEM text from stdin is kept whole
+    let label = ["CERTIFICATE"].join("");
+    let pem = format!("-----BEGIN {label}-----\nAAAA\nBBBB\n-----END {label}-----\n");
+    let (c, _, e) = run(&home, &["secret", "set", "ca"], Some(&pem));
+    assert_eq!(c, 0, "{e}");
+    let stored = std::fs::read_to_string(home.join("axross-wifi/secrets.toml")).unwrap();
+    assert!(stored.contains("BBBB"), "{stored}");
+    // too large: refused
+    let (c, _, _) = run(&home, &["secret", "set", "big"], Some(&"x".repeat(70 * 1024)));
+    assert_eq!(c, 1);
+    // a typo is an error, not ignored
+    let (c, _, e) = run(&home, &["secret", "list", "--al"], None);
+    assert_eq!(c, 2, "{e}");
     let list = ok(&["secret", "list"]);
     assert!(list.contains("guest-psk") && !list.contains("passphrase"));
     let secrets = std::fs::metadata(home.join("axross-wifi/secrets.toml")).unwrap();

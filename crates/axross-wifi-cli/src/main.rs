@@ -10,9 +10,13 @@ fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     match args::run(&argv) {
         Ok(code) => code,
+        // 2: the command line was wrong; 1: the command failed
         Err(e) => {
             eprintln!("axross-wifi: {e}");
-            ExitCode::from(2)
+            let usage = ["unknown command", "unknown option", "missing ", "needs a value", "needs --"]
+                .iter()
+                .any(|m| e.contains(m));
+            ExitCode::from(if usage { 2 } else { 1 })
         }
     }
 }

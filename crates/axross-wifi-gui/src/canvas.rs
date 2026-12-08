@@ -323,6 +323,8 @@ pub fn add(p: &mut Profile, what: NewNode, phy_name: Option<&str>, at: Pos2) -> 
                 country: None,
                 dfs: false,
                 allow_uplink_takeover: false,
+                force_session_takeover: false,
+                release_from_iwd: false,
             });
             format!("radio:{id}")
         }

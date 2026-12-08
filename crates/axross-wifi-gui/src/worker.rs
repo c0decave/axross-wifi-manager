@@ -1,6 +1,10 @@
 //! Everything slow happens here, never on the window's thread: files,
 //! netlink, the helper over D-Bus. The window sends a [`Req`] and gets a
 //! [`Res`] back through a channel; each result asks for a repaint.
+//!
+//! Files and radios are read in order on one thread; every helper call
+//! runs on a thread of its own with its own time budget, so a slow helper
+//! never holds up a confirmation (review 1, H4).
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
@@ -25,6 +29,7 @@ pub enum Req {
     Apply(Box<Profile>),
     Stop,
     Confirm(String),
+    Revert(String),
     Scan(String, bool),
 }
 
@@ -39,6 +44,8 @@ pub enum Res {
     Logs(Result<(u64, Vec<String>), String>),
     /// A helper job finished (what, the job).
     Job(String, Result<Job, String>),
+    /// A survey's result.
+    Scan(Result<serde_json::Value, String>),
 }
 
 pub struct Worker {
@@ -93,7 +100,7 @@ pub fn start(ctx: egui::Context, source: Source, store: Store) -> Worker {
                         Res::Caps(Ok((axross_wifi_core::fixtures::caps3(), axross_wifi_core::fixtures::host())))
                     }
                     Req::HelperStatus | Req::Logs(_) => Res::HelperStatus(Err("demo mode".into())),
-                    Req::Apply(_) | Req::Stop | Req::Confirm(_) | Req::Scan(..) => {
+                    Req::Apply(_) | Req::Stop | Req::Confirm(_) | Req::Revert(_) | Req::Scan(..) => {
                         Res::Job("demo".into(), Err("demo mode: nothing is applied".into()))
                     }
                 };
@@ -101,6 +108,50 @@ pub fn start(ctx: egui::Context, source: Source, store: Store) -> Worker {
                     return;
                 }
                 ctx.request_repaint();
+                continue;
+            }
+            // helper calls: a thread each (they have budgets of their own)
+            let helper_call: Option<Box<dyn FnOnce() -> Res + Send>> = match req {
+                Req::HelperStatus => Some(Box::new(|| Res::HelperStatus(helper().and_then(|h| h.status())))),
+                Req::Logs(since) => Some(Box::new(move || Res::Logs(helper().and_then(|h| h.logs(since))))),
+                Req::Apply(ref p) => {
+                    let (p, st) = (p.clone(), store.clone());
+                    Some(Box::new(move || match st.secrets() {
+                        Ok(s) => job("apply", |h| h.apply(&p, &s, true), Duration::from_secs(600)),
+                        Err(e) => Res::Job("apply".into(), Err(e)),
+                    }))
+                }
+                Req::Stop => Some(Box::new(|| job("stop", |h| h.stop(), Duration::from_secs(120)))),
+                Req::Confirm(ref id) => {
+                    let id = id.clone();
+                    Some(Box::new(move || job("confirm", |h| h.confirm(&id), Duration::from_secs(30))))
+                }
+                Req::Revert(ref id) => {
+                    let id = id.clone();
+                    Some(Box::new(move || job("revert", |h| h.revert(&id), Duration::from_secs(120))))
+                }
+                Req::Scan(ref phy, show) => {
+                    let phy = phy.clone();
+                    Some(Box::new(move || {
+                        let r = helper().and_then(|h| {
+                            let id = h.scan(&phy, show)?;
+                            let j = h.wait(id, Duration::from_secs(60))?;
+                            if j.state == "failed" {
+                                return Err(j.message);
+                            }
+                            h.scan_result(id)
+                        });
+                        Res::Scan(r)
+                    }))
+                }
+                _ => None,
+            };
+            if let Some(f) = helper_call {
+                let (tx2, ctx2) = (tx_res.clone(), ctx.clone());
+                let _ = std::thread::Builder::new().name("helper-call".into()).spawn(move || {
+                    let _ = tx2.send(f());
+                    ctx2.request_repaint();
+                });
                 continue;
             }
             let res = match req {
@@ -119,23 +170,16 @@ pub fn start(ctx: egui::Context, source: Source, store: Store) -> Worker {
                 Req::Save(mut p) => Res::Saved(store.save(&mut p).map(|_| *p)),
                 Req::Delete(n) => Res::Deleted(store.remove(&n).map(|_| n)),
                 Req::Secrets => Res::Secrets(secrets(&store)),
-                Req::SetSecret(name, value) => Res::Secrets(secrets(&store).and_then(|mut s| {
-                    if value.is_empty() {
-                        s.0.remove(&name);
+                // into the keyring when there is one
+                Req::SetSecret(name, value) => {
+                    let r = if value.is_empty() {
+                        store.remove_secret(&name).map(|_| ())
                     } else {
-                        s.0.insert(name, value);
-                    }
-                    store.save_secrets(&s).map(|_| s)
-                })),
-                Req::HelperStatus => Res::HelperStatus(helper().and_then(|h| h.status())),
-                Req::Logs(since) => Res::Logs(helper().and_then(|h| h.logs(since))),
-                Req::Apply(p) => match secrets(&store) {
-                    Ok(s) => job("apply", |h| h.apply(&p, &s, true), Duration::from_secs(600)),
-                    Err(e) => Res::Job("apply".into(), Err(e)),
-                },
-                Req::Stop => job("stop", |h| h.stop(), Duration::from_secs(120)),
-                Req::Confirm(id) => job("confirm", |h| h.confirm(&id), Duration::from_secs(30)),
-                Req::Scan(phy, show) => job("scan", |h| h.scan(&phy, show), Duration::from_secs(60)),
+                        store.set_secret(&name, &value)
+                    };
+                    Res::Secrets(r.and_then(|_| secrets(&store)))
+                }
+                _ => continue,
             };
             if tx_res.send(res).is_err() {
                 return;

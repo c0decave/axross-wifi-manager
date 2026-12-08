@@ -58,13 +58,21 @@ pub fn caps_json(caps: &SystemCaps) -> String {
 pub fn host_state(caps: &SystemCaps) -> HostState {
     let wireless: Vec<(String, u32)> =
         caps.phys.iter().flat_map(|p| p.interfaces.iter().map(move |i| (i.name.clone(), p.index))).collect();
-    match Socket::open(Protocol::Route) {
+    let mut h = match Socket::open(Protocol::Route) {
         Ok(mut s) => match axross_wifi_netlink::rtnl::host_state(&mut s, &wireless) {
             Ok(h) => h,
             Err(e) => HostState { notes: vec![format!("host state: {e}")], ..HostState::default() },
         },
         Err(e) => HostState { notes: vec![format!("host state: {e}")], ..HostState::default() },
-    }
+    };
+    // the connections from other machines (an SSH session) - the helper
+    // checks again
+    h.session_ifaces = axross_wifi_core::host::session_ifaces(
+        &std::fs::read_to_string("/proc/net/tcp").unwrap_or_default(),
+        &std::fs::read_to_string("/proc/net/tcp6").unwrap_or_default(),
+        &h.addrs,
+    );
+    h
 }
 
 /// The plan as the helper would make it, from what can be read here
