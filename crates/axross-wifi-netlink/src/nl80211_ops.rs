@@ -44,15 +44,26 @@ fn width_attr(w: u32) -> u32 {
 }
 
 impl Nl80211 {
-    pub fn new_interface_request(&self, phy: u32, name: &str, t: IfType) -> Vec<u8> {
+    pub fn new_interface_request(&self, phy: u32, name: &str, t: IfType, four_addr: bool) -> Vec<u8> {
         let mut w = AttrWriter::new();
         w.u32(c::ATTR_WIPHY, phy).string(c::ATTR_IFNAME, name).u32(c::ATTR_IFTYPE, t.to_nl());
+        if four_addr {
+            w.u8(c::ATTR_4ADDR, 1);
+        }
         self.request(c::CMD_NEW_INTERFACE, NLM_F_ACK, w.as_slice())
     }
 
-    /// Create an interface on a phy; returns its ifindex.
-    pub fn new_interface(&self, t: &mut dyn Transport, phy: u32, name: &str, ty: IfType) -> Result<u32, Error> {
-        for m in t.exchange(&self.new_interface_request(phy, name, ty))? {
+    /// Create an interface on a phy (4-address mode for a client bridge);
+    /// returns its ifindex.
+    pub fn new_interface(
+        &self,
+        t: &mut dyn Transport,
+        phy: u32,
+        name: &str,
+        ty: IfType,
+        four_addr: bool,
+    ) -> Result<u32, Error> {
+        for m in t.exchange(&self.new_interface_request(phy, name, ty, four_addr))? {
             let (_, attrs) = m.genl()?;
             for a in Attrs::new(attrs) {
                 let a = a?;
@@ -128,7 +139,12 @@ impl Nl80211 {
             NLM_F_ACK,
             w.as_slice(),
         )) {
-            Err(Error::Kernel { errno, .. }) if errno == libc::ENOTCONN || errno == libc::ENODEV => Ok(()),
+            // not joined (any more): fine
+            Err(Error::Kernel { errno, .. })
+                if errno == libc::ENOTCONN || errno == libc::ENODEV || errno == libc::ENOLINK =>
+            {
+                Ok(())
+            }
             r => r.map(|_| ()),
         }
     }
@@ -148,7 +164,7 @@ impl Nl80211 {
         let mut w = AttrWriter::new();
         w.u32(c::ATTR_IFINDEX, ifindex);
         let mut out = Vec::new();
-        for m in t.exchange(&self.request(c::CMD_GET_SCAN, NLM_F_DUMP, w.as_slice()))? {
+        for m in crate::transport::dump(t, &self.request(c::CMD_GET_SCAN, NLM_F_DUMP, w.as_slice()))? {
             let (_, attrs) = m.genl()?;
             for a in Attrs::new(attrs) {
                 let a = a?;
@@ -178,7 +194,7 @@ impl Nl80211 {
         let mut w = AttrWriter::new();
         w.u32(c::ATTR_IFINDEX, ifindex);
         let mut out = Vec::new();
-        for m in t.exchange(&self.request(c::CMD_GET_SURVEY, NLM_F_DUMP, w.as_slice()))? {
+        for m in crate::transport::dump(t, &self.request(c::CMD_GET_SURVEY, NLM_F_DUMP, w.as_slice()))? {
             let (_, attrs) = m.genl()?;
             for a in Attrs::new(attrs) {
                 let a = a?;
@@ -254,14 +270,14 @@ mod tests {
             about: String::new(),
             exchanges: vec![
                 Exchange {
-                    request: to_hex(&NL.new_interface_request(1, "axw0m0", IfType::MeshPoint)),
+                    request: to_hex(&NL.new_interface_request(1, "axw0m0", IfType::MeshPoint, false)),
                     replies: vec![reply(c::CMD_NEW_INTERFACE, r.as_slice()), ack()],
                 },
                 Exchange { request: to_hex(&join), replies: vec![ack()] },
             ],
         };
         let mut t = Replay::new(&rec).unwrap();
-        assert_eq!(NL.new_interface(&mut t, 1, "axw0m0", IfType::MeshPoint).unwrap(), 42);
+        assert_eq!(NL.new_interface(&mut t, 1, "axw0m0", IfType::MeshPoint, false).unwrap(), 42);
         NL.join(&mut t, true, 42, b"meshnet", 2462, 20, 2462, None).unwrap();
         assert!(NL.join(&mut t, true, 42, b"", 2462, 20, 2462, None).is_err());
         // the join carries the mesh ID, the frequency and a 20 MHz width

@@ -35,6 +35,10 @@ pub struct Link {
     pub index: u32,
     pub name: String,
     pub up: bool,
+    /// The bridge (or bond) this one is a port of.
+    pub master: Option<u32>,
+    /// `IFLA_INFO_KIND`: "bridge", "veth", ...
+    pub kind: Option<String>,
 }
 
 /// A route as the kernel lists it.
@@ -44,6 +48,8 @@ pub struct Route {
     pub dst: Option<(IpAddr, u8)>,
     pub gateway: Option<IpAddr>,
     pub oif: Option<u32>,
+    /// The devices of a multipath route's next hops (`RTA_MULTIPATH`).
+    pub nexthop_oifs: Vec<u32>,
     pub table: u32,
     pub metric: u32,
     pub protocol: u8,
@@ -99,7 +105,7 @@ fn ip_from(b: &[u8]) -> Option<IpAddr> {
 pub fn links(t: &mut dyn Transport) -> Result<Vec<Link>, Error> {
     let fixed = [AF_UNSPEC, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let mut out = Vec::new();
-    for m in t.exchange(&req(libc::RTM_GETLINK, NLM_F_DUMP, &fixed, &[]))? {
+    for m in crate::transport::dump(t, &req(libc::RTM_GETLINK, NLM_F_DUMP, &fixed, &[]))? {
         if m.ty != libc::RTM_NEWLINK {
             continue;
         }
@@ -107,13 +113,25 @@ pub fn links(t: &mut dyn Transport) -> Result<Vec<Link>, Error> {
         let index = u32::from_ne_bytes(hdr[4..8].try_into().unwrap_or([0; 4]));
         let flags = u32::from_ne_bytes(hdr[8..12].try_into().unwrap_or([0; 4]));
         let mut name = String::new();
+        let mut master = None;
+        let mut kind = None;
         for a in attrs {
             let a = a?;
-            if a.kind == libc::IFLA_IFNAME {
-                name = a.string();
+            match a.kind {
+                libc::IFLA_IFNAME => name = a.string(),
+                libc::IFLA_MASTER => master = Some(a.u32()?).filter(|m| *m != 0),
+                libc::IFLA_LINKINFO => {
+                    for x in a.nested() {
+                        let x = x?;
+                        if x.kind == libc::IFLA_INFO_KIND {
+                            kind = Some(x.string());
+                        }
+                    }
+                }
+                _ => {}
             }
         }
-        out.push(Link { index, name, up: flags & libc::IFF_UP as u32 != 0 });
+        out.push(Link { index, name, up: flags & libc::IFF_UP as u32 != 0, master, kind });
     }
     Ok(out)
 }
@@ -121,7 +139,7 @@ pub fn links(t: &mut dyn Transport) -> Result<Vec<Link>, Error> {
 pub fn addrs(t: &mut dyn Transport) -> Result<Vec<(u32, IfAddr)>, Error> {
     let fixed = [AF_UNSPEC, 0, 0, 0, 0, 0, 0, 0];
     let mut out = Vec::new();
-    for m in t.exchange(&req(libc::RTM_GETADDR, NLM_F_DUMP, &fixed, &[]))? {
+    for m in crate::transport::dump(t, &req(libc::RTM_GETADDR, NLM_F_DUMP, &fixed, &[]))? {
         if m.ty != libc::RTM_NEWADDR {
             continue;
         }
@@ -151,7 +169,7 @@ pub fn addrs(t: &mut dyn Transport) -> Result<Vec<(u32, IfAddr)>, Error> {
 fn route_dump(t: &mut dyn Transport, family: u8) -> Result<Vec<Route>, Error> {
     let fixed = [family, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let mut out = Vec::new();
-    for m in t.exchange(&req(libc::RTM_GETROUTE, NLM_F_DUMP, &fixed, &[]))? {
+    for m in crate::transport::dump(t, &req(libc::RTM_GETROUTE, NLM_F_DUMP, &fixed, &[]))? {
         if m.ty != libc::RTM_NEWROUTE {
             continue;
         }
@@ -164,6 +182,7 @@ fn route_dump(t: &mut dyn Transport, family: u8) -> Result<Vec<Route>, Error> {
             dst: None,
             gateway: None,
             oif: None,
+            nexthop_oifs: Vec::new(),
             table: hdr[4] as u32,
             metric: 0,
             protocol: hdr[5],
@@ -177,6 +196,23 @@ fn route_dump(t: &mut dyn Transport, family: u8) -> Result<Vec<Route>, Error> {
                 libc::RTA_OIF => r.oif = Some(a.u32()?),
                 libc::RTA_PRIORITY => r.metric = a.u32()?,
                 libc::RTA_TABLE => r.table = a.u32()?,
+                // struct rtnexthop: len u16, flags u8, hops u8, ifindex i32,
+                // then its attributes
+                libc::RTA_MULTIPATH => {
+                    let mut rest = a.payload;
+                    while rest.len() >= 8 {
+                        let len = (u16::from_ne_bytes([rest[0], rest[1]]) as usize).max(8);
+                        let ifindex = i32::from_ne_bytes([rest[4], rest[5], rest[6], rest[7]]);
+                        if ifindex > 0 {
+                            r.nexthop_oifs.push(ifindex as u32);
+                        }
+                        let step = crate::attr::align4(len);
+                        if step > rest.len() {
+                            break;
+                        }
+                        rest = &rest[step..];
+                    }
+                }
                 _ => {}
             }
         }
@@ -196,7 +232,7 @@ pub fn rules(t: &mut dyn Transport, v6: bool) -> Result<Vec<Rule>, Error> {
     let fam = if v6 { AF_INET6 } else { AF_INET };
     let fixed = [fam, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let mut out = Vec::new();
-    for m in t.exchange(&req(libc::RTM_GETRULE, NLM_F_DUMP, &fixed, &[]))? {
+    for m in crate::transport::dump(t, &req(libc::RTM_GETRULE, NLM_F_DUMP, &fixed, &[]))? {
         if m.ty != libc::RTM_NEWRULE {
             continue;
         }
@@ -245,6 +281,40 @@ pub fn set_mac_request(index: u32, mac: &[u8; 6]) -> Vec<u8> {
 /// Set an interface's MAC address (it must be down).
 pub fn set_mac(t: &mut dyn Transport, index: u32, mac: &[u8; 6]) -> Result<(), Error> {
     t.exchange(&set_mac_request(index, mac)).map(|_| ())
+}
+
+/// Make a bridge (`ip link add NAME type bridge`).
+pub fn new_bridge(t: &mut dyn Transport, name: &str) -> Result<(), Error> {
+    let fixed = [AF_UNSPEC, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut w = AttrWriter::new();
+    w.string(libc::IFLA_IFNAME, name).nested(libc::IFLA_LINKINFO, |n| {
+        n.string(libc::IFLA_INFO_KIND, "bridge");
+    });
+    match t.exchange(&req(libc::RTM_NEWLINK, NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL, &fixed, w.as_slice())) {
+        Err(Error::Kernel { errno, .. }) if errno == libc::EEXIST => Ok(()),
+        r => r.map(|_| ()),
+    }
+}
+
+/// Put an interface into a bridge (`master` 0: out of it).
+pub fn set_master(t: &mut dyn Transport, index: u32, master: u32) -> Result<(), Error> {
+    let mut fixed = vec![AF_UNSPEC, 0, 0, 0];
+    fixed.extend_from_slice(&(index as i32).to_ne_bytes());
+    fixed.extend_from_slice(&[0u8; 8]);
+    let mut w = AttrWriter::new();
+    w.u32(libc::IFLA_MASTER, master);
+    t.exchange(&req(libc::RTM_NEWLINK, NLM_F_ACK, &fixed, w.as_slice())).map(|_| ())
+}
+
+/// Delete a link (a bridge of ours).
+pub fn del_link(t: &mut dyn Transport, index: u32) -> Result<(), Error> {
+    let mut fixed = vec![AF_UNSPEC, 0, 0, 0];
+    fixed.extend_from_slice(&(index as i32).to_ne_bytes());
+    fixed.extend_from_slice(&[0u8; 8]);
+    match t.exchange(&req(libc::RTM_DELLINK, NLM_F_ACK, &fixed, &[])) {
+        Err(Error::Kernel { errno, .. }) if errno == libc::ENODEV => Ok(()),
+        r => r.map(|_| ()),
+    }
 }
 
 /// Bring an interface up or down.
@@ -314,7 +384,9 @@ pub fn route_request(add: bool, r: &RouteSpec) -> Vec<u8> {
         w.u32(libc::RTA_TABLE, t);
     }
     if add {
-        req(libc::RTM_NEWROUTE, NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL, &fixed, w.as_slice())
+        // replace: a route of ours with another gateway (a new lease) is
+        // updated, never kept stale
+        req(libc::RTM_NEWROUTE, NLM_F_ACK | NLM_F_CREATE | crate::msg::NLM_F_REPLACE, &fixed, w.as_slice())
     } else {
         req(libc::RTM_DELROUTE, NLM_F_ACK, &fixed, w.as_slice())
     }
@@ -387,6 +459,8 @@ pub fn host_state(t: &mut dyn Transport, wireless: &[(String, u32)]) -> Result<H
             name: l.name.clone(),
             up: l.up,
             phy: wireless.iter().find(|(n, _)| *n == l.name).map(|(_, p)| *p),
+            bridge: l.kind.as_deref() == Some("bridge"),
+            master: l.master.and_then(name_of),
         });
     }
     for (i, a) in addrs(t)? {
@@ -395,15 +469,20 @@ pub fn host_state(t: &mut dyn Transport, wireless: &[(String, u32)]) -> Result<H
         }
     }
     for r in routes(t)? {
-        h.routes.push(HostRoute {
-            dst: r.dst.as_ref().filter(|(_, l)| *l > 0).map(prefix_text),
-            gateway: r.gateway,
-            dev: r.oif.and_then(name_of),
-            table: r.table,
-            metric: r.metric,
-            protocol: r.protocol,
-            v6: r.v6,
-        });
+        // a multipath route counts once per device of its next hops
+        let devs: Vec<Option<u32>> =
+            if r.nexthop_oifs.is_empty() { vec![r.oif] } else { r.nexthop_oifs.iter().map(|i| Some(*i)).collect() };
+        for d in devs {
+            h.routes.push(HostRoute {
+                dst: r.dst.as_ref().filter(|(_, l)| *l > 0).map(prefix_text),
+                gateway: r.gateway,
+                dev: d.and_then(name_of),
+                table: r.table,
+                metric: r.metric,
+                protocol: r.protocol,
+                v6: r.v6,
+            });
+        }
     }
     Ok(h)
 }
@@ -507,6 +586,75 @@ mod tests {
         assert_eq!(d[0].dev.as_deref(), Some("eth0"));
         assert_eq!(d[0].metric, 100);
         assert_eq!(h.used_v4().len(), 1);
+    }
+
+    #[test]
+    fn multipath_and_masters() {
+        let mut p = vec![AF_INET, 0, 0, 0, 254, 3, 0, libc::RTN_UNICAST, 0, 0, 0, 0];
+        let mut nh = Vec::new();
+        for ifindex in [2i32, 3] {
+            nh.extend_from_slice(&8u16.to_ne_bytes());
+            nh.extend_from_slice(&[0, 0]);
+            nh.extend_from_slice(&ifindex.to_ne_bytes());
+        }
+        let mut w = AttrWriter::new();
+        w.bytes(libc::RTA_MULTIPATH, &nh).u32(libc::RTA_TABLE, 254);
+        p.extend_from_slice(w.as_slice());
+        let route = to_hex(&build(libc::RTM_NEWROUTE, NLM_F_MULTI, 0, 0, &p));
+        let mut lp = vec![AF_UNSPEC, 0, 1, 0];
+        lp.extend_from_slice(&5i32.to_ne_bytes());
+        lp.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]);
+        let mut lw = AttrWriter::new();
+        lw.string(libc::IFLA_IFNAME, "eth1").u32(libc::IFLA_MASTER, 4);
+        lp.extend_from_slice(lw.as_slice());
+        let mut bp = vec![AF_UNSPEC, 0, 1, 0];
+        bp.extend_from_slice(&4i32.to_ne_bytes());
+        bp.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]);
+        let mut bw = AttrWriter::new();
+        bw.string(libc::IFLA_IFNAME, "br0").nested(libc::IFLA_LINKINFO, |n| {
+            n.string(libc::IFLA_INFO_KIND, "bridge");
+        });
+        bp.extend_from_slice(bw.as_slice());
+        let rec = Recording {
+            about: String::new(),
+            exchanges: vec![
+                Exchange {
+                    request: to_hex(&req(libc::RTM_GETLINK, NLM_F_DUMP, &[0; 16], &[])),
+                    replies: vec![
+                        link_msg(2, "eth0", true),
+                        link_msg(3, "wlan0", true),
+                        to_hex(&build(libc::RTM_NEWLINK, NLM_F_MULTI, 0, 0, &bp)),
+                        to_hex(&build(libc::RTM_NEWLINK, NLM_F_MULTI, 0, 0, &lp)),
+                        done(),
+                    ],
+                },
+                Exchange { request: to_hex(&req(libc::RTM_GETADDR, NLM_F_DUMP, &[0; 8], &[])), replies: vec![done()] },
+                Exchange {
+                    request: to_hex(&req(
+                        libc::RTM_GETROUTE,
+                        NLM_F_DUMP,
+                        &[AF_INET, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                        &[],
+                    )),
+                    replies: vec![route, done()],
+                },
+                Exchange {
+                    request: to_hex(&req(
+                        libc::RTM_GETROUTE,
+                        NLM_F_DUMP,
+                        &[AF_INET6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                        &[],
+                    )),
+                    replies: vec![done()],
+                },
+            ],
+        };
+        let mut t = Replay::new(&rec).unwrap();
+        let h = host_state(&mut t, &[]).unwrap();
+        let devs: Vec<&str> = h.default_uplinks().iter().filter_map(|r| r.dev.as_deref()).collect();
+        assert_eq!(devs, ["eth0", "wlan0"], "both next hops carry the default route");
+        assert!(h.link("br0").unwrap().bridge);
+        assert_eq!(h.link("eth1").unwrap().master.as_deref(), Some("br0"));
     }
 
     #[test]

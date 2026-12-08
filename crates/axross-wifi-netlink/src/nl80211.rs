@@ -37,15 +37,8 @@ impl Nl80211 {
     }
 
     fn dump(&self, t: &mut dyn Transport, cmd: u16, attrs: &[u8]) -> Result<Vec<RawMsg>, Error> {
-        let req = self.request(cmd, NLM_F_DUMP, attrs);
         // an interrupted dump (the set changed meanwhile) is asked again
-        let mut tries = 0;
-        loop {
-            match t.exchange(&req) {
-                Err(Error::Interrupted) if tries < 3 => tries += 1,
-                other => return other,
-            }
-        }
+        crate::transport::dump(t, &self.request(cmd, NLM_F_DUMP, attrs))
     }
 
     /// Whether the kernel splits the wiphy dump (every kernel since 3.10).

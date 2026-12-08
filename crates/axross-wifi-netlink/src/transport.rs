@@ -44,6 +44,11 @@ pub struct Socket {
     fd: OwnedFd,
     seq: u32,
     budget: Duration,
+    proto: Protocol,
+    /// An exchange ended before its end (a timeout, garbage): the kernel
+    /// may still hold a dump for this socket, which would refuse the next
+    /// one with EBUSY. Such a socket is replaced before the next exchange.
+    poisoned: bool,
 }
 
 impl Socket {
@@ -86,7 +91,7 @@ impl Socket {
         }
         let seed =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1);
-        Ok(Socket { fd, seq: seed | 1, budget: Duration::from_secs(5) })
+        Ok(Socket { fd, seq: seed | 1, budget: Duration::from_secs(5), proto, poisoned: false })
     }
 
     /// The time budget of one exchange (default 5 s).
@@ -111,6 +116,15 @@ impl Socket {
     }
 
     fn recv(&self) -> Result<Vec<u8>, Error> {
+        loop {
+            match self.recv_once() {
+                Err(Error::Io { source, .. }) if source.raw_os_error() == Some(libc::EINTR) => continue,
+                r => return r,
+            }
+        }
+    }
+
+    fn recv_once(&self) -> Result<Vec<u8>, Error> {
         // the size first (MSG_PEEK | MSG_TRUNC), so a large dump message is
         // never cut
         let mut probe = [0u8; 1];
@@ -167,6 +181,21 @@ impl Transport for Socket {
         if req.len() < NLMSG_HDRLEN {
             return Err(Error::Malformed("request shorter than a netlink header".into()));
         }
+        if self.poisoned {
+            let fresh = Socket::open(self.proto)?;
+            self.fd = fresh.fd;
+            self.poisoned = false;
+        }
+        let r = self.exchange_inner(req);
+        if matches!(r, Err(Error::Timeout) | Err(Error::Malformed(_)) | Err(Error::Io { .. })) {
+            self.poisoned = true;
+        }
+        r
+    }
+}
+
+impl Socket {
+    fn exchange_inner(&mut self, req: &[u8]) -> Result<Vec<RawMsg>, Error> {
         self.seq = self.seq.wrapping_add(1).max(1);
         let seq = self.seq;
         let mut out = req.to_vec();
@@ -174,22 +203,29 @@ impl Transport for Socket {
         // SAFETY: sockaddr_nl to the kernel (pid 0).
         let mut to: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
         to.nl_family = libc::AF_NETLINK as libc::sa_family_t;
-        // SAFETY: send a valid buffer to a valid address.
-        let n = unsafe {
-            libc::sendto(
-                self.fd.as_raw_fd(),
-                out.as_ptr() as *const libc::c_void,
-                out.len(),
-                0,
-                &to as *const libc::sockaddr_nl as *const libc::sockaddr,
-                std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
-            )
-        };
-        if n < 0 {
-            return Err(Error::io("netlink send"));
+        loop {
+            // SAFETY: send a valid buffer to a valid address.
+            let n = unsafe {
+                libc::sendto(
+                    self.fd.as_raw_fd(),
+                    out.as_ptr() as *const libc::c_void,
+                    out.len(),
+                    0,
+                    &to as *const libc::sockaddr_nl as *const libc::sockaddr,
+                    std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
+                )
+            };
+            if n >= 0 {
+                break;
+            }
+            let e = std::io::Error::last_os_error();
+            if e.raw_os_error() != Some(libc::EINTR) {
+                return Err(Error::Io { what: "netlink send".into(), source: e });
+            }
         }
         let deadline = Instant::now() + self.budget;
         let mut replies = Vec::new();
+        let mut interrupted = false;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -201,8 +237,10 @@ impl Transport for Socket {
                 if m.seq != seq {
                     continue;
                 }
-                if let Some(done) = classify(&m, &mut replies)? {
-                    return Ok(done);
+                // an interrupted dump is read to its end before it is
+                // reported, so that the socket is free for the retry
+                if let Some(done) = classify(&m, &mut replies, &mut interrupted)? {
+                    return if interrupted { Err(Error::Interrupted) } else { Ok(done) };
                 }
             }
         }
@@ -210,9 +248,9 @@ impl Transport for Socket {
 }
 
 /// Sort one reply: `Some(all replies)` when the exchange is complete.
-fn classify(m: &RawMsg, replies: &mut Vec<RawMsg>) -> Result<Option<Vec<RawMsg>>, Error> {
+fn classify(m: &RawMsg, replies: &mut Vec<RawMsg>, interrupted: &mut bool) -> Result<Option<Vec<RawMsg>>, Error> {
     if m.flags & NLM_F_DUMP_INTR != 0 {
-        return Err(Error::Interrupted);
+        *interrupted = true;
     }
     match m.ty {
         NLMSG_NOOP => Ok(None),
@@ -221,14 +259,14 @@ fn classify(m: &RawMsg, replies: &mut Vec<RawMsg>) -> Result<Option<Vec<RawMsg>>
             if errno == 0 {
                 Ok(Some(std::mem::take(replies)))
             } else {
-                Err(Error::Kernel { errno: -errno, message: text })
+                Err(Error::Kernel { errno: errno.checked_neg().unwrap_or(i32::MAX), message: text })
             }
         }
         NLMSG_DONE => {
             if m.payload.len() >= 4 {
                 let e = i32::from_ne_bytes(m.payload[0..4].try_into().unwrap_or([0; 4]));
                 if e < 0 {
-                    return Err(Error::Kernel { errno: -e, message: None });
+                    return Err(Error::Kernel { errno: e.checked_neg().unwrap_or(i32::MAX), message: None });
                 }
             }
             Ok(Some(std::mem::take(replies)))
@@ -307,6 +345,9 @@ impl<T: Transport> Transport for Recorder<T> {
 /// error, never a guess.
 pub struct Replay {
     exchanges: Vec<(Vec<u8>, Vec<RawMsg>)>,
+    /// Recorded twice, a request is answered in recorded order; the last
+    /// answer repeats.
+    used: Vec<bool>,
 }
 
 impl Replay {
@@ -320,7 +361,8 @@ impl Replay {
             }
             exchanges.push((normalized(&req), replies));
         }
-        Ok(Replay { exchanges })
+        let used = vec![false; exchanges.len()];
+        Ok(Replay { exchanges, used })
     }
 
     pub fn from_json(text: &str) -> Result<Replay, Error> {
@@ -332,19 +374,37 @@ impl Replay {
 impl Transport for Replay {
     fn exchange(&mut self, req: &[u8]) -> Result<Vec<RawMsg>, Error> {
         let key = normalized(req);
-        let Some((_, replies)) = self.exchanges.iter().find(|(r, _)| *r == key) else {
+        let fresh = self.exchanges.iter().zip(&self.used).position(|((r, _), u)| *r == key && !u);
+        let idx = fresh.or_else(|| self.exchanges.iter().rposition(|(r, _)| *r == key));
+        if let Some(i) = idx {
+            self.used[i] = true;
+        }
+        let Some((_, replies)) = idx.map(|i| &self.exchanges[i]) else {
             return Err(Error::Malformed(format!(
                 "request not in the recording: {}",
                 msg::to_hex(&key[..key.len().min(64)])
             )));
         };
         let mut acc = Vec::new();
+        let mut interrupted = false;
         for m in replies {
-            if let Some(done) = classify(m, &mut acc)? {
-                return Ok(done);
+            if let Some(done) = classify(m, &mut acc, &mut interrupted)? {
+                return if interrupted { Err(Error::Interrupted) } else { Ok(done) };
             }
         }
         Err(Error::Malformed("recorded exchange has no DONE or ERROR".into()))
+    }
+}
+
+/// A dump, asked again (up to three times) when the kernel's list changed
+/// while it was read (`NLM_F_DUMP_INTR`).
+pub fn dump(t: &mut dyn Transport, req: &[u8]) -> Result<Vec<RawMsg>, Error> {
+    let mut tries = 0;
+    loop {
+        match t.exchange(req) {
+            Err(Error::Interrupted) if tries < 3 => tries += 1,
+            other => return other,
+        }
     }
 }
 
@@ -389,10 +449,34 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupted_dump_is_asked_again() {
+        let req = build(0x10, 1 | 0x300, 0, 0, &[3, 1, 0, 0]);
+        let intr = build(0x10, NLM_F_MULTI | NLM_F_DUMP_INTR, 0, 0, &[1, 1, 0, 0]);
+        let good = build(0x10, NLM_F_MULTI, 0, 0, &[1, 1, 0, 0]);
+        let done = build(NLMSG_DONE, NLM_F_MULTI, 0, 0, &0i32.to_ne_bytes());
+        let ex = |a: &[u8]| Exchange { request: msg::to_hex(&req), replies: vec![msg::to_hex(a), msg::to_hex(&done)] };
+        let rec = Recording { about: String::new(), exchanges: vec![ex(&intr), ex(&intr), ex(&good)] };
+        let mut r = Replay::new(&rec).unwrap();
+        assert_eq!(dump(&mut r, &req).unwrap().len(), 1, "the third answer");
+        let rec = Recording { about: String::new(), exchanges: vec![ex(&intr); 5] };
+        let mut r = Replay::new(&rec).unwrap();
+        assert!(matches!(dump(&mut r, &req), Err(Error::Interrupted)), "given up after three retries");
+    }
+
+    #[test]
     fn interrupted_dump_is_reported() {
         let mut acc = Vec::new();
+        let mut intr = false;
         let m = RawMsg { ty: 0x20, flags: NLM_F_DUMP_INTR, seq: 1, pid: 0, payload: vec![] };
-        assert!(matches!(classify(&m, &mut acc), Err(Error::Interrupted)));
+        assert!(matches!(classify(&m, &mut acc, &mut intr), Ok(None)), "read on to the end");
+        assert!(intr);
+        let done = RawMsg { ty: NLMSG_DONE, flags: 0, seq: 1, pid: 0, payload: 0i32.to_ne_bytes().to_vec() };
+        assert!(classify(&done, &mut acc, &mut intr).unwrap().is_some());
+        // errno i32::MIN does not overflow
+        let mut p = i32::MIN.to_ne_bytes().to_vec();
+        p.extend_from_slice(&[0u8; 16]);
+        let e = RawMsg { ty: NLMSG_ERROR, flags: 0, seq: 1, pid: 0, payload: p };
+        assert!(matches!(classify(&e, &mut acc, &mut intr), Err(Error::Kernel { errno: i32::MAX, .. })));
     }
 
     #[test]
