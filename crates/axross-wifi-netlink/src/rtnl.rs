@@ -1,0 +1,564 @@
+//! rtnetlink: links, addresses, routes and rules (Linux
+//! `include/uapi/linux/rtnetlink.h`, `if_addr.h`, `fib_rules.h`). Reading is
+//! unprivileged; changing needs `CAP_NET_ADMIN` (the helper).
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+use axross_wifi_core::host::{HostAddr, HostLink, HostRoute, HostState};
+use axross_wifi_core::net::IfAddr;
+
+use crate::Error;
+use crate::attr::AttrWriter;
+use crate::msg::{self, NLM_F_ACK, NLM_F_CREATE, NLM_F_DUMP, NLM_F_EXCL, NLM_F_REQUEST};
+use crate::transport::Transport;
+
+const IFINFOMSG_LEN: usize = 16;
+const IFADDRMSG_LEN: usize = 8;
+const RTMSG_LEN: usize = 12;
+const FIB_RULE_HDR_LEN: usize = 12;
+
+const AF_UNSPEC: u8 = 0;
+const AF_INET: u8 = libc::AF_INET as u8;
+const AF_INET6: u8 = libc::AF_INET6 as u8;
+
+// fib_rules.h (Linux v6.12)
+const FRA_SRC: u16 = 2;
+const FRA_PRIORITY: u16 = 6;
+const FRA_SUPPRESS_PREFIXLEN: u16 = 14;
+const FRA_TABLE: u16 = 15;
+const FRA_PROTOCOL: u16 = 21;
+const FR_ACT_TO_TBL: u8 = 1;
+
+/// A network interface.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub index: u32,
+    pub name: String,
+    pub up: bool,
+}
+
+/// A route as the kernel lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Route {
+    pub v6: bool,
+    pub dst: Option<(IpAddr, u8)>,
+    pub gateway: Option<IpAddr>,
+    pub oif: Option<u32>,
+    pub table: u32,
+    pub metric: u32,
+    pub protocol: u8,
+}
+
+/// A route to add or delete.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteSpec {
+    pub v6: bool,
+    pub dst: Option<(IpAddr, u8)>,
+    pub gateway: Option<IpAddr>,
+    pub oif: u32,
+    pub table: u32,
+    pub metric: u32,
+    pub protocol: u8,
+}
+
+/// A policy routing rule (`ip rule`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub v6: bool,
+    pub priority: u32,
+    pub src: Option<(IpAddr, u8)>,
+    pub table: u32,
+    pub suppress_prefixlen: Option<u32>,
+    pub protocol: u8,
+}
+
+fn req(ty: u16, flags: u16, fixed: &[u8], attrs: &[u8]) -> Vec<u8> {
+    let mut p = fixed.to_vec();
+    p.extend_from_slice(attrs);
+    msg::build(ty, NLM_F_REQUEST | flags, 0, 0, &p)
+}
+
+fn ip_bytes(a: &IpAddr) -> Vec<u8> {
+    match a {
+        IpAddr::V4(v) => v.octets().to_vec(),
+        IpAddr::V6(v) => v.octets().to_vec(),
+    }
+}
+
+fn ip_from(b: &[u8]) -> Option<IpAddr> {
+    match b.len() {
+        4 => Some(IpAddr::V4(Ipv4Addr::new(b[0], b[1], b[2], b[3]))),
+        16 => {
+            let a: [u8; 16] = b.try_into().ok()?;
+            Some(IpAddr::V6(Ipv6Addr::from(a)))
+        }
+        _ => None,
+    }
+}
+
+pub fn links(t: &mut dyn Transport) -> Result<Vec<Link>, Error> {
+    let fixed = [AF_UNSPEC, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut out = Vec::new();
+    for m in t.exchange(&req(libc::RTM_GETLINK, NLM_F_DUMP, &fixed, &[]))? {
+        if m.ty != libc::RTM_NEWLINK {
+            continue;
+        }
+        let (hdr, attrs) = m.after(IFINFOMSG_LEN)?;
+        let index = u32::from_ne_bytes(hdr[4..8].try_into().unwrap_or([0; 4]));
+        let flags = u32::from_ne_bytes(hdr[8..12].try_into().unwrap_or([0; 4]));
+        let mut name = String::new();
+        for a in attrs {
+            let a = a?;
+            if a.kind == libc::IFLA_IFNAME {
+                name = a.string();
+            }
+        }
+        out.push(Link { index, name, up: flags & libc::IFF_UP as u32 != 0 });
+    }
+    Ok(out)
+}
+
+pub fn addrs(t: &mut dyn Transport) -> Result<Vec<(u32, IfAddr)>, Error> {
+    let fixed = [AF_UNSPEC, 0, 0, 0, 0, 0, 0, 0];
+    let mut out = Vec::new();
+    for m in t.exchange(&req(libc::RTM_GETADDR, NLM_F_DUMP, &fixed, &[]))? {
+        if m.ty != libc::RTM_NEWADDR {
+            continue;
+        }
+        let (hdr, attrs) = m.after(IFADDRMSG_LEN)?;
+        let (family, len) = (hdr[0], hdr[1]);
+        let index = u32::from_ne_bytes(hdr[4..8].try_into().unwrap_or([0; 4]));
+        let mut local = None;
+        let mut address = None;
+        for a in attrs {
+            let a = a?;
+            match a.kind {
+                libc::IFA_LOCAL => local = ip_from(a.payload),
+                libc::IFA_ADDRESS => address = ip_from(a.payload),
+                _ => {}
+            }
+        }
+        let ip = if family == AF_INET { local.or(address) } else { address.or(local) };
+        match ip {
+            Some(IpAddr::V4(a)) => out.push((index, IfAddr::V4 { addr: a, len })),
+            Some(IpAddr::V6(a)) => out.push((index, IfAddr::V6 { addr: a, len })),
+            None => {}
+        }
+    }
+    Ok(out)
+}
+
+fn route_dump(t: &mut dyn Transport, family: u8) -> Result<Vec<Route>, Error> {
+    let fixed = [family, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut out = Vec::new();
+    for m in t.exchange(&req(libc::RTM_GETROUTE, NLM_F_DUMP, &fixed, &[]))? {
+        if m.ty != libc::RTM_NEWROUTE {
+            continue;
+        }
+        let (hdr, attrs) = m.after(RTMSG_LEN)?;
+        if hdr[7] != libc::RTN_UNICAST {
+            continue;
+        }
+        let mut r = Route {
+            v6: hdr[0] == AF_INET6,
+            dst: None,
+            gateway: None,
+            oif: None,
+            table: hdr[4] as u32,
+            metric: 0,
+            protocol: hdr[5],
+        };
+        let dst_len = hdr[1];
+        for a in attrs {
+            let a = a?;
+            match a.kind {
+                libc::RTA_DST => r.dst = ip_from(a.payload).map(|ip| (ip, dst_len)),
+                libc::RTA_GATEWAY => r.gateway = ip_from(a.payload),
+                libc::RTA_OIF => r.oif = Some(a.u32()?),
+                libc::RTA_PRIORITY => r.metric = a.u32()?,
+                libc::RTA_TABLE => r.table = a.u32()?,
+                _ => {}
+            }
+        }
+        out.push(r);
+    }
+    Ok(out)
+}
+
+/// Every unicast route of every table, IPv4 and IPv6.
+pub fn routes(t: &mut dyn Transport) -> Result<Vec<Route>, Error> {
+    let mut v = route_dump(t, AF_INET)?;
+    v.extend(route_dump(t, AF_INET6)?);
+    Ok(v)
+}
+
+pub fn rules(t: &mut dyn Transport, v6: bool) -> Result<Vec<Rule>, Error> {
+    let fam = if v6 { AF_INET6 } else { AF_INET };
+    let fixed = [fam, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut out = Vec::new();
+    for m in t.exchange(&req(libc::RTM_GETRULE, NLM_F_DUMP, &fixed, &[]))? {
+        if m.ty != libc::RTM_NEWRULE {
+            continue;
+        }
+        let (hdr, attrs) = m.after(FIB_RULE_HDR_LEN)?;
+        let mut r = Rule { v6, priority: 0, src: None, table: hdr[4] as u32, suppress_prefixlen: None, protocol: 0 };
+        let src_len = hdr[2];
+        for a in attrs {
+            let a = a?;
+            match a.kind {
+                FRA_SRC => r.src = ip_from(a.payload).map(|ip| (ip, src_len)),
+                FRA_PRIORITY => r.priority = a.u32()?,
+                FRA_TABLE => r.table = a.u32()?,
+                FRA_SUPPRESS_PREFIXLEN => {
+                    let v = a.u32()?;
+                    if v != u32::MAX {
+                        r.suppress_prefixlen = Some(v);
+                    }
+                }
+                FRA_PROTOCOL => r.protocol = a.u8()?,
+                _ => {}
+            }
+        }
+        out.push(r);
+    }
+    Ok(out)
+}
+
+pub fn set_link_request(index: u32, up: bool) -> Vec<u8> {
+    let mut fixed = vec![AF_UNSPEC, 0, 0, 0];
+    fixed.extend_from_slice(&(index as i32).to_ne_bytes());
+    fixed.extend_from_slice(&(if up { libc::IFF_UP as u32 } else { 0 }).to_ne_bytes());
+    fixed.extend_from_slice(&(libc::IFF_UP as u32).to_ne_bytes());
+    req(libc::RTM_NEWLINK, NLM_F_ACK, &fixed, &[])
+}
+
+/// Bring an interface up or down.
+pub fn set_link(t: &mut dyn Transport, index: u32, up: bool) -> Result<(), Error> {
+    t.exchange(&set_link_request(index, up)).map(|_| ())
+}
+
+pub fn addr_request(add: bool, index: u32, a: &IfAddr) -> Vec<u8> {
+    let (family, len, ip) = match a {
+        IfAddr::V4 { addr, len } => (AF_INET, *len, IpAddr::V4(*addr)),
+        IfAddr::V6 { addr, len } => (AF_INET6, *len, IpAddr::V6(*addr)),
+    };
+    let mut fixed = vec![family, len, 0, 0];
+    fixed.extend_from_slice(&index.to_ne_bytes());
+    let mut w = AttrWriter::new();
+    w.bytes(libc::IFA_LOCAL, &ip_bytes(&ip)).bytes(libc::IFA_ADDRESS, &ip_bytes(&ip));
+    if add {
+        req(libc::RTM_NEWADDR, NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL, &fixed, w.as_slice())
+    } else {
+        req(libc::RTM_DELADDR, NLM_F_ACK, &fixed, w.as_slice())
+    }
+}
+
+/// Add an address (`EEXIST` is fine: it is there already).
+pub fn add_addr(t: &mut dyn Transport, index: u32, a: &IfAddr) -> Result<(), Error> {
+    match t.exchange(&addr_request(true, index, a)) {
+        Err(Error::Kernel { errno, .. }) if errno == libc::EEXIST => Ok(()),
+        r => r.map(|_| ()),
+    }
+}
+
+/// Remove an address (`EADDRNOTAVAIL`/`ENODEV` are fine: it is gone).
+pub fn del_addr(t: &mut dyn Transport, index: u32, a: &IfAddr) -> Result<(), Error> {
+    match t.exchange(&addr_request(false, index, a)) {
+        Err(Error::Kernel { errno, .. }) if errno == libc::EADDRNOTAVAIL || errno == libc::ENODEV => Ok(()),
+        r => r.map(|_| ()),
+    }
+}
+
+fn table_fixed(table: u32) -> (u8, Option<u32>) {
+    if table < 256 { (table as u8, Some(table)) } else { (0, Some(table)) }
+}
+
+pub fn route_request(add: bool, r: &RouteSpec) -> Vec<u8> {
+    let family = if r.v6 { AF_INET6 } else { AF_INET };
+    let (tbl8, tbl32) = table_fixed(r.table);
+    let scope = if r.gateway.is_some() { libc::RT_SCOPE_UNIVERSE } else { libc::RT_SCOPE_LINK };
+    let dst_len = r.dst.map(|(_, l)| l).unwrap_or(0);
+    let fixed = [family, dst_len, 0, 0, tbl8, r.protocol, scope, libc::RTN_UNICAST, 0, 0, 0, 0];
+    let mut w = AttrWriter::new();
+    if let Some((ip, _)) = &r.dst {
+        w.bytes(libc::RTA_DST, &ip_bytes(ip));
+    }
+    if let Some(g) = &r.gateway {
+        w.bytes(libc::RTA_GATEWAY, &ip_bytes(g));
+    }
+    w.u32(libc::RTA_OIF, r.oif);
+    if r.metric > 0 {
+        w.u32(libc::RTA_PRIORITY, r.metric);
+    }
+    if let Some(t) = tbl32 {
+        w.u32(libc::RTA_TABLE, t);
+    }
+    if add {
+        req(libc::RTM_NEWROUTE, NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL, &fixed, w.as_slice())
+    } else {
+        req(libc::RTM_DELROUTE, NLM_F_ACK, &fixed, w.as_slice())
+    }
+}
+
+pub fn add_route(t: &mut dyn Transport, r: &RouteSpec) -> Result<(), Error> {
+    match t.exchange(&route_request(true, r)) {
+        Err(Error::Kernel { errno, .. }) if errno == libc::EEXIST => Ok(()),
+        x => x.map(|_| ()),
+    }
+}
+
+pub fn del_route(t: &mut dyn Transport, r: &RouteSpec) -> Result<(), Error> {
+    match t.exchange(&route_request(false, r)) {
+        Err(Error::Kernel { errno, .. }) if errno == libc::ESRCH || errno == libc::ENODEV => Ok(()),
+        x => x.map(|_| ()),
+    }
+}
+
+pub fn rule_request(add: bool, r: &Rule) -> Vec<u8> {
+    let family = if r.v6 { AF_INET6 } else { AF_INET };
+    let src_len = r.src.map(|(_, l)| l).unwrap_or(0);
+    let (tbl8, _) = table_fixed(r.table);
+    let fixed = [family, 0, src_len, 0, tbl8, 0, 0, FR_ACT_TO_TBL, 0, 0, 0, 0];
+    let mut w = AttrWriter::new();
+    if let Some((ip, _)) = &r.src {
+        w.bytes(FRA_SRC, &ip_bytes(ip));
+    }
+    w.u32(FRA_PRIORITY, r.priority);
+    w.u32(FRA_TABLE, r.table);
+    if let Some(s) = r.suppress_prefixlen {
+        w.u32(FRA_SUPPRESS_PREFIXLEN, s);
+    }
+    w.u8(FRA_PROTOCOL, r.protocol);
+    if add {
+        req(libc::RTM_NEWRULE, NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL, &fixed, w.as_slice())
+    } else {
+        req(libc::RTM_DELRULE, NLM_F_ACK, &fixed, w.as_slice())
+    }
+}
+
+pub fn add_rule(t: &mut dyn Transport, r: &Rule) -> Result<(), Error> {
+    match t.exchange(&rule_request(true, r)) {
+        Err(Error::Kernel { errno, .. }) if errno == libc::EEXIST => Ok(()),
+        x => x.map(|_| ()),
+    }
+}
+
+pub fn del_rule(t: &mut dyn Transport, r: &Rule) -> Result<(), Error> {
+    match t.exchange(&rule_request(false, r)) {
+        Err(Error::Kernel { errno, .. }) if errno == libc::ENOENT => Ok(()),
+        x => x.map(|_| ()),
+    }
+}
+
+fn prefix_text(p: &(IpAddr, u8)) -> String {
+    format!("{}/{}", p.0, p.1)
+}
+
+/// The host's links, addresses and routes for planning (`managed`,
+/// `foreign_forward_drop` and `dhcpcd_manager` are filled by the callers
+/// that can ask D-Bus and nft).
+pub fn host_state(t: &mut dyn Transport, wireless: &[(String, u32)]) -> Result<HostState, Error> {
+    let links = links(t)?;
+    let name_of = |i: u32| links.iter().find(|l| l.index == i).map(|l| l.name.clone());
+    let mut h = HostState::default();
+    for l in &links {
+        h.links.push(HostLink {
+            ifindex: l.index,
+            name: l.name.clone(),
+            up: l.up,
+            phy: wireless.iter().find(|(n, _)| *n == l.name).map(|(_, p)| *p),
+        });
+    }
+    for (i, a) in addrs(t)? {
+        if let Some(ifname) = name_of(i) {
+            h.addrs.push(HostAddr { ifname, addr: a });
+        }
+    }
+    for r in routes(t)? {
+        h.routes.push(HostRoute {
+            dst: r.dst.as_ref().filter(|(_, l)| *l > 0).map(prefix_text),
+            gateway: r.gateway,
+            dev: r.oif.and_then(name_of),
+            table: r.table,
+            metric: r.metric,
+            protocol: r.protocol,
+            v6: r.v6,
+        });
+    }
+    Ok(h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::attr::Attrs;
+    use crate::msg::{NLM_F_MULTI, NLMSG_DONE, NLMSG_ERROR, build, to_hex};
+    use crate::transport::{Exchange, Recording, Replay};
+
+    fn done() -> String {
+        to_hex(&build(NLMSG_DONE, NLM_F_MULTI, 0, 0, &0i32.to_ne_bytes()))
+    }
+
+    fn ack() -> String {
+        let mut p = 0i32.to_ne_bytes().to_vec();
+        p.extend_from_slice(&[0u8; 16]);
+        to_hex(&build(NLMSG_ERROR, 0, 0, 0, &p))
+    }
+
+    fn link_msg(index: u32, name: &str, up: bool) -> String {
+        let mut p = vec![AF_UNSPEC, 0, 1, 0];
+        p.extend_from_slice(&(index as i32).to_ne_bytes());
+        p.extend_from_slice(&(if up { 1u32 } else { 0 }).to_ne_bytes());
+        p.extend_from_slice(&0u32.to_ne_bytes());
+        let mut w = AttrWriter::new();
+        w.string(libc::IFLA_IFNAME, name);
+        p.extend_from_slice(w.as_slice());
+        to_hex(&build(libc::RTM_NEWLINK, NLM_F_MULTI, 0, 0, &p))
+    }
+
+    fn addr_msg(index: u32, a: Ipv4Addr, len: u8) -> String {
+        let mut p = vec![AF_INET, len, 0, 0];
+        p.extend_from_slice(&index.to_ne_bytes());
+        let mut w = AttrWriter::new();
+        w.bytes(libc::IFA_ADDRESS, &a.octets()).bytes(libc::IFA_LOCAL, &a.octets());
+        p.extend_from_slice(w.as_slice());
+        to_hex(&build(libc::RTM_NEWADDR, NLM_F_MULTI, 0, 0, &p))
+    }
+
+    fn route_msg(v6: bool, gw: Option<Ipv4Addr>, oif: u32, metric: u32) -> String {
+        let p = {
+            let mut p = vec![if v6 { AF_INET6 } else { AF_INET }, 0, 0, 0, 254, 16, 0, libc::RTN_UNICAST, 0, 0, 0, 0];
+            let mut w = AttrWriter::new();
+            if let Some(g) = gw {
+                w.bytes(libc::RTA_GATEWAY, &g.octets());
+            }
+            w.u32(libc::RTA_OIF, oif).u32(libc::RTA_PRIORITY, metric).u32(libc::RTA_TABLE, 254);
+            p.extend_from_slice(w.as_slice());
+            p
+        };
+        to_hex(&build(libc::RTM_NEWROUTE, NLM_F_MULTI, 0, 0, &p))
+    }
+
+    #[test]
+    fn host_state_from_dumps() {
+        let rec = Recording {
+            about: String::new(),
+            exchanges: vec![
+                Exchange {
+                    request: to_hex(&req(libc::RTM_GETLINK, NLM_F_DUMP, &[0; 16], &[])),
+                    replies: vec![
+                        link_msg(1, "lo", true),
+                        link_msg(2, "eth0", true),
+                        link_msg(3, "wlan0", false),
+                        done(),
+                    ],
+                },
+                Exchange {
+                    request: to_hex(&req(libc::RTM_GETADDR, NLM_F_DUMP, &[0; 8], &[])),
+                    replies: vec![addr_msg(2, Ipv4Addr::new(192, 168, 1, 20), 24), done()],
+                },
+                Exchange {
+                    request: to_hex(&req(
+                        libc::RTM_GETROUTE,
+                        NLM_F_DUMP,
+                        &[AF_INET, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                        &[],
+                    )),
+                    replies: vec![route_msg(false, Some(Ipv4Addr::new(192, 168, 1, 1)), 2, 100), done()],
+                },
+                Exchange {
+                    request: to_hex(&req(
+                        libc::RTM_GETROUTE,
+                        NLM_F_DUMP,
+                        &[AF_INET6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                        &[],
+                    )),
+                    replies: vec![done()],
+                },
+            ],
+        };
+        let mut t = Replay::new(&rec).unwrap();
+        let h = host_state(&mut t, &[("wlan0".into(), 0)]).unwrap();
+        assert_eq!(h.links.len(), 3);
+        assert_eq!(h.link("wlan0").unwrap().phy, Some(0));
+        assert!(!h.link("wlan0").unwrap().up);
+        assert_eq!(h.subnets_on("eth0")[0].to_string(), "192.168.1.0/24");
+        let d = h.default_uplinks();
+        assert_eq!(d[0].dev.as_deref(), Some("eth0"));
+        assert_eq!(d[0].metric, 100);
+        assert_eq!(h.used_v4().len(), 1);
+    }
+
+    #[test]
+    fn change_requests() {
+        // a link up: ifinfomsg with IFF_UP in flags and change
+        let m = crate::msg::parse(&set_link_request(7, true)).unwrap().remove(0);
+        assert_eq!(m.ty, libc::RTM_NEWLINK);
+        assert_eq!(m.flags & NLM_F_ACK, NLM_F_ACK);
+        assert_eq!(&m.payload[4..8], &7i32.to_ne_bytes());
+        assert_eq!(&m.payload[8..12], &1u32.to_ne_bytes());
+        assert_eq!(&m.payload[12..16], &1u32.to_ne_bytes());
+        // a route in table 31000 with our protocol: RTA_TABLE carries it
+        let r = RouteSpec {
+            v6: false,
+            dst: None,
+            gateway: Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))),
+            oif: 5,
+            table: 31000,
+            metric: 0,
+            protocol: 213,
+        };
+        let m = crate::msg::parse(&route_request(true, &r)).unwrap().remove(0);
+        assert_eq!(m.payload[4], 0, "table > 255 goes into RTA_TABLE");
+        assert_eq!(m.payload[5], 213);
+        let attrs: Vec<_> = Attrs::new(&m.payload[12..]).map(|a| a.unwrap()).collect();
+        assert!(attrs.iter().any(|a| a.kind == libc::RTA_TABLE && a.u32().unwrap() == 31000));
+        assert!(attrs.iter().any(|a| a.kind == libc::RTA_GATEWAY && a.payload == [10, 0, 0, 1]));
+        // a rule with suppress_prefixlength 0
+        let rule = Rule {
+            v6: false,
+            priority: 31000,
+            src: Some((IpAddr::V4(Ipv4Addr::new(10, 42, 1, 0)), 24)),
+            table: 254,
+            suppress_prefixlen: Some(0),
+            protocol: 213,
+        };
+        let m = crate::msg::parse(&rule_request(true, &rule)).unwrap().remove(0);
+        assert_eq!(m.payload[2], 24);
+        assert_eq!(m.payload[7], FR_ACT_TO_TBL);
+        let attrs: Vec<_> = Attrs::new(&m.payload[12..]).map(|a| a.unwrap()).collect();
+        assert!(attrs.iter().any(|a| a.kind == FRA_SUPPRESS_PREFIXLEN && a.u32().unwrap() == 0));
+        assert!(attrs.iter().any(|a| a.kind == FRA_PROTOCOL && a.u8().unwrap() == 213));
+        // an address: both IFA_LOCAL and IFA_ADDRESS, create + exclusive
+        let m = crate::msg::parse(&addr_request(true, 3, &IfAddr::V4 { addr: Ipv4Addr::new(10, 42, 1, 1), len: 24 }))
+            .unwrap()
+            .remove(0);
+        assert_eq!(m.flags & (NLM_F_CREATE | NLM_F_EXCL), NLM_F_CREATE | NLM_F_EXCL);
+        assert_eq!(m.payload[1], 24);
+    }
+
+    #[test]
+    fn idempotent_changes() {
+        // EEXIST on add and EADDRNOTAVAIL on delete count as done
+        let a = IfAddr::V4 { addr: Ipv4Addr::new(10, 42, 1, 1), len: 24 };
+        let err = |e: i32, req: &[u8]| {
+            let mut p = (-e).to_ne_bytes().to_vec();
+            p.extend_from_slice(&req[..16]);
+            to_hex(&build(NLMSG_ERROR, 0, 0, 0, &p))
+        };
+        let add = addr_request(true, 3, &a);
+        let del = addr_request(false, 3, &a);
+        let rec = Recording {
+            about: String::new(),
+            exchanges: vec![
+                Exchange { request: to_hex(&add), replies: vec![err(libc::EEXIST, &add)] },
+                Exchange { request: to_hex(&del), replies: vec![err(libc::EADDRNOTAVAIL, &del)] },
+                Exchange { request: to_hex(&set_link_request(3, true)), replies: vec![ack()] },
+            ],
+        };
+        let mut t = Replay::new(&rec).unwrap();
+        add_addr(&mut t, 3, &a).unwrap();
+        del_addr(&mut t, 3, &a).unwrap();
+        set_link(&mut t, 3, true).unwrap();
+    }
+}

@@ -12,6 +12,8 @@ pub mod msg;
 pub mod nl80211;
 #[rustfmt::skip]
 pub mod nl80211_consts;
+pub mod nl80211_ops;
+pub mod rtnl;
 pub mod sysfs;
 pub mod transport;
 
