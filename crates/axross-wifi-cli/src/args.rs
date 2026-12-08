@@ -1,88 +1,183 @@
-//! The command line: subcommands and their options, parsed by hand (no
-//! argument crate: few options, and every one listed in `--help`).
+//! The command line: every action of the GUI (docs/DESIGN.md § 6.3),
+//! parsed by hand (no argument crate: every option is in `--help`).
 
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::process::ExitCode;
+use std::time::Duration;
 
-use axross_wifi_client::{CapsSource, caps_json, read_caps};
-use axross_wifi_core::report;
+use axross_wifi_client::helper::{Helper, Job};
+use axross_wifi_client::store::Store;
+use axross_wifi_client::{CapsSource, caps_json, host_state, preview, read_caps};
+use axross_wifi_core::caps::SystemCaps;
+use axross_wifi_core::plan::{Level, Plan};
+use axross_wifi_core::profile::{
+    Action, Band, ChannelSel, ClientMode, DhcpServer, HostAccess, Ipv6Mode, Network, Policy, Profile, Radio,
+    RadioMatch, Role, SecMode, Security, SubnetSel, Zone, ZoneKind, valid_id,
+};
+use axross_wifi_core::{firewall, report, suggest};
+
+use crate::term;
 
 pub const HELP: &str = "\
 axross-wifi - several Wi-Fi networks at once on Linux
 
-USAGE:
-    axross-wifi <COMMAND> [OPTIONS]
+USAGE: axross-wifi <COMMAND> [ARGS] [OPTIONS]
 
-COMMANDS:
-    caps        What every radio (USB stick, PCIe card) supports
-    help        This text
-    version     The version
+Radios
+  caps [--json] [-v] [--phy P] [--record F] [--replay F]
+                          what every radio supports (--record: save what the
+                          kernel said; it holds MAC addresses and SSIDs)
+  scan PHY [--json] [--show-networks]
+                          channel survey for planning (the helper; SSIDs only
+                          with --show-networks, never stored)
 
-caps OPTIONS:
-    --json              JSON instead of text
-    -v, --verbose       every channel, rule, feature and command
-    --phy NAME          only this radio (e.g. phy0)
-    --record FILE       also write what the kernel said (a fixture; holds the
-                        radios' MAC addresses and the SSIDs of running
-                        interfaces)
-    --replay FILE       read a recording instead of the kernel
+Profiles (files in ~/.config/axross-wifi)
+  profile list | show NAME | new NAME | rm NAME | path [NAME]
+  profile check NAME [--json] [--replay F]   validate against the radios
+  profile plan NAME [--configs] [--json] [--replay F]
+                          what would be done (secrets redacted)
+  radio add NAME ID (--phy P | --mac M | --usb V:P | --pci SLOT)
+            [--band 2.4|5|6] [--channel N|auto] [--width 20|40|80|160]
+            [--country CC] [--dfs] [--allow-uplink]
+  radio rm NAME ID
+  net list NAME
+  net add NAME ID --role ap|station|mesh|ibss --radio R --ssid S --zone Z
+          [--security open|owe|owe-transition|wpa2|wpa3|wpa2-wpa3|wep]
+          [--secret SECRETNAME] [--hidden] [--isolate] [--subnet auto|none|CIDR]
+          [--ipv6 off|slaac|slaac-dhcp|dhcp] [--dhcp dnsmasq|networkd|none]
+          [--client dhcpcd|networkd|static|none] [--default-route]
+          [--accept-broken-wep]
+  net set NAME ID [the same options]
+  net rm NAME ID
+  net up|down NAME ID      enable/disable a network (applied if NAME runs)
+  zone add NAME ID [--uplink] [--if IFNAME]... [--host-access none|ssh|all]
+  zone rm NAME ID
+  policy list NAME
+  policy add NAME FROM TO allow|nat|internet|deny
+  policy rm NAME FROM TO
+  routes suggest NAME [--apply ID] [--json] [--replay F]
+  fw show [NAME] [--json]  the firewall (generated for NAME, or the running one)
+
+Running (through the helper, after polkit)
+  up NAME [--yes] [--no-confirm] [--timeout S]
+                          bring the profile up; firewall and routing changes
+                          are reverted unless confirmed (--yes confirms at once)
+  down                    tear everything down, hand the cards back
+  confirm ID              keep a pending change
+  status [--json]
+  log [--follow]
+  autostart enable NAME | disable | status
+
+Secrets (~/.config/axross-wifi/secrets.toml, 0600; never on the command line)
+  secret set NAME [--file PATH]   value from the terminal (no echo), stdin, or a file
+  secret list
+  secret rm NAME
+
+  help, version
 ";
 
-fn take_value(args: &[String], i: &mut usize, opt: &str) -> Result<String, String> {
-    *i += 1;
-    args.get(*i).cloned().ok_or_else(|| format!("{opt} needs a value"))
+struct Args {
+    v: Vec<String>,
+    i: usize,
 }
 
-pub fn run(args: &[String]) -> Result<ExitCode, String> {
-    let Some(cmd) = args.first() else {
-        print!("{HELP}");
+impl Args {
+    fn new(v: &[String]) -> Args {
+        Args { v: v.to_vec(), i: 0 }
+    }
+    fn next(&mut self) -> Option<String> {
+        let x = self.v.get(self.i).cloned();
+        self.i += 1;
+        x
+    }
+    fn positional(&mut self, what: &str) -> Result<String, String> {
+        match self.next() {
+            Some(x) if !x.starts_with("--") => Ok(x),
+            _ => Err(format!("missing {what}")),
+        }
+    }
+    fn value(&mut self, opt: &str) -> Result<String, String> {
+        self.next().ok_or_else(|| format!("{opt} needs a value"))
+    }
+    fn rest(&mut self) -> Vec<String> {
+        let r = self.v[self.i.min(self.v.len())..].to_vec();
+        self.i = self.v.len();
+        r
+    }
+}
+
+fn out(s: &str) {
+    let mut o = std::io::stdout().lock();
+    let _ = o.write_all(s.as_bytes());
+}
+
+fn store() -> Result<Store, String> {
+    Store::user()
+}
+
+pub fn run(argv: &[String]) -> Result<ExitCode, String> {
+    let mut a = Args::new(argv);
+    let Some(cmd) = a.next() else {
+        out(HELP);
         return Ok(ExitCode::from(2));
     };
-    let rest = &args[1..];
     match cmd.as_str() {
-        "caps" => caps(rest),
+        "caps" => caps(&a.rest()),
+        "scan" => scan(&mut a),
+        "profile" => profile(&mut a),
+        "radio" => radio(&mut a),
+        "net" => net(&mut a),
+        "zone" => zone(&mut a),
+        "policy" => policy(&mut a),
+        "routes" => routes(&mut a),
+        "fw" => fw(&mut a),
+        "up" => up(&mut a),
+        "down" => down(),
+        "confirm" => confirm(&mut a),
+        "status" => status(&mut a),
+        "log" => log(&mut a),
+        "autostart" => autostart(&mut a),
+        "secret" => secret(&mut a),
         "help" | "--help" | "-h" => {
-            print!("{HELP}");
+            out(HELP);
             Ok(ExitCode::SUCCESS)
         }
         "version" | "--version" | "-V" => {
-            println!("axross-wifi {}", env!("CARGO_PKG_VERSION"));
+            out(&format!("axross-wifi {}\n", env!("CARGO_PKG_VERSION")));
             Ok(ExitCode::SUCCESS)
         }
         other => Err(format!("unknown command {other:?}; see `axross-wifi help`")),
     }
 }
 
+fn caps_source(replay: &Option<String>) -> Result<CapsSource, String> {
+    Ok(match replay {
+        Some(path) => CapsSource::Replay(std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?),
+        None => CapsSource::Kernel,
+    })
+}
+
+fn load_caps(replay: &Option<String>) -> Result<SystemCaps, String> {
+    read_caps(&caps_source(replay)?, false).map(|(c, _)| c).map_err(|e| e.to_string())
+}
+
 fn caps(args: &[String]) -> Result<ExitCode, String> {
-    let mut json = false;
-    let mut verbose = false;
-    let mut phy = None;
-    let mut record = None;
-    let mut replay = None;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    let (mut json, mut verbose, mut phy, mut record, mut replay) = (false, false, None, None, None);
+    let mut a = Args::new(args);
+    while let Some(o) = a.next() {
+        match o.as_str() {
             "--json" => json = true,
             "-v" | "--verbose" => verbose = true,
-            "--phy" => phy = Some(take_value(args, &mut i, "--phy")?),
-            "--record" => record = Some(take_value(args, &mut i, "--record")?),
-            "--replay" => replay = Some(take_value(args, &mut i, "--replay")?),
-            "-h" | "--help" => {
-                print!("{HELP}");
-                return Ok(ExitCode::SUCCESS);
-            }
+            "--phy" => phy = Some(a.value("--phy")?),
+            "--record" => record = Some(a.value("--record")?),
+            "--replay" => replay = Some(a.value("--replay")?),
             other => return Err(format!("caps: unknown option {other:?}")),
         }
-        i += 1;
     }
     if record.is_some() && replay.is_some() {
         return Err("caps: --record and --replay exclude each other".into());
     }
-    let source = match &replay {
-        Some(path) => CapsSource::Replay(std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?),
-        None => CapsSource::Kernel,
-    };
-    let (mut caps, recording) = read_caps(&source, record.is_some()).map_err(|e| e.to_string())?;
+    let (mut caps, recording) = read_caps(&caps_source(&replay)?, record.is_some()).map_err(|e| e.to_string())?;
     if let Some(name) = &phy {
         caps.phys.retain(|p| &p.name == name);
         if caps.phys.is_empty() {
@@ -96,9 +191,822 @@ fn caps(args: &[String]) -> Result<ExitCode, String> {
             "axross-wifi: recording written to {path} (it holds the radios' MAC addresses and the SSIDs of running interfaces)"
         );
     }
-    let out = if json { caps_json(&caps) + "\n" } else { report::render(&caps, verbose) };
-    let mut stdout = std::io::stdout().lock();
-    // a closed pipe (`| head`) is not an error
-    let _ = stdout.write_all(out.as_bytes());
+    out(&if json { caps_json(&caps) + "\n" } else { report::render(&caps, verbose) });
+    Ok(ExitCode::SUCCESS)
+}
+
+fn helper() -> Result<Helper, String> {
+    Helper::connect().map_err(|e| format!("{e} (is the helper installed? see docs/README-full.md)"))
+}
+
+fn finish(job: &Job) -> Result<(), String> {
+    if job.state == "failed" {
+        return Err(job.message.clone());
+    }
+    Ok(())
+}
+
+fn scan(a: &mut Args) -> Result<ExitCode, String> {
+    let phy = a.positional("PHY")?;
+    let (mut json, mut show) = (false, false);
+    for o in a.rest() {
+        match o.as_str() {
+            "--json" => json = true,
+            "--show-networks" => show = true,
+            other => return Err(format!("scan: unknown option {other:?}")),
+        }
+    }
+    let h = helper()?;
+    let job = h.wait(h.scan(&phy, show)?, Duration::from_secs(60))?;
+    finish(&job)?;
+    let v = job.result.unwrap_or_default();
+    if json {
+        out(&format!("{}\n", serde_json::to_string_pretty(&v).unwrap_or_default()));
+        return Ok(ExitCode::SUCCESS);
+    }
+    let s: axross_wifi_core::plan::Survey = serde_json::from_value(v["survey"].clone()).map_err(|e| e.to_string())?;
+    out(&format!("Channel survey of {}\n  MHz   networks  strongest  busy  noise\n", s.phy));
+    for c in &s.channels {
+        out(&format!(
+            "  {:<5} {:>8}  {:>9}  {:>4}  {:>5}\n",
+            c.freq_mhz,
+            c.networks,
+            c.strongest_dbm.map(|d| format!("{d:.0} dBm")).unwrap_or_else(|| "-".into()),
+            c.busy.map(|b| format!("{:.0}%", b * 100.0)).unwrap_or_else(|| "-".into()),
+            c.noise_dbm.map(|n| n.to_string()).unwrap_or_else(|| "-".into()),
+        ));
+    }
+    if let Some(r) = v["recommended"].as_array() {
+        for x in r {
+            out(&format!("recommended in {}: channel {}\n", x[0].as_str().unwrap_or(""), x[1]));
+        }
+    }
+    for n in &s.networks {
+        out(&format!(
+            "  seen: {:?} on {} MHz {}\n",
+            n.ssid,
+            n.freq_mhz,
+            n.signal_dbm.map(|d| format!("{d:.0} dBm")).unwrap_or_default()
+        ));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn print_diags(plan: &Plan) {
+    for d in &plan.diags {
+        let tag = match d.level {
+            Level::Error => "error",
+            Level::Warning => "warning",
+            Level::Info => "note",
+        };
+        eprintln!("{tag}: {}: {}", d.subject, d.message);
+    }
+}
+
+fn profile(a: &mut Args) -> Result<ExitCode, String> {
+    let sub = a.positional("profile command (list, show, new, rm, path, check, plan)")?;
+    let st = store()?;
+    match sub.as_str() {
+        "list" => {
+            for n in st.list() {
+                out(&format!("{n}\n"));
+            }
+        }
+        "show" => {
+            let p = st.load(&a.positional("NAME")?)?;
+            out(&p.to_toml());
+        }
+        "new" => {
+            let name = a.positional("NAME")?;
+            if st.list().contains(&name) {
+                return Err(format!("the profile {name} exists"));
+            }
+            let mut p = Profile::new(&name);
+            let path = st.save(&mut p)?;
+            out(&format!("created {}\n", path.display()));
+        }
+        "rm" => st.remove(&a.positional("NAME")?)?,
+        "path" => match a.next() {
+            Some(n) => out(&format!("{}\n", st.profile_path(&n)?.display())),
+            None => out(&format!("{}\n", st.root.display())),
+        },
+        "check" | "plan" => {
+            let name = a.positional("NAME")?;
+            let (mut json, mut configs, mut replay) = (false, false, None);
+            while let Some(o) = a.next() {
+                match o.as_str() {
+                    "--json" => json = true,
+                    "--configs" => configs = true,
+                    "--replay" => replay = Some(a.value("--replay")?),
+                    other => return Err(format!("profile {sub}: unknown option {other:?}")),
+                }
+            }
+            let p = st.load(&name)?;
+            let secrets = st.secrets()?;
+            let caps = load_caps(&replay)?;
+            let host = if replay.is_some() { axross_wifi_core::host::HostState::default() } else { host_state(&caps) };
+            let plan = preview(&p, Some(&secrets), &caps, &host).redacted();
+            if sub == "check" {
+                if json {
+                    out(&format!("{}\n", serde_json::to_string_pretty(&plan.diags).unwrap_or_default()));
+                } else {
+                    print_diags(&plan);
+                    if !plan.has_errors() {
+                        out(&format!("{name}: no errors\n"));
+                    }
+                }
+            } else if json {
+                out(&format!("{}\n", serde_json::to_string_pretty(&plan).unwrap_or_default()));
+            } else {
+                print_diags(&plan);
+                out(&render_plan(&plan, configs));
+            }
+            return Ok(if plan.has_errors() { ExitCode::from(1) } else { ExitCode::SUCCESS });
+        }
+        other => return Err(format!("profile: unknown command {other:?}")),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn render_plan(p: &Plan, configs: bool) -> String {
+    let mut s = format!("Plan for {}\n", p.profile);
+    for r in &p.radios {
+        s.push_str(&format!("radio {} = {}", r.id, r.phy_name));
+        if let Some(c) = &r.channel {
+            s.push_str(&format!(
+                ", channel {} ({} MHz, {} MHz wide{})",
+                c.number,
+                c.freq_mhz,
+                c.width_mhz,
+                if c.dfs { ", DFS" } else { "" }
+            ));
+        }
+        s.push('\n');
+        for t in &r.takeovers {
+            s.push_str(&format!("  take {} over from {}\n", t.ifname, t.manager.label()));
+        }
+        for n in &r.park {
+            s.push_str(&format!("  park {n} (down while in use)\n"));
+        }
+    }
+    for n in &p.networks {
+        s.push_str(&format!("network {} ({}) in zone {}: {}\n", n.id, n.role.label(), n.zone, n.ifaces.join(", ")));
+        for (i, sn, gw) in &n.v4 {
+            s.push_str(&format!("  {i}: {sn}, router {gw}\n"));
+        }
+        for (i, sn) in &n.v6 {
+            s.push_str(&format!("  {i}: {sn}\n"));
+        }
+    }
+    for u in &p.units {
+        s.push_str(&format!("run {} ({})\n", u.id, u.kind.program()));
+        if configs {
+            for f in &u.files {
+                s.push_str(&format!("  --- {}\n", f.name));
+                for l in f.content.lines() {
+                    s.push_str(&format!("  {l}\n"));
+                }
+            }
+        }
+    }
+    for j in &p.joins {
+        s.push_str(&format!("join {:?} {:?} on {} with {} MHz\n", j.kind, j.id, j.ifname, j.freq_mhz));
+    }
+    for r in &p.routes {
+        s.push_str(&format!("route table {}: default via {} ({:?})\n", r.table, r.dev, r.gateway));
+    }
+    for r in &p.rules {
+        s.push_str(&format!(
+            "rule {}: from {} lookup {}{}\n",
+            r.priority,
+            r.src,
+            r.table,
+            r.suppress_prefixlen.map(|x| format!(" suppress_prefixlength {x}")).unwrap_or_default()
+        ));
+    }
+    for x in &p.sysctls {
+        s.push_str(&format!("sysctl {} = {}\n", x.key.replace('/', "."), x.value));
+    }
+    if configs {
+        s.push_str(&firewall::render(&p.nft));
+    }
+    s
+}
+
+fn edit(name: &str, f: impl FnOnce(&mut Profile) -> Result<(), String>) -> Result<ExitCode, String> {
+    let st = store()?;
+    let mut p = st.load(name)?;
+    f(&mut p)?;
+    st.save(&mut p)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn need_id(id: &str) -> Result<(), String> {
+    if valid_id(id) { Ok(()) } else { Err(format!("{id:?}: ids are lower-case letters, digits and '-'")) }
+}
+
+fn radio(a: &mut Args) -> Result<ExitCode, String> {
+    let sub = a.positional("radio command (add, rm)")?;
+    let name = a.positional("NAME")?;
+    let id = a.positional("ID")?;
+    match sub.as_str() {
+        "add" => {
+            need_id(&id)?;
+            let mut r = Radio {
+                id: id.clone(),
+                matcher: RadioMatch::default(),
+                band: Band::G2,
+                channel: ChannelSel::Auto,
+                width: 20,
+                country: None,
+                dfs: false,
+                allow_uplink_takeover: false,
+            };
+            while let Some(o) = a.next() {
+                match o.as_str() {
+                    "--phy" => r.matcher.phy = Some(a.value(&o)?),
+                    "--mac" => r.matcher.mac = Some(a.value(&o)?.parse()?),
+                    "--usb" => r.matcher.usb = Some(a.value(&o)?),
+                    "--pci" => r.matcher.pci = Some(a.value(&o)?),
+                    "--band" => {
+                        r.band = match a.value(&o)?.as_str() {
+                            "2.4" | "2" => Band::G2,
+                            "5" => Band::G5,
+                            "6" => Band::G6,
+                            b => return Err(format!("band {b}: 2.4, 5 or 6")),
+                        }
+                    }
+                    "--channel" => {
+                        let v = a.value(&o)?;
+                        r.channel = if v == "auto" {
+                            ChannelSel::Auto
+                        } else {
+                            ChannelSel::Fixed(v.parse().map_err(|_| "a channel number or auto")?)
+                        };
+                    }
+                    "--width" => r.width = a.value(&o)?.parse().map_err(|_| "a width in MHz")?,
+                    "--country" => r.country = Some(a.value(&o)?.to_ascii_uppercase()),
+                    "--dfs" => r.dfs = true,
+                    "--allow-uplink" => r.allow_uplink_takeover = true,
+                    other => return Err(format!("radio add: unknown option {other:?}")),
+                }
+            }
+            edit(&name, |p| {
+                if p.radio(&id).is_some() {
+                    return Err(format!("there is a radio {id}"));
+                }
+                p.radios.push(r);
+                Ok(())
+            })
+        }
+        "rm" => edit(&name, |p| {
+            if p.networks.iter().any(|n| n.radio == id) {
+                return Err(format!("networks use radio {id}: remove them first"));
+            }
+            let before = p.radios.len();
+            p.radios.retain(|r| r.id != id);
+            if p.radios.len() == before { Err(format!("no radio {id}")) } else { Ok(()) }
+        }),
+        other => Err(format!("radio: unknown command {other:?}")),
+    }
+}
+
+fn parse_security(s: &str) -> Result<SecMode, String> {
+    Ok(match s {
+        "open" => SecMode::Open,
+        "owe" => SecMode::Owe,
+        "owe-transition" => SecMode::OweTransition,
+        "wpa2" => SecMode::Wpa2,
+        "wpa3" => SecMode::Wpa3,
+        "wpa2-wpa3" => SecMode::Wpa2Wpa3,
+        "wpa2-enterprise" => SecMode::Wpa2Enterprise,
+        "wpa3-enterprise" => SecMode::Wpa3Enterprise,
+        "wep" => SecMode::Wep,
+        o => {
+            return Err(format!(
+                "security {o:?}: open, owe, owe-transition, wpa2, wpa3, wpa2-wpa3, wpa2-enterprise, wpa3-enterprise, wep"
+            ));
+        }
+    })
+}
+
+/// Network options shared by `net add` and `net set`.
+fn net_options(a: &mut Args, n: &mut Network) -> Result<(), String> {
+    while let Some(o) = a.next() {
+        match o.as_str() {
+            "--role" => {
+                n.role = match a.value(&o)?.as_str() {
+                    "ap" => Role::Ap,
+                    "station" => Role::Station,
+                    "mesh" => Role::Mesh,
+                    "ibss" => Role::Ibss,
+                    r => return Err(format!("role {r:?}: ap, station, mesh, ibss")),
+                }
+            }
+            "--radio" => n.radio = a.value(&o)?,
+            "--ssid" => n.ssid = a.value(&o)?,
+            "--zone" => n.zone = a.value(&o)?,
+            "--security" => n.security.mode = parse_security(&a.value(&o)?)?,
+            "--secret" => n.security.secret = Some(a.value(&o)?),
+            "--hidden" => n.hidden = true,
+            "--visible" => n.hidden = false,
+            "--isolate" => n.isolate_clients = true,
+            "--no-isolate" => n.isolate_clients = false,
+            "--accept-broken-wep" => n.security.accept_broken_wep = true,
+            "--subnet" => {
+                let v = a.value(&o)?;
+                n.ipv4 = match v.as_str() {
+                    "auto" => SubnetSel::Auto,
+                    "none" => SubnetSel::None,
+                    c => SubnetSel::Fixed(c.parse()?),
+                };
+            }
+            "--ipv6" => {
+                n.ipv6 = match a.value(&o)?.as_str() {
+                    "off" => Ipv6Mode::Off,
+                    "slaac" => Ipv6Mode::Slaac,
+                    "slaac-dhcp" => Ipv6Mode::SlaacDhcp,
+                    "dhcp" => Ipv6Mode::Dhcp,
+                    m => return Err(format!("ipv6 {m:?}: off, slaac, slaac-dhcp, dhcp")),
+                }
+            }
+            "--dhcp" => {
+                n.dhcp = match a.value(&o)?.as_str() {
+                    "dnsmasq" => DhcpServer::Dnsmasq,
+                    "networkd" => DhcpServer::Networkd,
+                    "none" => DhcpServer::None,
+                    m => return Err(format!("dhcp {m:?}: dnsmasq, networkd, none")),
+                }
+            }
+            "--client" => {
+                n.client = match a.value(&o)?.as_str() {
+                    "dhcpcd" => ClientMode::Dhcpcd,
+                    "networkd" => ClientMode::Networkd,
+                    "static" => ClientMode::Static,
+                    "none" => ClientMode::None,
+                    m => return Err(format!("client {m:?}: dhcpcd, networkd, static, none")),
+                }
+            }
+            "--default-route" => n.default_route = true,
+            "--no-dns" => n.dns = false,
+            other => return Err(format!("unknown option {other:?}")),
+        }
+    }
+    Ok(())
+}
+
+fn net(a: &mut Args) -> Result<ExitCode, String> {
+    let sub = a.positional("net command (list, add, set, rm, up, down)")?;
+    let name = a.positional("NAME")?;
+    if sub == "list" {
+        let p = store()?.load(&name)?;
+        for n in &p.networks {
+            out(&format!(
+                "{:<16} {:<8} radio {:<6} zone {:<10} {:<28} {}{}\n",
+                n.id,
+                format!("{:?}", n.role).to_lowercase(),
+                n.radio,
+                n.zone,
+                n.security.mode.label(),
+                n.ssid,
+                if n.enabled { "" } else { " (disabled)" }
+            ));
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let id = a.positional("ID")?;
+    match sub.as_str() {
+        "add" => {
+            need_id(&id)?;
+            let mut n = Network::new(&id, Role::Ap, "", "", "");
+            n.security = Security::open();
+            net_options(a, &mut n)?;
+            if n.role == Role::Station {
+                n.ipv4 = SubnetSel::None;
+                n.dhcp = DhcpServer::None;
+                n.ipv6 = Ipv6Mode::Off;
+            }
+            if n.radio.is_empty() || n.ssid.is_empty() || n.zone.is_empty() {
+                return Err("net add needs --radio, --ssid and --zone".into());
+            }
+            edit(&name, |p| {
+                if p.network(&id).is_some() {
+                    return Err(format!("there is a network {id}"));
+                }
+                p.networks.push(n);
+                Ok(())
+            })
+        }
+        "set" => {
+            let st = store()?;
+            let mut p = st.load(&name)?;
+            let n = p.networks.iter_mut().find(|n| n.id == id).ok_or_else(|| format!("no network {id}"))?;
+            net_options(a, n)?;
+            st.save(&mut p)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "rm" => edit(&name, |p| {
+            let before = p.networks.len();
+            p.networks.retain(|n| n.id != id);
+            p.layout.remove(&format!("network:{id}"));
+            if p.networks.len() == before { Err(format!("no network {id}")) } else { Ok(()) }
+        }),
+        "up" | "down" => {
+            let on = sub == "up";
+            let _ = edit(&name, |p| {
+                let n = p.networks.iter_mut().find(|n| n.id == id).ok_or_else(|| format!("no network {id}"))?;
+                n.enabled = on;
+                Ok(())
+            })?;
+            // applied at once when this profile runs
+            if let Ok(h) = Helper::connect()
+                && let Ok(st) = h.status()
+                && st["profile"].as_str() == Some(name.as_str())
+            {
+                let mut up_args = Args::new(std::slice::from_ref(&name));
+                return up(&mut up_args);
+            }
+            out(&format!(
+                "{id} {}abled in {name} (applied when {name} is brought up)\n",
+                if on { "en" } else { "dis" }
+            ));
+            Ok(ExitCode::SUCCESS)
+        }
+        other => Err(format!("net: unknown command {other:?}")),
+    }
+}
+
+fn zone(a: &mut Args) -> Result<ExitCode, String> {
+    let sub = a.positional("zone command (add, rm)")?;
+    let name = a.positional("NAME")?;
+    let id = a.positional("ID")?;
+    match sub.as_str() {
+        "add" => {
+            need_id(&id)?;
+            let mut z = Zone {
+                id: id.clone(),
+                kind: ZoneKind::Internal,
+                interfaces: Vec::new(),
+                host_access: HostAccess::None,
+            };
+            while let Some(o) = a.next() {
+                match o.as_str() {
+                    "--uplink" => z.kind = ZoneKind::Uplink,
+                    "--if" => z.interfaces.push(a.value(&o)?),
+                    "--host-access" => {
+                        z.host_access = match a.value(&o)?.as_str() {
+                            "none" => HostAccess::None,
+                            "ssh" => HostAccess::Ssh,
+                            "all" => HostAccess::All,
+                            v => return Err(format!("host access {v:?}: none, ssh, all")),
+                        }
+                    }
+                    other => return Err(format!("zone add: unknown option {other:?}")),
+                }
+            }
+            edit(&name, |p| {
+                if p.zone(&id).is_some() {
+                    return Err(format!("there is a zone {id}"));
+                }
+                p.zones.push(z);
+                Ok(())
+            })
+        }
+        "rm" => edit(&name, |p| {
+            if p.networks.iter().any(|n| n.zone == id) {
+                return Err(format!("networks are in zone {id}: move them first"));
+            }
+            p.zones.retain(|z| z.id != id);
+            p.policies.retain(|x| x.from != id && x.to != id);
+            Ok(())
+        }),
+        other => Err(format!("zone: unknown command {other:?}")),
+    }
+}
+
+fn parse_action(s: &str) -> Result<Action, String> {
+    Ok(match s {
+        "allow" => Action::Allow,
+        "nat" => Action::Nat,
+        "internet" => Action::Internet,
+        "deny" => Action::Deny,
+        o => return Err(format!("action {o:?}: allow, nat, internet, deny")),
+    })
+}
+
+fn policy(a: &mut Args) -> Result<ExitCode, String> {
+    let sub = a.positional("policy command (list, add, rm)")?;
+    let name = a.positional("NAME")?;
+    match sub.as_str() {
+        "list" => {
+            let p = store()?.load(&name)?;
+            for x in &p.policies {
+                out(&format!("{} -> {}: {}\n", x.from, x.to, x.action.label()));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "add" => {
+            let (from, to) = (a.positional("FROM")?, a.positional("TO")?);
+            let action = parse_action(&a.positional("ACTION")?)?;
+            edit(&name, |p| {
+                if p.policies.iter().any(|x| x.from == from && x.to == to) {
+                    return Err(format!("there is a policy {from} -> {to}"));
+                }
+                p.policies.push(Policy { from, to, action });
+                Ok(())
+            })
+        }
+        "rm" => {
+            let (from, to) = (a.positional("FROM")?, a.positional("TO")?);
+            edit(&name, |p| {
+                let before = p.policies.len();
+                p.policies.retain(|x| !(x.from == from && x.to == to));
+                if p.policies.len() == before { Err(format!("no policy {from} -> {to}")) } else { Ok(()) }
+            })
+        }
+        other => Err(format!("policy: unknown command {other:?}")),
+    }
+}
+
+fn routes(a: &mut Args) -> Result<ExitCode, String> {
+    let sub = a.positional("routes command (suggest)")?;
+    if sub != "suggest" {
+        return Err(format!("routes: unknown command {sub:?}"));
+    }
+    let name = a.positional("NAME")?;
+    let (mut json, mut apply, mut replay) = (false, None, None);
+    while let Some(o) = a.next() {
+        match o.as_str() {
+            "--json" => json = true,
+            "--apply" => apply = Some(a.value(&o)?),
+            "--replay" => replay = Some(a.value(&o)?),
+            other => return Err(format!("routes suggest: unknown option {other:?}")),
+        }
+    }
+    let st = store()?;
+    let p = st.load(&name)?;
+    let caps = load_caps(&replay)?;
+    let host = if replay.is_some() { axross_wifi_core::host::HostState::default() } else { host_state(&caps) };
+    let plan = preview(&p, Some(&st.secrets()?), &caps, &host);
+    let sugg = suggest::suggest(&p, &plan, &host);
+    if let Some(id) = apply {
+        let s = sugg.iter().find(|s| s.id == id).ok_or_else(|| format!("no suggestion {id}"))?;
+        let mut np = suggest::apply(&p, &s.change)?;
+        st.save(&mut np)?;
+        out(&format!("applied to the profile {name}: {}\n", s.title));
+        return Ok(ExitCode::SUCCESS);
+    }
+    if json {
+        out(&format!("{}\n", serde_json::to_string_pretty(&sugg).unwrap_or_default()));
+    } else if sugg.is_empty() {
+        out("No suggestions.\n");
+    } else {
+        for s in &sugg {
+            out(&format!("[{}] {}\n    {}\n", s.id, s.title, s.explanation));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn fw(a: &mut Args) -> Result<ExitCode, String> {
+    let sub = a.positional("fw command (show)")?;
+    if sub != "show" {
+        return Err(format!("fw: unknown command {sub:?}"));
+    }
+    let mut name = None;
+    let mut json = false;
+    while let Some(o) = a.next() {
+        match o.as_str() {
+            "--json" => json = true,
+            n if !n.starts_with('-') => name = Some(n.to_string()),
+            other => return Err(format!("fw show: unknown option {other:?}")),
+        }
+    }
+    let nft = match name {
+        Some(n) => {
+            let st = store()?;
+            let p = st.load(&n)?;
+            let caps = load_caps(&None)?;
+            let host = host_state(&caps);
+            preview(&p, None, &caps, &host).nft
+        }
+        None => {
+            let st = helper()?.status()?;
+            let name = st["profile"].as_str().ok_or("nothing runs; give a profile name")?.to_string();
+            let s = store()?;
+            let p = s.load(&name)?;
+            let caps = load_caps(&None)?;
+            let host = host_state(&caps);
+            preview(&p, None, &caps, &host).nft
+        }
+    };
+    if json {
+        out(&format!("{}\n", serde_json::to_string_pretty(&nft).unwrap_or_default()));
+    } else {
+        out(&firewall::render(&nft));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn up(a: &mut Args) -> Result<ExitCode, String> {
+    let name = a.positional("NAME")?;
+    let (mut yes, mut confirm, mut timeout) = (false, true, 600u64);
+    while let Some(o) = a.next() {
+        match o.as_str() {
+            "--yes" | "-y" => yes = true,
+            "--no-confirm" => confirm = false,
+            "--timeout" => timeout = a.value(&o)?.parse().map_err(|_| "--timeout SECONDS")?,
+            other => return Err(format!("up: unknown option {other:?}")),
+        }
+    }
+    let st = store()?;
+    let p = st.load(&name)?;
+    let secrets = st.secrets()?;
+    // check here first: the helper checks again, but errors are cheaper now
+    if let Ok(caps) = load_caps(&None) {
+        let host = host_state(&caps);
+        let plan = preview(&p, Some(&secrets), &caps, &host);
+        print_diags(&plan);
+        if plan.has_errors() {
+            return Ok(ExitCode::from(1));
+        }
+    }
+    let h = helper()?;
+    let job = h.wait(h.apply(&p, &secrets, confirm)?, Duration::from_secs(timeout))?;
+    finish(&job)?;
+    out(&format!("{name} is up\n"));
+    if let Some(id) = job.confirm_id {
+        let secs = p.settings.confirm_seconds.clamp(10, 300);
+        let keep = yes
+            || term::ask(&format!(
+                "Keep the firewall and routing changes? They are reverted in {secs} s otherwise [y/N] "
+            ));
+        if keep {
+            let j = h.wait(h.confirm(&id)?, Duration::from_secs(30))?;
+            finish(&j)?;
+            out("kept\n");
+        } else {
+            out(&format!("not confirmed: reverted within {secs} s (keep them with `axross-wifi confirm {id}`)\n"));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn down() -> Result<ExitCode, String> {
+    let h = helper()?;
+    finish(&h.wait(h.stop()?, Duration::from_secs(120))?)?;
+    out("stopped; the cards are handed back\n");
+    Ok(ExitCode::SUCCESS)
+}
+
+fn confirm(a: &mut Args) -> Result<ExitCode, String> {
+    let id = a.positional("ID")?;
+    let h = helper()?;
+    finish(&h.wait(h.confirm(&id)?, Duration::from_secs(30))?)?;
+    out("kept\n");
+    Ok(ExitCode::SUCCESS)
+}
+
+fn status(a: &mut Args) -> Result<ExitCode, String> {
+    let json = a.rest().iter().any(|x| x == "--json");
+    let st = helper()?.status()?;
+    if json {
+        out(&format!("{}\n", serde_json::to_string_pretty(&st).unwrap_or_default()));
+        return Ok(ExitCode::SUCCESS);
+    }
+    out(&format!("helper {}\n", st["version"].as_str().unwrap_or("?")));
+    match st["profile"].as_str() {
+        None => out("nothing runs\n"),
+        Some(p) => {
+            out(&format!("profile {p}\n"));
+            for u in st["units"].as_array().cloned().unwrap_or_default() {
+                out(&format!(
+                    "  {:<22} {}{}\n",
+                    u["id"].as_str().unwrap_or(""),
+                    if u["running"].as_bool() == Some(true) { "running" } else { "stopped" },
+                    if u["failed"].as_bool() == Some(true) { " (failed: see `axross-wifi log`)" } else { "" }
+                ));
+            }
+            for n in st["networks"].as_array().cloned().unwrap_or_default() {
+                out(&format!(
+                    "  network {} on {}\n",
+                    n["id"].as_str().unwrap_or(""),
+                    n["ifaces"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
+                        .unwrap_or_default()
+                ));
+            }
+        }
+    }
+    if let Some(pc) = st["pending_confirmation"].as_object() {
+        out(&format!(
+            "pending change {} is reverted in {} s unless confirmed\n",
+            pc["id"].as_str().unwrap_or(""),
+            pc["seconds_left"]
+        ));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn log(a: &mut Args) -> Result<ExitCode, String> {
+    let follow = a.rest().iter().any(|x| x == "--follow" || x == "-f");
+    let h = helper()?;
+    let mut since = 0;
+    loop {
+        let (next, lines) = h.logs(since)?;
+        for l in lines {
+            out(&format!("{l}\n"));
+        }
+        since = next;
+        if !follow {
+            return Ok(ExitCode::SUCCESS);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn autostart(a: &mut Args) -> Result<ExitCode, String> {
+    let sub = a.positional("autostart command (enable, disable, status)")?;
+    match sub.as_str() {
+        "enable" => {
+            let name = a.positional("NAME")?;
+            let st = store()?;
+            let p = st.load(&name)?;
+            let s = st.secrets()?;
+            let h = helper()?;
+            finish(&h.wait(h.autostart(Some((&p, &s)))?, Duration::from_secs(60))?)?;
+            out(&format!("{name} comes up at every boot (its secrets are stored for root in /var/lib/axross-wifi)\n"));
+        }
+        "disable" => {
+            let h = helper()?;
+            finish(&h.wait(h.autostart(None)?, Duration::from_secs(60))?)?;
+            out("no profile comes up at boot\n");
+        }
+        "status" => {
+            let on = std::path::Path::new("/var/lib/axross-wifi/autostart.toml").exists()
+                || std::process::Command::new("systemctl")
+                    .args(["is-enabled", "--quiet", "axross-wifi-autostart.service"])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+            out(if on { "autostart: enabled\n" } else { "autostart: disabled\n" });
+        }
+        other => return Err(format!("autostart: unknown command {other:?}")),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn secret(a: &mut Args) -> Result<ExitCode, String> {
+    let sub = a.positional("secret command (set, list, rm)")?;
+    let st = store()?;
+    let mut s = st.secrets()?;
+    match sub.as_str() {
+        "list" => {
+            for k in s.0.keys() {
+                out(&format!("{k}\n"));
+            }
+        }
+        "rm" => {
+            let name = a.positional("NAME")?;
+            if s.0.remove(&name).is_none() {
+                return Err(format!("no secret {name}"));
+            }
+            st.save_secrets(&s)?;
+        }
+        "set" => {
+            let name = a.positional("NAME")?;
+            need_id(&name)?;
+            let mut file = None;
+            while let Some(o) = a.next() {
+                match o.as_str() {
+                    "--file" => file = Some(a.value(&o)?),
+                    other => return Err(format!("secret set: unknown option {other:?}")),
+                }
+            }
+            let value = match file {
+                Some(f) => std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?,
+                None if term::is_tty() => {
+                    let v = term::read_hidden(&format!("{name}: "))?;
+                    let again = term::read_hidden("again: ")?;
+                    if v != again {
+                        return Err("the two entries differ".into());
+                    }
+                    v
+                }
+                None => {
+                    let mut line = String::new();
+                    std::io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())?;
+                    line.trim_end_matches(['\n', '\r']).to_string()
+                }
+            };
+            if value.is_empty() {
+                return Err("empty secret".into());
+            }
+            s.0.insert(name, value);
+            st.save_secrets(&s)?;
+        }
+        other => return Err(format!("secret: unknown command {other:?}")),
+    }
     Ok(ExitCode::SUCCESS)
 }

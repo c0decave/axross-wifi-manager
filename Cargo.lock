@@ -237,6 +237,7 @@ version = "0.1.0"
 dependencies = [
  "axross-wifi-client",
  "axross-wifi-core",
+ "libc",
  "serde_json",
 ]
 
@@ -246,7 +247,9 @@ version = "0.1.0"
 dependencies = [
  "axross-wifi-core",
  "axross-wifi-netlink",
+ "serde",
  "serde_json",
+ "zbus",
 ]
 
 [[package]]

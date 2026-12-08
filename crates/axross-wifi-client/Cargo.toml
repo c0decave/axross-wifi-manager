@@ -1,6 +1,6 @@
 [package]
 name = "axross-wifi-client"
-description = "axross-wifi-manager's client library: read capabilities locally, talk to the privileged helper"
+description = "axross-wifi-manager's client library: profiles and secrets on disk, local capabilities, the privileged helper over D-Bus"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,4 +13,6 @@ categories = ["network-programming"]
 [dependencies]
 axross-wifi-core.workspace = true
 axross-wifi-netlink.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+zbus.workspace = true
