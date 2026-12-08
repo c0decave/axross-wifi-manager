@@ -774,7 +774,7 @@ pub(crate) fn runtime_files(profile: &Profile, plan: &Plan) -> Vec<RuntimeFile> 
 
 #[cfg(test)]
 mod tests {
-    use crate::plan::tests::{PROFILE, caps3, host};
+    use crate::fixtures::{PROFILE, caps3, host};
     use crate::plan::{UnitKind, plan};
     use crate::profile::{Profile, Secrets};
 

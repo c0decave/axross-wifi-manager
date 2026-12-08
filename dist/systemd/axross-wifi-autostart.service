@@ -1,0 +1,15 @@
+[Unit]
+Description=axross-wifi-manager: bring the autostart profile up
+Documentation=https://github.com/c0decave/axross-wifi-manager
+After=dbus.service network-pre.target NetworkManager.service systemd-networkd.service iwd.service
+Wants=dbus.service
+ConditionPathExists=/var/lib/axross-wifi/autostart.toml
+
+[Service]
+Type=oneshot
+# asks the helper (started over D-Bus) to apply the stored profile; the
+# helper keeps running and supervises it
+ExecStart=/usr/bin/busctl --system call io.github.c0decave.AxrossWifi1 /io/github/c0decave/AxrossWifi1 io.github.c0decave.AxrossWifi1.Manager StartAutostart
+
+[Install]
+WantedBy=multi-user.target

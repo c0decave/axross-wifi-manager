@@ -232,6 +232,21 @@ pub fn set_link_request(index: u32, up: bool) -> Vec<u8> {
     req(libc::RTM_NEWLINK, NLM_F_ACK, &fixed, &[])
 }
 
+pub fn set_mac_request(index: u32, mac: &[u8; 6]) -> Vec<u8> {
+    let mut fixed = vec![AF_UNSPEC, 0, 0, 0];
+    fixed.extend_from_slice(&(index as i32).to_ne_bytes());
+    fixed.extend_from_slice(&0u32.to_ne_bytes());
+    fixed.extend_from_slice(&0u32.to_ne_bytes());
+    let mut w = AttrWriter::new();
+    w.bytes(libc::IFLA_ADDRESS, mac);
+    req(libc::RTM_NEWLINK, NLM_F_ACK, &fixed, w.as_slice())
+}
+
+/// Set an interface's MAC address (it must be down).
+pub fn set_mac(t: &mut dyn Transport, index: u32, mac: &[u8; 6]) -> Result<(), Error> {
+    t.exchange(&set_mac_request(index, mac)).map(|_| ())
+}
+
 /// Bring an interface up or down.
 pub fn set_link(t: &mut dyn Transport, index: u32, up: bool) -> Result<(), Error> {
     t.exchange(&set_link_request(index, up)).map(|_| ())

@@ -1,0 +1,102 @@
+//! Everything the executor does to the machine goes through [`System`]:
+//! netlink, files, sysctls, nftables, processes, the network managers. The
+//! real implementation is [`crate::real::RealSystem`]; the tests use
+//! [`crate::fake::FakeSystem`], which records every call.
+
+use std::time::Duration;
+
+use axross_wifi_core::caps::{IfType, SystemCaps};
+use axross_wifi_core::host::{HostState, Manager};
+use axross_wifi_core::net::IfAddr;
+use axross_wifi_core::plan::{Gateway, Unit};
+
+/// A running child process.
+pub type Pid = u32;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteOp {
+    pub table: u32,
+    pub dst: Option<String>,
+    pub dev: String,
+    pub gateway: Gateway,
+    pub v6: bool,
+    pub metric: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleOp {
+    pub priority: u32,
+    pub src: String,
+    pub table: u32,
+    pub suppress_prefixlen: Option<u8>,
+    pub v6: bool,
+}
+
+pub trait System: Send {
+    fn caps(&mut self) -> Result<SystemCaps, String>;
+    /// Links, addresses, routes, managers, other firewalls.
+    fn host(&mut self, caps: &SystemCaps) -> Result<HostState, String>;
+
+    fn new_interface(&mut self, phy: u32, name: &str, ty: IfType) -> Result<(), String>;
+    fn del_interface(&mut self, name: &str) -> Result<(), String>;
+    fn set_mac(&mut self, name: &str, mac: &str) -> Result<(), String>;
+    fn set_link(&mut self, name: &str, up: bool) -> Result<(), String>;
+    fn link_up(&mut self, name: &str) -> Result<Option<bool>, String>;
+    fn add_addr(&mut self, name: &str, a: &IfAddr) -> Result<(), String>;
+    fn del_addr(&mut self, name: &str, a: &IfAddr) -> Result<(), String>;
+    #[allow(clippy::too_many_arguments)]
+    fn join(
+        &mut self,
+        mesh: bool,
+        name: &str,
+        id: &[u8],
+        freq: u32,
+        width: u32,
+        center: u32,
+        bi: Option<u32>,
+    ) -> Result<(), String>;
+    fn leave(&mut self, mesh: bool, name: &str) -> Result<(), String>;
+    /// The gateway of the main table's default route on `dev` (DHCP).
+    fn gateway_of(&mut self, dev: &str, v6: bool) -> Result<Option<std::net::IpAddr>, String>;
+    fn add_route(&mut self, r: &RouteOp, gw: Option<std::net::IpAddr>) -> Result<(), String>;
+    fn del_route(&mut self, r: &RouteOp, gw: Option<std::net::IpAddr>) -> Result<(), String>;
+    fn add_rule(&mut self, r: &RuleOp) -> Result<(), String>;
+    fn del_rule(&mut self, r: &RuleOp) -> Result<(), String>;
+    /// Remove every route and rule with our protocol in our tables (cleanup
+    /// after a crash).
+    fn flush_ours(&mut self) -> Result<(), String>;
+
+    /// Write a sysctl below /proc/sys; returns the old value.
+    fn sysctl(&mut self, key: &str, value: &str) -> Result<String, String>;
+
+    /// `nft -j -f` with this ruleset (`check`: `nft -c`, nothing applied).
+    fn nft(&mut self, ruleset: &serde_json::Value, check: bool) -> Result<(), String>;
+
+    fn write_file(&mut self, path: &str, content: &str, mode: u32) -> Result<(), String>;
+    fn remove_file(&mut self, path: &str) -> Result<(), String>;
+    fn read_file(&mut self, path: &str) -> Result<Option<String>, String>;
+    fn make_dir(&mut self, path: &str) -> Result<(), String>;
+    fn remove_dir(&mut self, path: &str) -> Result<(), String>;
+
+    /// Start a unit's program (its files are written already) in `dir`.
+    fn spawn(&mut self, unit: &Unit, dir: &str) -> Result<Pid, String>;
+    /// Stop: SIGTERM, then SIGKILL after the grace time.
+    fn stop(&mut self, pid: Pid, grace: Duration) -> Result<(), String>;
+    /// `Some(code)` once the process has exited.
+    fn exited(&mut self, pid: Pid) -> Option<i32>;
+    /// Ask a hostapd/wpa_supplicant control socket.
+    fn ctrl(&mut self, socket: &str, cmd: &str) -> Result<String, String>;
+
+    fn release(&mut self, ifname: &str, m: &Manager) -> Result<(), String>;
+    fn hand_back(&mut self, ifname: &str, m: &Manager) -> Result<(), String>;
+    /// Reload udev rules / networkd after runtime files changed.
+    fn reload_udev(&mut self) -> Result<(), String>;
+    fn reload_networkd(&mut self) -> Result<(), String>;
+
+    /// Scan and survey the channels of a phy (SSIDs only with `show`).
+    fn survey(&mut self, phy: u32, show: bool) -> Result<axross_wifi_core::plan::Survey, String>;
+
+    fn sleep(&mut self, d: Duration);
+    /// Milliseconds since some fixed point.
+    fn now_ms(&mut self) -> u64;
+}

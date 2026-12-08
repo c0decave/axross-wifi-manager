@@ -9,6 +9,7 @@ pub mod caps;
 pub mod combo;
 pub mod crypto;
 pub mod firewall;
+pub mod fixtures;
 pub(crate) mod generate;
 pub mod host;
 pub mod net;

@@ -423,8 +423,8 @@ fn expr_text(e: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::{PROFILE, caps3, host, secrets};
     use crate::plan::plan;
-    use crate::plan::tests::{PROFILE, caps3, host, secrets};
 
     fn fixed_secrets() -> crate::profile::Secrets {
         let mut s = secrets();

@@ -28,6 +28,10 @@ axross-wifi-client = { path = "crates/axross-wifi-client", version = "0.1.0" }
 libc = "0.2.191"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+# (in the lock through zbus: async-process -> async-signal; SIGTERM/SIGINT for the helper and the GUI)
+async-signal = "0.2.14"
+futures-lite = "2.6"
 toml = { version = "1.1.8", default-features = false, features = ["std", "serde", "parse", "display"] }
 
 [profile.release]

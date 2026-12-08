@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=io.github.c0decave.AxrossWifi1
+Exec=/bin/false
+User=root
+SystemdService=axross-wifi-helper.service

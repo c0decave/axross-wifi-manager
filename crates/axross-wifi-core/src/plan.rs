@@ -105,6 +105,11 @@ pub struct IfacePlan {
     /// The SSID this interface serves (the OWE BSS of a transition pair has
     /// its own).
     pub ssid: String,
+    /// A locally administered address for the second and further
+    /// interfaces the helper creates on one phy (two running interfaces
+    /// must not share the phy's address).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -336,14 +341,64 @@ impl Ctx<'_> {
     }
 }
 
-/// Channel quality from a survey, for `channel = "auto"`.
+/// Channel quality from a survey, for `channel = "auto"` and the channel
+/// planning view.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ChannelLoad {
     pub freq_mhz: u32,
+    /// How many networks were seen on it.
     pub networks: u32,
     /// Share of time the channel was busy (0..1), when the driver reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub busy: Option<f32>,
+    /// The strongest network's signal (dBm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strongest_dbm: Option<f32>,
+    /// Noise floor (dBm), when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noise_dbm: Option<i8>,
+}
+
+/// A network seen by a survey: only listed when the user asks, never
+/// stored (docs/DESIGN.md § 8.4).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeenNetwork {
+    pub ssid: String,
+    pub freq_mhz: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal_dbm: Option<f32>,
+}
+
+/// The channel survey of one radio.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Survey {
+    pub phy: String,
+    pub channels: Vec<ChannelLoad>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub networks: Vec<SeenNetwork>,
+}
+
+impl Survey {
+    /// The channel `channel = "auto"` would take on this radio, per band.
+    pub fn recommend(&self, phy: &Phy) -> Vec<(Band, u32)> {
+        let mut out = Vec::new();
+        for band in [Band::G2, Band::G5, Band::G6] {
+            let radio = Radio {
+                id: "survey".into(),
+                matcher: crate::profile::RadioMatch::default(),
+                band,
+                channel: ChannelSel::Auto,
+                width: 20,
+                country: None,
+                dfs: false,
+                allow_uplink_takeover: false,
+            };
+            if let Ok(c) = plan_channel(phy, &radio, &self.channels) {
+                out.push((band, c.number));
+            }
+        }
+        out
+    }
 }
 
 /// Which phy a radio entry means.
@@ -739,6 +794,7 @@ pub fn plan(
                     network: n.id.clone(),
                     created_by: if n.role == Role::Ap && !first_ap { CreatedBy::Hostapd } else { CreatedBy::Helper },
                     ssid,
+                    mac: None,
                 });
                 if n.role != Role::Station {
                     req.beacon_intervals.push(n.beacon_interval.unwrap_or(100));
@@ -769,6 +825,19 @@ pub fn plan(
             cx.err(&subject, format!("{} cannot run these interfaces together: {}", phy.name, reasons.join("; ")));
         }
         rp.combination = Some(verdict);
+        // own addresses for the second and further helper-made interfaces
+        if let Some(base) = phy.mac.as_deref().and_then(|m| m.parse::<crate::net::Mac>().ok()) {
+            let mut k = 0u8;
+            for i in plan.interfaces.iter_mut().filter(|i| i.phy == phy.index && i.created_by == CreatedBy::Helper) {
+                if k > 0 {
+                    let mut m = base.0;
+                    m[0] |= 0x02;
+                    m[5] = m[5].wrapping_add(k.wrapping_mul(16));
+                    i.mac = Some(crate::net::Mac(m).to_string());
+                }
+                k = k.wrapping_add(1);
+            }
+        }
         plan.radios.push(rp);
     }
 
@@ -1252,190 +1321,9 @@ pub fn band_id(b: Band) -> BandId {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::caps::{Band as CapsBand, HtCaps, IfaceCombination, IfaceLimit, NetIf, VhtCaps};
-    use crate::host::{HostAddr, HostLink, HostRoute, Managed};
-
-    /// A mac80211_hwsim-like radio (see the netlink crate's tests/hwsim.rs
-    /// for the sources), with a given index.
-    pub(crate) fn hwsim(index: u32) -> Phy {
-        let mut p = Phy::new(index);
-        p.mac = Some(format!("02:00:00:00:{index:02x}:00"));
-        p.supported_iftypes = vec![
-            IfType::Adhoc,
-            IfType::Station,
-            IfType::Ap,
-            IfType::ApVlan,
-            IfType::Monitor,
-            IfType::MeshPoint,
-            IfType::P2pClient,
-            IfType::P2pGo,
-        ];
-        p.software_iftypes = vec![IfType::ApVlan, IfType::Monitor];
-        p.combinations = vec![IfaceCombination {
-            limits: vec![
-                IfaceLimit { max: 1, types: vec![IfType::Adhoc] },
-                IfaceLimit {
-                    max: 2048,
-                    types: vec![IfType::Station, IfType::Ap, IfType::MeshPoint, IfType::P2pClient, IfType::P2pGo],
-                },
-            ],
-            max_interfaces: 2049,
-            num_channels: 1,
-            sta_ap_bi_match: false,
-            radar_detect_widths: vec![ChanWidth::W20, ChanWidth::W40, ChanWidth::W80],
-            radar_detect_regions: vec![],
-            beacon_int_min_gcd: None,
-        }];
-        let ch = |band: BandId, f: u32| Channel {
-            freq_mhz: f,
-            number: crate::caps::channel_number(band, f),
-            max_tx_power_mbm: Some(2000),
-            ..Channel::default()
-        };
-        let mut b2 = CapsBand::new(BandId::Ghz2);
-        b2.channels = [2412, 2417, 2422, 2427, 2432, 2437, 2442, 2447, 2452, 2457, 2462, 2467, 2472]
-            .iter()
-            .map(|f| ch(BandId::Ghz2, *f))
-            .collect();
-        b2.ht = Some(HtCaps::new(0x107e, Some(&[0xff, 0xff, 0, 0])));
-        let mut b5 = CapsBand::new(BandId::Ghz5);
-        b5.channels = [5180, 5200, 5220, 5240, 5260, 5280, 5300, 5320, 5745, 5765, 5785, 5805]
-            .iter()
-            .map(|f| {
-                let mut c = ch(BandId::Ghz5, *f);
-                if (5260..=5320).contains(f) {
-                    c.radar = true;
-                    c.no_ir = true;
-                }
-                c
-            })
-            .collect();
-        b5.ht = Some(HtCaps::new(0x107e, Some(&[0xff, 0xff, 0, 0])));
-        b5.vht = Some(VhtCaps::new(0x038004fa, Some(&[0xaa, 0xaa, 0, 0, 0xaa, 0xaa, 0, 0])));
-        p.bands = vec![b2, b5];
-        p.ciphers = vec![
-            crate::caps::Cipher::WEP40,
-            crate::caps::Cipher::WEP104,
-            crate::caps::Cipher::TKIP,
-            crate::caps::Cipher::CCMP,
-            crate::caps::Cipher::BIP_CMAC_128,
-        ];
-        p.features.flags = vec!["sae".into()];
-        p.interfaces = vec![NetIf {
-            ifindex: 10 + index,
-            name: format!("wlan{index}"),
-            iftype: IfType::Station,
-            mac: p.mac.clone(),
-            freq_mhz: None,
-            width: None,
-            ssid: None,
-        }];
-        p
-    }
-
-    pub(crate) fn caps3() -> SystemCaps {
-        SystemCaps { phys: vec![hwsim(0), hwsim(1), hwsim(2)], regulatory: None, notes: vec![] }
-    }
-
-    pub(crate) fn host() -> HostState {
-        HostState {
-            links: vec![
-                HostLink { ifindex: 2, name: "eth0".into(), up: true, phy: None },
-                HostLink { ifindex: 10, name: "wlan0".into(), up: true, phy: Some(0) },
-            ],
-            addrs: vec![HostAddr {
-                ifname: "eth0".into(),
-                addr: IfAddr::V4 { addr: Ipv4Addr::new(10, 42, 0, 5), len: 24 },
-            }],
-            routes: vec![HostRoute {
-                dst: None,
-                gateway: Some(IpAddr::V4(Ipv4Addr::new(10, 42, 0, 1))),
-                dev: Some("eth0".into()),
-                table: 254,
-                metric: 100,
-                protocol: 4,
-                v6: false,
-            }],
-            managed: vec![Managed { ifname: "wlan1".into(), manager: Manager::NetworkManager }],
-            foreign_forward_drop: vec![],
-            dhcpcd_manager: false,
-            notes: vec![],
-        }
-    }
-
-    pub(crate) const PROFILE: &str = r##"
-format = 1
-name = "lab"
-ula_prefix = "fd5e:9c1a:77b2::/48"
-
-[[radio]]
-id = "r1"
-match = { phy = "phy1" }
-channel = 6
-country = "DE"
-
-[[radio]]
-id = "r2"
-match = { mac = "02:00:00:00:02:00" }
-
-[[network]]
-id = "guest"
-role = "ap"
-radio = "r1"
-ssid = "Guest"
-security = { mode = "wpa2-wpa3", secret = "guest-psk" }
-isolate_clients = true
-zone = "guest"
-
-[[network]]
-id = "lab"
-role = "ap"
-radio = "r1"
-ssid = "Lab \"#1\"\nx"
-security = { mode = "wpa3", secret = "lab-sae" }
-zone = "lab"
-
-[[network]]
-id = "uplink"
-role = "station"
-radio = "r2"
-ssid = "Home"
-security = { mode = "wpa2", secret = "home-psk" }
-zone = "wan2"
-
-[[zone]]
-id = "guest"
-
-[[zone]]
-id = "lab"
-host_access = "ssh"
-
-[[zone]]
-id = "wan"
-kind = "uplink"
-interfaces = ["eth0"]
-
-[[zone]]
-id = "wan2"
-kind = "uplink"
-
-[[policy]]
-from = "guest"
-to = "wan"
-action = "internet"
-
-[[policy]]
-from = "lab"
-to = "wan2"
-action = "nat"
-"##;
-
-    pub(crate) fn secrets() -> Secrets {
-        Secrets::from_toml(
-            "guest-psk = \"guest passphrase 1\"\nlab-sae = \"lab|sae password\"\nhome-psk = \"home network key\"\n",
-        )
-        .unwrap()
-    }
+    use crate::caps::IfaceLimit;
+    pub(crate) use crate::fixtures::{PROFILE, caps3, host, secrets};
+    use crate::host::{HostRoute, Managed};
 
     #[test]
     fn full_plan() {
@@ -1529,7 +1417,7 @@ action = "nat"
 
     #[test]
     fn channels() {
-        let phy = hwsim(1);
+        let phy = crate::fixtures::hwsim(1);
         let mut r = Profile::from_toml(PROFILE).unwrap().radios[0].clone();
         r.channel = ChannelSel::Fixed(6);
         r.width = 40;
@@ -1560,10 +1448,10 @@ action = "nat"
         r.width = 20;
         r.channel = ChannelSel::Auto;
         let survey = vec![
-            ChannelLoad { freq_mhz: 2412, networks: 9, busy: Some(0.8) },
-            ChannelLoad { freq_mhz: 2437, networks: 2, busy: Some(0.2) },
-            ChannelLoad { freq_mhz: 2462, networks: 1, busy: Some(0.3) },
-            ChannelLoad { freq_mhz: 2422, networks: 0, busy: Some(0.0) },
+            ChannelLoad { freq_mhz: 2412, networks: 9, busy: Some(0.8), ..Default::default() },
+            ChannelLoad { freq_mhz: 2437, networks: 2, busy: Some(0.2), ..Default::default() },
+            ChannelLoad { freq_mhz: 2462, networks: 1, busy: Some(0.3), ..Default::default() },
+            ChannelLoad { freq_mhz: 2422, networks: 0, busy: Some(0.0), ..Default::default() },
         ];
         assert_eq!(plan_channel(&phy, &r, &survey).unwrap().number, 6);
         assert_eq!(plan_channel(&phy, &r, &[]).unwrap().number, 1);
