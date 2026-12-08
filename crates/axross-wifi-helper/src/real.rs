@@ -179,6 +179,7 @@ impl Programs {
                     && let Some(s) = v.as_str()
                     && s.starts_with('/')
                     && root_only(Path::new(s))
+                    && Path::new(s).parent().is_some_and(root_only)
                 {
                     paths.insert(k.clone(), s.to_string());
                 }
