@@ -8,7 +8,7 @@ Wants=network-pre.target
 Type=dbus
 BusName=io.github.c0decave.AxrossWifi1
 # the runtime folders it may write must exist before the sandbox is set up
-ExecStartPre=+/bin/mkdir -p /run/udev/rules.d /run/systemd/network
+ExecStartPre=+/bin/mkdir -p /run/udev/rules.d /run/systemd/network /run/systemd/system/iwd.service.d /run/dhcpcd /var/lib/dhcpcd
 ExecStart=/usr/libexec/axross-wifi-helper
 # what a crashed run left behind is removed on the next start; a stop
 # (SIGTERM) tears down and hands the cards back
@@ -18,10 +18,13 @@ Restart=on-failure
 RestartSec=5
 
 # least privilege: network administration, starting the four programs
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_KILL CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE CAP_CHOWN
+# (dhcpcd's privilege separation chroots and changes user: CAP_SYS_CHROOT,
+# CAP_SETUID/SETGID; dnsmasq drops to its own user)
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_KILL CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_SYS_CHROOT
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/run/axross-wifi /var/lib/axross-wifi -/run/udev/rules.d -/run/systemd/network
+# our files; the runtime udev/networkd/iwd drop-ins; dhcpcd's own state
+ReadWritePaths=/run/axross-wifi /var/lib/axross-wifi -/run/udev/rules.d -/run/systemd/network -/run/systemd/system/iwd.service.d -/run/dhcpcd -/var/lib/dhcpcd
 RuntimeDirectory=axross-wifi
 RuntimeDirectoryMode=0700
 StateDirectory=axross-wifi
@@ -40,5 +43,6 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
-SystemCallFilter=@system-service
+# (chroot and seccomp for dhcpcd's privilege separation)
+SystemCallFilter=@system-service chroot seccomp
 UMask=0077

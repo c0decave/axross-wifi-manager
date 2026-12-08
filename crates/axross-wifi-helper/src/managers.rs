@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use axross_wifi_core::host::Manager;
+use axross_wifi_core::plan::Takeover;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
@@ -143,8 +144,9 @@ impl Managers {
         out
     }
 
-    pub fn release(&self, ifname: &str, m: &Manager) -> Result<(), String> {
-        match m {
+    pub fn release(&self, t: &Takeover) -> Result<(), String> {
+        let ifname = t.ifname.as_str();
+        match &t.manager {
             Manager::NetworkManager => self.nm_set_managed(ifname, false),
             Manager::Networkd => {
                 // a runtime .network that sorts first and says Unmanaged
@@ -158,20 +160,66 @@ impl Managers {
                 )?;
                 self.networkd_reload()
             }
-            Manager::Iwd => Err("iwd cannot release a card while it runs (see the plan's message)".into()),
+            Manager::Iwd => {
+                let phy = t.phy.as_deref().ok_or("no phy for iwd")?;
+                let mut phys = iwd_dropin_phys();
+                if !phys.iter().any(|p| p == phy) {
+                    phys.push(phy.to_string());
+                }
+                self.iwd_restart_with(&phys)
+            }
             Manager::Process(p) => Err(format!("{p} uses it")),
         }
     }
 
-    pub fn hand_back(&self, ifname: &str, m: &Manager) -> Result<(), String> {
-        match m {
+    pub fn hand_back(&self, t: &Takeover) -> Result<(), String> {
+        let ifname = t.ifname.as_str();
+        match &t.manager {
             Manager::NetworkManager => self.nm_set_managed(ifname, true),
             Manager::Networkd => {
                 let _ = std::fs::remove_file(networkd_file(ifname));
                 self.networkd_reload()
             }
-            Manager::Iwd | Manager::Process(_) => Ok(()),
+            Manager::Iwd => {
+                let mut phys = iwd_dropin_phys();
+                phys.retain(|p| Some(p.as_str()) != t.phy.as_deref());
+                self.iwd_restart_with(&phys)
+            }
+            Manager::Process(_) => Ok(()),
         }
+    }
+
+    /// iwd keeps away from `phys` (`-P`, a runtime drop-in) or, with none,
+    /// runs as before; then systemd reloads and iwd restarts.
+    fn iwd_restart_with(&self, phys: &[String]) -> Result<(), String> {
+        if phys.iter().any(|p| !(p.starts_with("phy") && p.len() <= 15 && p[3..].bytes().all(|b| b.is_ascii_digit()))) {
+            return Err("bad phy name".into());
+        }
+        let p = self
+            .proxy("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager")
+            .ok_or("no system bus")?;
+        if phys.is_empty() {
+            let _ = std::fs::remove_file(IWD_DROPIN);
+        } else {
+            let unit: OwnedObjectPath = p.call("LoadUnit", &("iwd.service",)).map_err(|e| format!("systemd: {e}"))?;
+            let c = self.conn.as_ref().ok_or("no system bus")?;
+            let fragment: String =
+                Proxy::new(c, "org.freedesktop.systemd1", unit.as_str(), "org.freedesktop.systemd1.Unit")
+                    .and_then(|u| u.get_property("FragmentPath"))
+                    .map_err(|e| format!("systemd: {e}"))?;
+            let text = std::fs::read_to_string(&fragment).map_err(|e| format!("{fragment}: {e}"))?;
+            let exec = iwd_exec_start(&text).ok_or("iwd.service has no ExecStart line")?;
+            let dropin = format!(
+                "# axross-wifi-manager: iwd keeps away from these cards while they are in use (runtime only)\n[Service]\nExecStart=\nExecStart={exec} -P {}\n",
+                phys.join(",")
+            );
+            std::fs::create_dir_all("/run/systemd/system/iwd.service.d").map_err(|e| e.to_string())?;
+            crate::real::write_allowed(IWD_DROPIN, &dropin, 0o644)?;
+        }
+        let _: () = p.call("Reload", &()).map_err(|e| format!("systemd: {e}"))?;
+        let _: OwnedObjectPath =
+            p.call("RestartUnit", &("iwd.service", "replace")).map_err(|e| format!("restarting iwd: {e}"))?;
+        Ok(())
     }
 
     /// Enable or disable a systemd unit file (autostart).
@@ -191,6 +239,39 @@ impl Managers {
     }
 }
 
+const IWD_DROPIN: &str = "/run/systemd/system/iwd.service.d/50-axross-wifi.conf";
+
+/// The phys our iwd drop-in names now.
+fn iwd_dropin_phys() -> Vec<String> {
+    let Ok(t) = std::fs::read_to_string(IWD_DROPIN) else { return Vec::new() };
+    t.lines()
+        .filter(|l| l.starts_with("ExecStart=") && l.len() > "ExecStart=".len())
+        .filter_map(|l| l.rsplit_once(" -P ").map(|(_, p)| p.split(',').map(str::to_string).collect::<Vec<_>>()))
+        .next()
+        .unwrap_or_default()
+}
+
+/// The command of a unit file's ExecStart line (one line, no `-P` of ours).
+pub fn iwd_exec_start(unit: &str) -> Option<String> {
+    let line = unit.lines().map(str::trim).rfind(|l| l.starts_with("ExecStart="))?;
+    let cmd = line["ExecStart=".len()..].trim();
+    if cmd.is_empty() || cmd.chars().any(char::is_control) || cmd.contains(" -P ") {
+        return None;
+    }
+    Some(cmd.to_string())
+}
+
 fn networkd_file(ifname: &str) -> String {
     format!("/run/systemd/network/00-axross-wifi-release-{ifname}.network")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn iwd_exec_line() {
+        let unit = "[Unit]\nDescription=Wireless service\n\n[Service]\nType=dbus\nExecStart=/usr/libexec/iwd\nRestart=on-failure\n";
+        assert_eq!(super::iwd_exec_start(unit).as_deref(), Some("/usr/libexec/iwd"));
+        assert_eq!(super::iwd_exec_start("[Service]\n").as_deref(), None);
+        assert_eq!(super::iwd_exec_start("ExecStart=/usr/libexec/iwd -P phy0\n").as_deref(), None, "already ours");
+    }
 }

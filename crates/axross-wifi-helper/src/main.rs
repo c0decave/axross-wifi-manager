@@ -24,7 +24,7 @@ mod system;
 mod worker;
 
 use std::process::ExitCode;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -37,10 +37,9 @@ use crate::worker::{Cmd, Shared};
 
 const IDLE_EXIT: Duration = Duration::from_secs(300);
 
-/// SIGTERM, SIGINT, SIGHUP: tear down cleanly.
+/// SIGTERM, SIGINT: tear down cleanly (SIGHUP is not a reason to stop).
 fn on_signals(tx: Sender<Cmd>) {
-    let signals =
-        async_signal::Signals::new([async_signal::Signal::Term, async_signal::Signal::Int, async_signal::Signal::Hup]);
+    let signals = async_signal::Signals::new([async_signal::Signal::Term, async_signal::Signal::Int]);
     match signals {
         Ok(mut s) => {
             let _ = std::thread::Builder::new().name("signals".into()).spawn(move || {
@@ -69,9 +68,20 @@ fn service() -> Result<(), String> {
     let sys = RealSystem::new(log.clone())?;
     let mut ex = Executor::new(sys, log.clone());
     ex.cleanup_from_journal();
-    let (tx, rx) = channel();
-    let shared = Arc::new(Shared::new(tx.clone(), log));
-    on_signals(tx);
+    let (shared, queues) = Shared::new(log.clone());
+    let shared = Arc::new(shared);
+    if let Some(tx) = shared.urgent_sender() {
+        on_signals(tx);
+    }
+    // scans on a thread and netlink sockets of their own
+    let (scan_tx, scan_rx) = std::sync::mpsc::sync_channel(worker::SCAN_QUEUE);
+    shared.set_scanner(scan_tx);
+    let scan_sys = RealSystem::new(log)?;
+    let s2 = shared.clone();
+    std::thread::Builder::new()
+        .name("scans".into())
+        .spawn(move || worker::scanner(scan_sys, s2, scan_rx))
+        .map_err(|e| e.to_string())?;
     let conn = zbus::blocking::connection::Builder::system()
         .and_then(|b| b.name(service::BUS_NAME))
         .and_then(|b| b.serve_at(service::OBJECT_PATH, service::Manager { shared: shared.clone() }))
@@ -79,7 +89,7 @@ fn service() -> Result<(), String> {
         .map_err(|e| format!("D-Bus: {e}"))?;
     let managers = managers::Managers::new();
     let enable = |on: bool| managers.systemd_enable(worker::AUTOSTART_UNIT, on);
-    worker::run(ex, shared, rx, Some(IDLE_EXIT), &enable);
+    worker::run(ex, shared, queues, Some(IDLE_EXIT), &enable);
     drop(conn);
     Ok(())
 }
@@ -116,7 +126,7 @@ fn run_profile(args: &[String]) -> Result<(), String> {
     let sys = RealSystem::new(log.clone())?;
     let mut ex = Executor::new(sys, log.clone());
     ex.cleanup_from_journal();
-    let (tx, rx) = channel();
+    let (tx, rx) = std::sync::mpsc::channel();
     on_signals(tx);
     let plan = worker::make_plan(&mut ex, &profile, &secrets)?;
     for d in &plan.diags {

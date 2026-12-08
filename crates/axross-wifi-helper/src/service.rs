@@ -100,6 +100,20 @@ impl Manager {
         queued(self.shared.queue("apply", |job| Cmd::Apply { job, profile: Box::new(p), secrets: s, uid, confirm }))
     }
 
+    /// Revert the pending change now (back to the last confirmed state).
+    async fn revert(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        id: String,
+    ) -> fdo::Result<u64> {
+        let uid = authorize(conn, &hdr, ACTION_APPLY).await?;
+        if id.len() > 64 {
+            return Err(fdo::Error::InvalidArgs("bad id".into()));
+        }
+        queued(self.shared.queue("revert", |job| Cmd::Revert { job, id, uid }))
+    }
+
     /// Keep the pending firewall/routing change.
     async fn confirm(
         &self,
@@ -129,12 +143,23 @@ impl Manager {
         phy: String,
         show_networks: bool,
     ) -> fdo::Result<u64> {
-        authorize(conn, &hdr, ACTION_SCAN).await?;
-        if !(phy.starts_with("phy") && phy.len() <= 15 && phy[3..].bytes().all(|b| b.is_ascii_digit()) && phy.len() > 3)
-        {
+        let uid = authorize(conn, &hdr, ACTION_SCAN).await?;
+        if !valid_phy(&phy) {
             return Err(fdo::Error::InvalidArgs("a radio name like phy0".into()));
         }
-        queued(self.shared.queue("scan", |job| Cmd::Scan { job, phy, show: show_networks }))
+        queued(self.shared.queue_scan(uid, phy, show_networks))
+    }
+
+    /// A finished scan's result, once, only for the caller who asked.
+    async fn scan_result(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        job: u64,
+    ) -> fdo::Result<String> {
+        let sender = hdr.sender().ok_or_else(|| fdo::Error::AccessDenied("no sender".into()))?.to_owned();
+        let uid = fdo::DBusProxy::new(conn).await?.get_connection_unix_user(BusName::from(sender)).await?;
+        self.shared.take_scan(job, uid).map_err(fdo::Error::Failed)
     }
 
     /// Store (or, with `enable = false`, remove) the profile brought up at
@@ -170,5 +195,24 @@ impl Manager {
             return Err(fdo::Error::AccessDenied("only root starts the autostart profile".into()));
         }
         queued(self.shared.queue("autostart-start", |job| Cmd::StartAutostart { job }))
+    }
+}
+
+/// A radio name: `phy` and digits.
+pub fn valid_phy(p: &str) -> bool {
+    p.len() > 3 && p.len() <= 15 && p.starts_with("phy") && p[3..].bytes().all(|b| b.is_ascii_digit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arguments() {
+        assert!(valid_phy("phy0") && valid_phy("phy12"));
+        assert!(!valid_phy("phy") && !valid_phy("wlan0") && !valid_phy("phy0/../x") && !valid_phy("phy1234567890123"));
+        assert!(parse(&"x".repeat(MAX_FILE_BYTES + 1), "").is_err());
+        assert!(parse("format = 1\nname = \"a\"\n", "bad = [").is_err());
+        assert!(parse("format = 1\nname = \"a\"\n", "").is_ok());
     }
 }

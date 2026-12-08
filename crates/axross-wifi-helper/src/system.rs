@@ -6,9 +6,9 @@
 use std::time::Duration;
 
 use axross_wifi_core::caps::{IfType, SystemCaps};
-use axross_wifi_core::host::{HostState, Manager};
+use axross_wifi_core::host::HostState;
 use axross_wifi_core::net::IfAddr;
-use axross_wifi_core::plan::{Gateway, Unit};
+use axross_wifi_core::plan::{Gateway, Takeover, Unit};
 
 /// A running child process.
 pub type Pid = u32;
@@ -37,7 +37,15 @@ pub trait System: Send {
     /// Links, addresses, routes, managers, other firewalls.
     fn host(&mut self, caps: &SystemCaps) -> Result<HostState, String>;
 
-    fn new_interface(&mut self, phy: u32, name: &str, ty: IfType) -> Result<(), String>;
+    fn new_interface(&mut self, phy: u32, name: &str, ty: IfType, four_addr: bool) -> Result<(), String>;
+    /// Make a bridge of ours (`axwbr*`).
+    fn new_bridge(&mut self, name: &str) -> Result<(), String>;
+    /// Delete a bridge of ours.
+    fn del_bridge(&mut self, name: &str) -> Result<(), String>;
+    /// Put an interface into a bridge (`None`: out of it).
+    fn set_master(&mut self, name: &str, bridge: Option<&str>) -> Result<(), String>;
+    /// Every `axw*` interface that exists (crash cleanup).
+    fn own_links(&mut self) -> Vec<String>;
     fn del_interface(&mut self, name: &str) -> Result<(), String>;
     fn set_mac(&mut self, name: &str, mac: &str) -> Result<(), String>;
     fn set_link(&mut self, name: &str, up: bool) -> Result<(), String>;
@@ -56,8 +64,10 @@ pub trait System: Send {
         bi: Option<u32>,
     ) -> Result<(), String>;
     fn leave(&mut self, mesh: bool, name: &str) -> Result<(), String>;
-    /// The gateway of the main table's default route on `dev` (DHCP).
+    /// The gateway of the main table's default route on `dev`.
     fn gateway_of(&mut self, dev: &str, v6: bool) -> Result<Option<std::net::IpAddr>, String>;
+    /// The router of dhcpcd's lease on `dev`.
+    fn lease_gateway(&mut self, dev: &str) -> Result<Option<std::net::IpAddr>, String>;
     fn add_route(&mut self, r: &RouteOp, gw: Option<std::net::IpAddr>) -> Result<(), String>;
     fn del_route(&mut self, r: &RouteOp, gw: Option<std::net::IpAddr>) -> Result<(), String>;
     fn add_rule(&mut self, r: &RuleOp) -> Result<(), String>;
@@ -68,6 +78,8 @@ pub trait System: Send {
 
     /// Write a sysctl below /proc/sys; returns the old value.
     fn sysctl(&mut self, key: &str, value: &str) -> Result<String, String>;
+    /// `net.ipv6.conf.IF.accept_ra` of every interface (not all/default).
+    fn accept_ra(&mut self) -> Vec<(String, String)>;
 
     /// `nft -j -f` with this ruleset (`check`: `nft -c`, nothing applied).
     fn nft(&mut self, ruleset: &serde_json::Value, check: bool) -> Result<(), String>;
@@ -87,14 +99,16 @@ pub trait System: Send {
     /// Ask a hostapd/wpa_supplicant control socket.
     fn ctrl(&mut self, socket: &str, cmd: &str) -> Result<String, String>;
 
-    fn release(&mut self, ifname: &str, m: &Manager) -> Result<(), String>;
-    fn hand_back(&mut self, ifname: &str, m: &Manager) -> Result<(), String>;
+    fn release(&mut self, t: &Takeover) -> Result<(), String>;
+    fn hand_back(&mut self, t: &Takeover) -> Result<(), String>;
     /// Reload udev rules / networkd after runtime files changed.
     fn reload_udev(&mut self) -> Result<(), String>;
     fn reload_networkd(&mut self) -> Result<(), String>;
 
-    /// Scan and survey the channels of a phy (SSIDs only with `show`).
-    fn survey(&mut self, phy: u32, show: bool) -> Result<axross_wifi_core::plan::Survey, String>;
+    /// Scan and survey the channels of a phy (SSIDs only with `show`):
+    /// through an interface of it that is up; a temporary one of ours only
+    /// when `may_create` (a card that is ours).
+    fn survey(&mut self, phy: u32, show: bool, may_create: bool) -> Result<axross_wifi_core::plan::Survey, String>;
 
     fn sleep(&mut self, d: Duration);
     /// Milliseconds since some fixed point.

@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use axross_wifi_core::caps::{IfType, SystemCaps};
-use axross_wifi_core::host::{HostState, Manager};
+use axross_wifi_core::host::HostState;
 use axross_wifi_core::net::IfAddr;
+use axross_wifi_core::plan::Takeover;
 use axross_wifi_core::plan::Unit;
 
 use crate::system::{Pid, RouteOp, RuleOp, System};
@@ -29,6 +30,9 @@ pub struct FakeSystem {
     pub routes: BTreeSet<String>,
     pub rules: BTreeSet<String>,
     pub released: BTreeSet<String>,
+    pub bridges: BTreeMap<String, Vec<String>>,
+    pub accept_ra: Vec<(String, String)>,
+    pub leases: BTreeMap<String, std::net::IpAddr>,
 }
 
 impl FakeSystem {
@@ -58,8 +62,8 @@ impl System for FakeSystem {
     fn host(&mut self, _caps: &SystemCaps) -> Result<HostState, String> {
         Ok(self.host.clone())
     }
-    fn new_interface(&mut self, phy: u32, name: &str, ty: IfType) -> Result<(), String> {
-        self.op(format!("new_interface {name} phy{phy} {}", ty.label()))?;
+    fn new_interface(&mut self, phy: u32, name: &str, ty: IfType, four_addr: bool) -> Result<(), String> {
+        self.op(format!("new_interface {name} phy{phy} {}{}", ty.label(), if four_addr { " 4addr" } else { "" }))?;
         self.links.insert(name.into(), false);
         Ok(())
     }
@@ -67,6 +71,31 @@ impl System for FakeSystem {
         self.op(format!("del_interface {name}"))?;
         self.links.remove(name);
         Ok(())
+    }
+    fn new_bridge(&mut self, name: &str) -> Result<(), String> {
+        self.op(format!("new_bridge {name}"))?;
+        self.bridges.insert(name.into(), Vec::new());
+        self.links.insert(name.into(), false);
+        Ok(())
+    }
+    fn del_bridge(&mut self, name: &str) -> Result<(), String> {
+        self.op(format!("del_bridge {name}"))?;
+        self.bridges.remove(name);
+        self.links.remove(name);
+        Ok(())
+    }
+    fn set_master(&mut self, name: &str, bridge: Option<&str>) -> Result<(), String> {
+        self.op(format!("set_master {name} {}", bridge.unwrap_or("-")))?;
+        for v in self.bridges.values_mut() {
+            v.retain(|x| x != name);
+        }
+        if let Some(b) = bridge {
+            self.bridges.entry(b.into()).or_default().push(name.into());
+        }
+        Ok(())
+    }
+    fn own_links(&mut self) -> Vec<String> {
+        self.links.keys().filter(|n| n.starts_with("axw")).cloned().collect()
     }
     fn set_mac(&mut self, name: &str, mac: &str) -> Result<(), String> {
         self.op(format!("set_mac {name} {mac}"))
@@ -103,6 +132,9 @@ impl System for FakeSystem {
     fn gateway_of(&mut self, dev: &str, _v6: bool) -> Result<Option<std::net::IpAddr>, String> {
         Ok(self.gateways.get(dev).copied())
     }
+    fn lease_gateway(&mut self, dev: &str) -> Result<Option<std::net::IpAddr>, String> {
+        Ok(self.leases.get(dev).copied())
+    }
     fn add_route(&mut self, r: &RouteOp, gw: Option<std::net::IpAddr>) -> Result<(), String> {
         let s = format!("table {} dev {} via {:?}", r.table, r.dev, gw);
         self.op(format!("add_route {s}"))?;
@@ -134,15 +166,31 @@ impl System for FakeSystem {
         Ok(())
     }
     fn sysctl(&mut self, key: &str, value: &str) -> Result<String, String> {
+        if !crate::real::sysctl_allowed(key, value) {
+            return Err(format!("refusing to set {key}"));
+        }
         self.op(format!("sysctl {key}={value}"))?;
         Ok(self.sysctls.insert(key.into(), value.into()).unwrap_or_else(|| "0".into()))
+    }
+    fn accept_ra(&mut self) -> Vec<(String, String)> {
+        self.accept_ra.clone()
     }
     fn nft(&mut self, ruleset: &serde_json::Value, check: bool) -> Result<(), String> {
         let n = ruleset["nftables"].as_array().map(|a| a.len()).unwrap_or(0);
         self.op(format!("nft {} {n}", if check { "check" } else { "apply" }))?;
+        if !axross_wifi_core::firewall::only_our_table(ruleset) {
+            return Err("not only our table".into());
+        }
         if !check {
-            // a removal is add+delete only
-            self.nft_table = if n <= 2 { None } else { Some(ruleset.clone()) };
+            // a removal of the inet table is add+delete only
+            let inet_removal =
+                n <= 2 && ruleset["nftables"][0].pointer("/add/table/family").and_then(|f| f.as_str()) == Some("inet");
+            let bridge_removal = n <= 2 && !inet_removal;
+            if inet_removal {
+                self.nft_table = None;
+            } else if !bridge_removal {
+                self.nft_table = Some(ruleset.clone());
+            }
         }
         Ok(())
     }
@@ -188,14 +236,14 @@ impl System for FakeSystem {
         self.op(format!("ctrl {socket} {cmd}"))?;
         Ok("state=ENABLED\n".into())
     }
-    fn release(&mut self, ifname: &str, m: &Manager) -> Result<(), String> {
-        self.op(format!("release {ifname} {}", m.label()))?;
-        self.released.insert(ifname.into());
+    fn release(&mut self, t: &Takeover) -> Result<(), String> {
+        self.op(format!("release {} {}", t.ifname, t.manager.label()))?;
+        self.released.insert(t.ifname.clone());
         Ok(())
     }
-    fn hand_back(&mut self, ifname: &str, m: &Manager) -> Result<(), String> {
-        self.op(format!("hand_back {ifname} {}", m.label()))?;
-        self.released.remove(ifname);
+    fn hand_back(&mut self, t: &Takeover) -> Result<(), String> {
+        self.op(format!("hand_back {} {}", t.ifname, t.manager.label()))?;
+        self.released.remove(&t.ifname);
         Ok(())
     }
     fn reload_udev(&mut self) -> Result<(), String> {
@@ -204,8 +252,8 @@ impl System for FakeSystem {
     fn reload_networkd(&mut self) -> Result<(), String> {
         self.op("reload_networkd".into())
     }
-    fn survey(&mut self, phy: u32, _show: bool) -> Result<axross_wifi_core::plan::Survey, String> {
-        self.op(format!("survey phy{phy}"))?;
+    fn survey(&mut self, phy: u32, _show: bool, may_create: bool) -> Result<axross_wifi_core::plan::Survey, String> {
+        self.op(format!("survey phy{phy}{}", if may_create { " may-create" } else { "" }))?;
         Ok(axross_wifi_core::plan::Survey {
             phy: format!("phy{phy}"),
             channels: vec![axross_wifi_core::plan::ChannelLoad {
