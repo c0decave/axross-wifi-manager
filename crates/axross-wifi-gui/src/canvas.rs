@@ -91,7 +91,10 @@ pub fn nodes(p: &Profile, caps: Option<&SystemCaps>) -> Vec<Node> {
         let key = format!("radio:{}", r.id);
         let phy = caps.and_then(|c| axross_wifi_core::plan::match_radio(r, c).ok());
         let mut sub = match phy {
-            Some(ph) => format!("{} · {}", ph.name, ph.device.driver.clone().unwrap_or_default()),
+            Some(ph) => match &ph.device.driver {
+                Some(d) => format!("{} · {d}", ph.name),
+                None => ph.name.clone(),
+            },
             None => "not found".into(),
         };
         let aps = p.networks.iter().filter(|n| n.enabled && n.radio == r.id && n.role == Role::Ap).count();
@@ -120,7 +123,7 @@ pub fn nodes(p: &Profile, caps: Option<&SystemCaps>) -> Vec<Node> {
             id: n.id.clone(),
             kind: Kind::Network,
             pos,
-            title: format!("{} {}{}", role_word(n.role), n.ssid, if n.enabled { "" } else { " (off)" }),
+            title: format!("{} {}{}", role_word(n.role), shown(&n.ssid), if n.enabled { "" } else { " (off)" }),
             subtitle: n.security.mode.label().to_string(),
         });
     }
@@ -507,7 +510,7 @@ pub fn show(
             painter.text(
                 r.left_top() + vec2(10.0, 30.0) * zoom,
                 Align2::LEFT_TOP,
-                clip(&n.subtitle, 30),
+                clip(&n.subtitle, 25),
                 FontId::monospace(11.0 * zoom),
                 sub_color,
             );
@@ -628,7 +631,7 @@ pub fn show(
             ui.ctx(),
             |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.label(egui::RichText::new(format!("{f} → {t}")).strong());
+                    ui.label(egui::RichText::new(format!("{f} -> {t}")).strong());
                     let uplink = profile.zone(&t).is_some_and(|z| z.kind == ZoneKind::Uplink);
                     let mut choices = vec![Action::Allow, Action::Deny];
                     if uplink {
@@ -655,6 +658,12 @@ pub fn show(
     changed
 }
 
+/// An SSID for a label: control characters escaped (they would break the
+/// line or show as nothing).
+pub fn shown(ssid: &str) -> String {
+    ssid.chars().map(|c| if c.is_control() { c.escape_default().to_string() } else { c.to_string() }).collect()
+}
+
 fn clip(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n - 1).collect::<String>()) }
 }
@@ -666,6 +675,16 @@ mod tests {
 
     fn profile() -> Profile {
         Profile::from_toml(fixtures::PROFILE).unwrap()
+    }
+
+    #[test]
+    fn labels_escape_control_characters() {
+        assert_eq!(shown("Lab \"#1\"\nx"), "Lab \"#1\"\\nx");
+        assert_eq!(shown("Caf\u{e9}"), "Caf\u{e9}");
+        let ns = nodes(&profile(), Some(&fixtures::caps3()));
+        assert!(ns.iter().all(|n| !n.title.chars().any(char::is_control)));
+        let r1 = ns.iter().find(|n| n.key == "radio:r1").unwrap();
+        assert!(!r1.subtitle.contains("·  ·"), "no empty driver: {}", r1.subtitle);
     }
 
     #[test]

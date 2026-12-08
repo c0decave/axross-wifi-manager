@@ -94,6 +94,12 @@ impl App {
         }
     }
 
+    /// Select a network in the Networks tab (the screenshots).
+    #[cfg(test)]
+    pub fn select_network(&mut self, id: &str) {
+        self.selected_net = Some(id.into());
+    }
+
     /// A demo profile (no files touched until saved).
     pub fn load_demo(&mut self) {
         let (p, s) = crate::worker::demo_profile();
@@ -476,7 +482,10 @@ impl App {
             for n in &prof.networks {
                 let sel = self.selected_net.as_deref() == Some(n.id.as_str());
                 if ui
-                    .selectable_label(sel, format!("{}  ·  {}  ·  {}", n.id, n.ssid, n.security.mode.label()))
+                    .selectable_label(
+                        sel,
+                        format!("{}  ·  {}  ·  {}", n.id, crate::canvas::shown(&n.ssid), n.security.mode.label()),
+                    )
                     .clicked()
                 {
                     self.selected_net = Some(n.id.clone());
@@ -769,7 +778,7 @@ impl App {
                                 ChannelSel::Fixed(n) => n.to_string(),
                             };
                             ui.label("channel");
-                            if ui.add(egui::TextEdit::singleline(&mut ch).desired_width(48.0)).changed() {
+                            if ui.add(egui::TextEdit::singleline(&mut ch).desired_width(64.0)).changed() {
                                 if ch == "auto" {
                                     r.channel = ChannelSel::Auto;
                                     changed = true;
@@ -787,7 +796,7 @@ impl App {
                                 });
                             let mut cc = r.country.clone().unwrap_or_default();
                             ui.label("country");
-                            if ui.add(egui::TextEdit::singleline(&mut cc).desired_width(32.0)).changed() {
+                            if ui.add(egui::TextEdit::singleline(&mut cc).char_limit(2).desired_width(56.0)).changed() {
                                 r.country = if cc.is_empty() { None } else { Some(cc.to_ascii_uppercase()) };
                                 changed = true;
                             }
@@ -971,7 +980,7 @@ impl App {
                                 add = Some(w);
                             }
                         }
-                        ui.label(RichText::new("Drag from a port: network → radio, network → zone, zone → zone or uplink (a policy). Click a policy to change it; Delete removes the selection.").small());
+                        ui.label(RichText::new("Drag from a port: network to radio, network to zone, zone to zone or uplink (a policy). Click a policy to change it; Delete removes the selection.").small());
                     });
                     let mut changed = false;
                     if let Some(w) = add {

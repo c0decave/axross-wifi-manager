@@ -4,11 +4,19 @@ Bring up and manage **several Wi-Fi networks at once** on Linux. You get access 
 
 It checks what each USB stick or PCIe card can do, plans addresses, DHCP and DNS, suggests routes and sets nftables rules for "what goes where". It comes as an egui GUI with a canvas to build the setup, and as a CLI with the same actions. Changes go through a small privileged helper (systemd + polkit) with an allowlist.
 
-**Status: before the first release.** Everything is built and tested against simulated radios (mac80211_hwsim in CI). It has **not yet been run on real sticks**. Screenshots follow with the first release.
+**Status: before the first release.** Everything is built and tested against simulated radios (mac80211_hwsim in CI). It has **not yet been run on real sticks**.
+
+![The canvas: radios, networks, zones and uplinks, with the policies between them](docs/screenshots/canvas.png)
+
+| Networks | What goes where | Radios |
+|---|---|---|
+| ![Networks](docs/screenshots/networks.png) | ![Firewall](docs/screenshots/firewall.png) | ![Radios](docs/screenshots/radios.png) |
+
+(The demo mode on simulated radios; CI renders these with a software rasterizer and checks the committed ones are current.)
 
 ## Quickstart
 
-From source (Rust 1.95 or newer, Linux), with hostapd, wpa_supplicant, dnsmasq, dhcpcd and nftables installed:
+From source (Rust 1.95 or newer, Linux), with hostapd, wpa_supplicant, dnsmasq, dhcpcd and nftables installed (your distribution's; a missing one is named with its package):
 
 ```sh
 cargo build --release
@@ -23,9 +31,9 @@ axross-wifi radio add lab r1 --phy phy1 --channel 6 --country DE
 axross-wifi zone add lab guest
 axross-wifi zone add lab wan --uplink --if eth0
 axross-wifi net add lab guest --role ap --radio r1 --ssid Guest --zone guest --security wpa2-wpa3 --secret guest-psk
-axross-wifi secret set guest-psk
+axross-wifi secret set guest-psk                # into your keyring (Secret Service), else a 0600 file
 axross-wifi policy add lab guest wan internet
-axross-wifi up lab                           # asks polkit; firewall changes are reverted unless you keep them
+axross-wifi up lab                           # asks polkit; the whole change is reverted unless you keep it
 axross-wifi down
 ```
 

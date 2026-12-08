@@ -12,6 +12,8 @@
 mod app;
 mod canvas;
 mod caps_view;
+#[cfg(test)]
+mod shot;
 mod theme;
 mod worker;
 
