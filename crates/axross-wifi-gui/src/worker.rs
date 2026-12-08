@@ -1,0 +1,159 @@
+//! Everything slow happens here, never on the window's thread: files,
+//! netlink, the helper over D-Bus. The window sends a [`Req`] and gets a
+//! [`Res`] back through a channel; each result asks for a repaint.
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use axross_wifi_client::helper::{Helper, Job};
+use axross_wifi_client::store::Store;
+use axross_wifi_client::{CapsSource, host_state, read_caps};
+use axross_wifi_core::caps::SystemCaps;
+use axross_wifi_core::host::HostState;
+use axross_wifi_core::profile::{Profile, Secrets};
+
+pub enum Req {
+    Caps,
+    ListProfiles,
+    Load(String),
+    Save(Box<Profile>),
+    Delete(String),
+    Secrets,
+    SetSecret(String, String),
+    HelperStatus,
+    Logs(u64),
+    Apply(Box<Profile>),
+    Stop,
+    Confirm(String),
+    Scan(String, bool),
+}
+
+pub enum Res {
+    Caps(Result<(SystemCaps, HostState), String>),
+    Profiles(Vec<String>),
+    Loaded(Result<Profile, String>),
+    Saved(Result<Profile, String>),
+    Deleted(Result<String, String>),
+    Secrets(Result<Secrets, String>),
+    HelperStatus(Result<serde_json::Value, String>),
+    Logs(Result<(u64, Vec<String>), String>),
+    /// A helper job finished (what, the job).
+    Job(String, Result<Job, String>),
+}
+
+pub struct Worker {
+    pub tx: Sender<Req>,
+    pub rx: Receiver<Res>,
+}
+
+/// Where the radios come from: the kernel, a recording, or the built-in
+/// demo (no hardware needed).
+#[derive(Clone)]
+pub enum Source {
+    Kernel,
+    Replay(String),
+    Demo,
+}
+
+fn helper() -> Result<Helper, String> {
+    Helper::connect()
+}
+
+fn job(what: &str, f: impl FnOnce(&Helper) -> Result<u64, String>, budget: Duration) -> Res {
+    let r = helper().and_then(|h| {
+        let id = f(&h)?;
+        h.wait(id, budget)
+    });
+    Res::Job(what.into(), r)
+}
+
+pub fn start(ctx: egui::Context, source: Source, store: Store) -> Worker {
+    let (tx, rx_req) = channel::<Req>();
+    let (tx_res, rx) = channel::<Res>();
+    let spawned = std::thread::Builder::new().name("worker".into()).spawn(move || {
+        let secrets = |s: &Store| s.secrets();
+        // the demo touches no files: its profile and secrets live here
+        let mut demo: Option<(Profile, Secrets)> = matches!(source, Source::Demo).then(demo_profile);
+        while let Ok(req) = rx_req.recv() {
+            if let Some((dp, ds)) = demo.as_mut() {
+                let res = match req {
+                    Req::ListProfiles => Res::Profiles(vec![dp.name.clone()]),
+                    Req::Load(_) => Res::Loaded(Ok(dp.clone())),
+                    Req::Save(p) => {
+                        *dp = *p;
+                        Res::Saved(Ok(dp.clone()))
+                    }
+                    Req::Delete(_) => Res::Deleted(Err("the demo profile stays".into())),
+                    Req::Secrets => Res::Secrets(Ok(ds.clone())),
+                    Req::SetSecret(name, value) => {
+                        ds.0.insert(name, value);
+                        Res::Secrets(Ok(ds.clone()))
+                    }
+                    Req::Caps => {
+                        Res::Caps(Ok((axross_wifi_core::fixtures::caps3(), axross_wifi_core::fixtures::host())))
+                    }
+                    Req::HelperStatus | Req::Logs(_) => Res::HelperStatus(Err("demo mode".into())),
+                    Req::Apply(_) | Req::Stop | Req::Confirm(_) | Req::Scan(..) => {
+                        Res::Job("demo".into(), Err("demo mode: nothing is applied".into()))
+                    }
+                };
+                if tx_res.send(res).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+                continue;
+            }
+            let res = match req {
+                Req::Caps => Res::Caps(match &source {
+                    Source::Demo => Ok((axross_wifi_core::fixtures::caps3(), axross_wifi_core::fixtures::host())),
+                    Source::Replay(json) => read_caps(&CapsSource::Replay(json.clone()), false)
+                        .map(|(c, _)| (c, HostState::default()))
+                        .map_err(|e| e.to_string()),
+                    Source::Kernel => read_caps(&CapsSource::Kernel, false).map_err(|e| e.to_string()).map(|(c, _)| {
+                        let h = host_state(&c);
+                        (c, h)
+                    }),
+                }),
+                Req::ListProfiles => Res::Profiles(store.list()),
+                Req::Load(n) => Res::Loaded(store.load(&n)),
+                Req::Save(mut p) => Res::Saved(store.save(&mut p).map(|_| *p)),
+                Req::Delete(n) => Res::Deleted(store.remove(&n).map(|_| n)),
+                Req::Secrets => Res::Secrets(secrets(&store)),
+                Req::SetSecret(name, value) => Res::Secrets(secrets(&store).and_then(|mut s| {
+                    if value.is_empty() {
+                        s.0.remove(&name);
+                    } else {
+                        s.0.insert(name, value);
+                    }
+                    store.save_secrets(&s).map(|_| s)
+                })),
+                Req::HelperStatus => Res::HelperStatus(helper().and_then(|h| h.status())),
+                Req::Logs(since) => Res::Logs(helper().and_then(|h| h.logs(since))),
+                Req::Apply(p) => match secrets(&store) {
+                    Ok(s) => job("apply", |h| h.apply(&p, &s, true), Duration::from_secs(600)),
+                    Err(e) => Res::Job("apply".into(), Err(e)),
+                },
+                Req::Stop => job("stop", |h| h.stop(), Duration::from_secs(120)),
+                Req::Confirm(id) => job("confirm", |h| h.confirm(&id), Duration::from_secs(30)),
+                Req::Scan(phy, show) => job("scan", |h| h.scan(&phy, show), Duration::from_secs(60)),
+            };
+            if tx_res.send(res).is_err() {
+                return;
+            }
+            ctx.request_repaint();
+        }
+    });
+    if let Err(e) = spawned {
+        eprintln!("axross-wifi-manager: no worker thread: {e}");
+    }
+    Worker { tx, rx }
+}
+
+/// The demo: the example profile of the core with its secrets.
+pub fn demo_profile() -> (Profile, Secrets) {
+    let mut p = Profile::from_toml(axross_wifi_core::fixtures::PROFILE).unwrap_or_else(|_| Profile::new("demo"));
+    p.name = "demo".into();
+    let mut s = axross_wifi_core::fixtures::secrets();
+    s.0.insert("lab-sae".into(), "lab sae password".into());
+    (p, s)
+}

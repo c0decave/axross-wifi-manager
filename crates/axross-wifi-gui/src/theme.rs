@@ -87,10 +87,6 @@ pub fn of(ui: &egui::Ui) -> &'static Palette {
     if ui.visuals().dark_mode { &DARK } else { &LIGHT }
 }
 
-pub fn of_ctx(ctx: &egui::Context) -> &'static Palette {
-    if ctx.global_style().visuals.dark_mode { &DARK } else { &LIGHT }
-}
-
 pub fn section() -> TextStyle {
     TextStyle::Name("section".into())
 }
