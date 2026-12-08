@@ -87,33 +87,45 @@ jobs:
             target/release/axross-wifi-manager
             target/release/axross-wifi-helper
 
-  # Real kernel radios: mac80211_hwsim on the runner.
+  # Real kernel radios: mac80211_hwsim on the runner, real hostapd,
+  # wpa_supplicant, dnsmasq, dhcpcd and nft (scripts/ci/).
   hwsim:
     needs: test
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Rust (rustup, stable)
         run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo build --locked -p axross-wifi-cli
-      - name: mac80211_hwsim with three radios
-        run: scripts/ci/hwsim-load.sh 3
-      - name: caps against the three radios (text, JSON, a recording)
+      - run: cargo build --locked -p axross-wifi-cli -p axross-wifi-helper
+      - name: The programs the helper runs, and the test tools
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hostapd wpasupplicant dnsmasq-base dhcpcd-base nftables iw openssl
+          hostapd -v 2>&1 | head -n 1; wpa_supplicant -v | head -n 1; dnsmasq --version | head -n 1; nft --version
+      - name: mac80211_hwsim with five radios
+        run: scripts/ci/hwsim-load.sh 5
+      - name: caps against the radios (text, JSON, a recording replayed)
         run: |
           ./target/debug/axross-wifi caps -v
           ./target/debug/axross-wifi caps --json > caps.json
           ./target/debug/axross-wifi caps --record hwsim-recording.json > /dev/null
-          python3 -I -c "import json,sys; d=json.load(open('caps.json')); n=len(d['phys']); print(n,'radios'); sys.exit(0 if n>=3 else 1)"
+          python3 -I -c "import json,sys; d=json.load(open('caps.json')); n=len(d['phys']); print(n,'radios'); sys.exit(0 if n>=5 else 1)"
           ./target/debug/axross-wifi caps --replay hwsim-recording.json > replayed.txt
           ./target/debug/axross-wifi caps > live.txt
-          diff -u live.txt replayed.txt | grep -v '^\(---\|+++\)' | grep '^[-+]' | grep -v 'device:\|driver\|virtual' || true
+          diff -u live.txt replayed.txt | grep '^[-+] ' | grep -v 'device:\|driver\|virtual' && exit 1 || true
+      - name: Other firewalls' forward policy (Docker's) let the scenarios' traffic through
+        run: sudo iptables -P FORWARD ACCEPT || true
+      - name: Scenarios (helper test entry; clients in namespaces)
+        run: scripts/ci/hwsim-scenarios.sh target/debug
+      - name: Through D-Bus and polkit as a user; takeover from NetworkManager
+        run: scripts/ci/hwsim-dbus.sh target/debug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: hwsim-caps
+          name: hwsim
           path: |
             caps.json
             hwsim-recording.json
