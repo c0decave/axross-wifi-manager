@@ -1,0 +1,53 @@
+{
+ "name": "pin-project-lite",
+ "versions": {
+  "0.2.19": {
+   "accepted_findings": [],
+   "archive": {
+    "build_scripts": {},
+    "files": 94,
+    "links": "",
+    "manifest": "a0bbe52eaf88c981ff025ad36b89af78d63a1035229f87bd049bcff5c99f9582",
+    "native": {},
+    "native_profiles": {},
+    "native_sources": {},
+    "proc_macro": false,
+    "sha256": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe",
+    "vcs": {
+     "git": {
+      "sha1": "84b4841c36fc562b54b8c4be8f31d741cf20dc83"
+     },
+     "path_in_vcs": ""
+    }
+   },
+   "crates_io": {
+    "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe",
+    "crate_size": 33860,
+    "created_at": "2026-12-02T16:29:14.589489Z",
+    "description": "A lightweight version of pin-project written with declarative macros.\n",
+    "license": "Apache-2.0 OR MIT",
+    "repository": "https://github.com/taiki-e/pin-project-lite",
+    "rust_version": "1.37",
+    "trustpub": {
+     "provider": "github",
+     "repository": "taiki-e/pin-project-lite",
+     "run_id": "46925828525",
+     "sha": "0b63b659bdb1f75a7615eaf8d6a7fa60a14eaaf1"
+    }
+   },
+   "name": "pin-project-lite",
+   "reviewed": {
+    "by": "claude",
+    "date": "2026-12-03",
+    "note": "Nothing flagged: no build-time code (build = false, no proc-macro, no binary); checksum = crates.io's index and API; published by trusted publishing (taiki-e/pin-project-lite, run 46925828525) on 2026-12-02. Diff from 0.2.17/0.2.18 read in full: macro_rules only - PinnedDrop now requires an empty project_replace, #[project(!Unpin)] takes only Unpin, a PinnedDrop impl must name the pinned type, a cfg'd PinnedDrop is checked against a handwritten Drop via a sealed marker (unsafe trait GeneratedDrop, no methods; DetectDrop/verify_drop are type-level only). No new unsafe operation, no fs/network/env access; dev-dependency rustversion -> build-context (not built for dependents). Dependents compile with it: the 10 built on Linux in the buddy workspace (clippy -D warnings, 457 tests), tokio 1.54.1 (wasm-only here) by a separate cargo check with all features; polling 3.11 (Windows-only) read: no PinnedDrop, project_replace or !Unpin. Exposure on 0.2.17 was nil (buddy review 8): async-lock alone uses both, in separate invocations."
+   },
+   "scans": {
+    "capa": {},
+    "keys": [],
+    "yara": []
+   },
+   "version": "0.2.19",
+   "young_release": "soundness fix: taiki-e/pin-project-lite#100 (project_replace and PinnedDrop accepted together); crates.io yanked every 0.2.7-0.2.18, 0.2.19 is the only clean 0.2 release; early exception decided by the user on 2026-12-02 (14 days would be 2026-12-16 16:29 UTC)"
+  }
+ }
+}

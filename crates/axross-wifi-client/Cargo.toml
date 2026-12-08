@@ -1,0 +1,16 @@
+[package]
+name = "axross-wifi-client"
+description = "axross-wifi-manager's client library: read capabilities locally, talk to the privileged helper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["wifi", "hostapd", "nl80211"]
+categories = ["network-programming"]
+
+[dependencies]
+axross-wifi-core.workspace = true
+axross-wifi-netlink.workspace = true
+serde_json.workspace = true

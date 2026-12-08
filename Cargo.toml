@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/axross-wifi-core",
+    "crates/axross-wifi-netlink",
+    "crates/axross-wifi-client",
+    "crates/axross-wifi-helper",
+    "crates/axross-wifi-cli",
+    "crates/axross-wifi-gui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.95"
+repository = "https://github.com/c0decave/axross-wifi-manager"
+authors = ["c0decave"]
+
+# Every dependency goes through the supply-chain gate (docs/DESIGN.md § 11,
+# security/supply-chain-cargo.toml): reviewed per version, at least 14 days
+# old, no git sources. Prefer crates already reviewed for the other axross
+# projects.
+[workspace.dependencies]
+axross-wifi-core = { path = "crates/axross-wifi-core", version = "0.1.0" }
+axross-wifi-netlink = { path = "crates/axross-wifi-netlink", version = "0.1.0" }
+axross-wifi-client = { path = "crates/axross-wifi-client", version = "0.1.0" }
+libc = "0.2.191"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

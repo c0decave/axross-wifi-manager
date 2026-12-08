@@ -1,0 +1,56 @@
+{
+ "name": "calloop",
+ "versions": {
+  "0.13.0": {
+   "accepted_findings": [
+    "yara|capability_process_spawn|src/loop_logic.rs|c9d26630c35a37be",
+    "yara|lolbas_net|.cirrus.yml|8b2811790c2a23a2"
+   ],
+   "archive": {
+    "build_scripts": {},
+    "files": 34,
+    "links": "",
+    "manifest": "dc46e93fa46067572edd5d0faf406dc18650e3b3358c1f1adf60e7bde3865780",
+    "native": {},
+    "native_profiles": {},
+    "native_sources": {},
+    "proc_macro": false,
+    "sha256": "b99da2f8558ca23c71f4fd15dc57c906239752dd27ff3c00a1d56b685b7cbfec",
+    "vcs": {
+     "git": {
+      "sha1": "72ab703e65681001aa69df798cf9fcd729b78a74"
+     },
+     "path_in_vcs": ""
+    }
+   },
+   "crates_io": {
+    "checksum": "b99da2f8558ca23c71f4fd15dc57c906239752dd27ff3c00a1d56b685b7cbfec",
+    "crate_size": 69698,
+    "created_at": "2024-03-01T02:42:00.830871Z",
+    "description": "A callback-based event loop",
+    "license": "MIT",
+    "published_by": "notgull",
+    "repository": "https://github.com/Smithay/calloop",
+    "rust_version": "1.63.0"
+   },
+   "name": "calloop",
+   "reviewed": {
+    "by": "claude",
+    "date": "2026-11-17",
+    "note": "Nothing flagged: no build-time code. No binary; checksum = crates.io's; published by notgull on 2024-03-01."
+   },
+   "scans": {
+    "capa": {},
+    "keys": [
+     "yara|capability_process_spawn|src/loop_logic.rs|c9d26630c35a37be",
+     "yara|lolbas_net|.cirrus.yml|8b2811790c2a23a2"
+    ],
+    "yara": [
+     "capability_network_lolbas:lolbas_net .cirrus.yml",
+     "capability_process_spawn:capability_process_spawn src/loop_logic.rs"
+    ]
+   },
+   "version": "0.13.0"
+  }
+ }
+}

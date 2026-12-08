@@ -1,0 +1,61 @@
+{
+ "name": "serde_json",
+ "versions": {
+  "1.0.157": {
+   "accepted_findings": [
+    "rs-fs-write|build.rs|dcc34fe1c9237941",
+    "rs-fs-write|build.rs|e7177cb0b715b94a",
+    "yara|capability_network_outbound|tests/test.rs|49557f9a85fa029b",
+    "yara|capability_process_spawn|tests/test.rs|49557f9a85fa029b"
+   ],
+   "archive": {
+    "build_scripts": {
+     "build.rs": "e87cf487b7637484c9740ff4c90be56e82dd72acadb10c8dd7d6b54e9f371c80"
+    },
+    "files": 91,
+    "links": "",
+    "manifest": "f013f715a324da9ac270c258d92ec1c875771092e8e4cc29be00a3b8c7eb9a02",
+    "native": {},
+    "native_profiles": {},
+    "native_sources": {},
+    "proc_macro": false,
+    "sha256": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+    "vcs": {
+     "git": {
+      "sha1": "fb0e0849a5f39efdf2847519d762fd130ec9f290"
+     },
+     "path_in_vcs": ""
+    }
+   },
+   "crates_io": {
+    "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+    "crate_size": 160492,
+    "created_at": "2026-12-07T03:08:15.108030Z",
+    "description": "A JSON serialization file format",
+    "license": "MIT OR Apache-2.0",
+    "published_by": "dtolnay",
+    "repository": "https://github.com/serde-rs/json",
+    "rust_version": "1.71"
+   },
+   "name": "serde_json",
+   "reviewed": {
+    "by": "claude",
+    "date": "2026-12-07",
+    "note": "Full diff 1.0.154->1.0.157 reviewed (lead, 2026-12-07): crate .cargo_vcs_info sha fb0e0849 = upstream 'Release 1.0.157' commit, 18 upstream commits, same file set. Changes: RawValue now validated on construction (from_borrowed/from_owned run ignore_raw_value + end, nested RawValue token refused: RUSTSEC-2026-0649/0650 fix), MapKey bool peek fix, Display buffer for Value (same utf8 safety argument as before), Number test API moved to trait, ignore_value dead code removed. build.rs now also writes private.rs/private_test.rs into OUT_DIR only (version-suffixed module re-export); no network, no process, no env beyond CARGO_* and OUT_DIR. Only dev-dep trybuild bumped. No binaries. Checksum = crates.io's; published by dtolnay."
+   },
+   "scans": {
+    "capa": {},
+    "keys": [
+     "yara|capability_network_outbound|tests/test.rs|49557f9a85fa029b",
+     "yara|capability_process_spawn|tests/test.rs|49557f9a85fa029b"
+    ],
+    "yara": [
+     "capability_network_outbound:capability_network_outbound tests/test.rs",
+     "capability_process_spawn:capability_process_spawn tests/test.rs"
+    ]
+   },
+   "version": "1.0.157",
+   "young_release": "Security fix for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (1.0.154 affected; 1.0.157 is the first fixed release); user approved adopting it after a full diff review (2026-12-07)."
+  }
+ }
+}

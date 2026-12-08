@@ -1,0 +1,20 @@
+[package]
+name = "axross-wifi-cli"
+description = "axross-wifi: the command line of axross-wifi-manager - several Wi-Fi networks at once on Linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["wifi", "hostapd", "access-point", "nftables", "cli"]
+categories = ["command-line-utilities", "network-programming"]
+
+[[bin]]
+name = "axross-wifi"
+path = "src/main.rs"
+
+[dependencies]
+axross-wifi-core.workspace = true
+axross-wifi-client.workspace = true
+serde_json.workspace = true

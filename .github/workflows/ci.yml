@@ -1,0 +1,120 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # Before anything is built (a build runs build scripts and proc macros):
+  # axross's supply-chain gate on Cargo.lock - every crate from crates.io
+  # with the checksum it publishes, not yanked, at least 14 days old, no
+  # RustSec / OSV advisory, no typo of a popular name, and its .crate the
+  # one reviewed in security/cargo_baseline/; then the same with GuardDog's
+  # and axross's YARA rules.
+  supply-chain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: axross's gate, its scanners' lock and their reviewed baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: c0decave/axross
+          # (pinned by commit: the gate as axross 0.15.180 has it, the same
+          # pin as axross-amp)
+          ref: cd0cac8032f6d612af390c344f8b998df086efb9
+          path: .axross
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /security/
+            /build/requirements-scan-tools.txt
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Downloads and crates.io's answers of earlier runs (by checksum)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: target/supply-chain-cache
+          key: supply-chain-${{ hashFiles('Cargo.lock') }}
+          restore-keys: supply-chain-
+      - name: Gate (crates.io, RustSec and OSV, age, names, content against the baseline)
+        run: python -I .axross/security/supply_chain_cargo.py --config security/supply-chain-cargo.toml check --require-osv --report supply-chain-report
+      - name: The scanners, checked by axross's PyPI gate, then installed by hash
+        run: |
+          python -I .axross/security/supply_chain_gate.py --config security/scan-tools-gate.toml check --reduced-locks "$RUNNER_TEMP/reduced"
+          python -m venv "$RUNNER_TEMP/scan-venv"
+          "$RUNNER_TEMP/scan-venv/bin/pip" install -q --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/reduced/requirements-scan-tools.txt"
+          python -I .axross/security/supply_chain_gate.py --config security/scan-tools-gate.toml verify-env --python "$RUNNER_TEMP/scan-venv/bin/python" --lock .axross/build/requirements-scan-tools.txt
+      - name: Gate with the scanners (YARA over every member)
+        run: python -I .axross/security/supply_chain_cargo.py --config security/supply-chain-cargo.toml check --require-osv --scan-python "$RUNNER_TEMP/scan-venv/bin/python" --report supply-chain-report
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: supply-chain-report
+          path: supply-chain-report
+          if-no-files-found: ignore
+
+  test:
+    needs: supply-chain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust (rustup, stable, with clippy and rustfmt)
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - name: Generated nl80211 constants match the kernel header (Linux v6.12)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nl80211.h" "https://raw.githubusercontent.com/torvalds/linux/v6.12/include/uapi/linux/nl80211.h"
+          python3 -I scripts/gen_nl80211_consts.py "$RUNNER_TEMP/nl80211.h" --check
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked --no-fail-fast
+      - run: cargo build --workspace --release --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: axross-wifi-linux-x86_64
+          path: |
+            target/release/axross-wifi
+            target/release/axross-wifi-manager
+            target/release/axross-wifi-helper
+
+  # Real kernel radios: mac80211_hwsim on the runner.
+  hwsim:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust (rustup, stable)
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --locked -p axross-wifi-cli
+      - name: mac80211_hwsim with three radios
+        run: scripts/ci/hwsim-load.sh 3
+      - name: caps against the three radios (text, JSON, a recording)
+        run: |
+          ./target/debug/axross-wifi caps -v
+          ./target/debug/axross-wifi caps --json > caps.json
+          ./target/debug/axross-wifi caps --record hwsim-recording.json > /dev/null
+          python3 -I -c "import json,sys; d=json.load(open('caps.json')); n=len(d['phys']); print(n,'radios'); sys.exit(0 if n>=3 else 1)"
+          ./target/debug/axross-wifi caps --replay hwsim-recording.json > replayed.txt
+          ./target/debug/axross-wifi caps > live.txt
+          diff -u live.txt replayed.txt | grep -v '^\(---\|+++\)' | grep '^[-+]' | grep -v 'device:\|driver\|virtual' || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: hwsim-caps
+          path: |
+            caps.json
+            hwsim-recording.json
+          if-no-files-found: ignore

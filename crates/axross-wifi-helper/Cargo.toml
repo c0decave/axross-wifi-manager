@@ -1,0 +1,17 @@
+[package]
+name = "axross-wifi-helper"
+description = "axross-wifi-manager's privileged helper: a small D-Bus service that runs an allowlisted set of actions after polkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["wifi", "hostapd", "polkit", "dbus"]
+categories = ["network-programming", "os::linux-apis"]
+
+[[bin]]
+name = "axross-wifi-helper"
+path = "src/main.rs"
+
+[dependencies]

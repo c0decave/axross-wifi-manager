@@ -1,0 +1,14 @@
+[package]
+name = "axross-wifi-core"
+description = "axross-wifi-manager's model: Wi-Fi capabilities, profiles, validation, config and firewall generation (no I/O)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["wifi", "hostapd", "nl80211", "nftables", "networking"]
+categories = ["network-programming"]
+
+[dependencies]
+serde.workspace = true

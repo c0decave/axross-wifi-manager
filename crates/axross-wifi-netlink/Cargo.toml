@@ -1,0 +1,17 @@
+[package]
+name = "axross-wifi-netlink"
+description = "axross-wifi-manager's netlink layer: nl80211 capabilities and interfaces, rtnetlink, sysfs device facts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["wifi", "nl80211", "netlink", "rtnetlink"]
+categories = ["network-programming", "os::linux-apis"]
+
+[dependencies]
+axross-wifi-core.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
