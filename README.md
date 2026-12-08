@@ -37,7 +37,7 @@ axross-wifi up lab                           # asks polkit; the whole change is 
 axross-wifi down
 ```
 
-More: **[the full README](docs/README-full.md)**, the [design](docs/DESIGN.md), the [open questions](docs/QUESTIONS.md).
+More: **[the full README](docs/README-full.md)**, the [design](docs/DESIGN.md), the [decisions](docs/QUESTIONS.md).
 
 ## Licence
 

@@ -1,31 +1,30 @@
-# Open questions
+# Questions and decisions
 
-Each has a safe default that is built now; a decision changes only that part.
+Each question had a safe default built first. The owner answered all nine on 2026-12-08; this is what was decided and what is built now.
 
 - **Q1. Where do secrets live on your side?**
-  - Built: `~/.config/axross-wifi/secrets.toml`, mode 0600, separate from the profiles (which can be shared).
-  - Alternative: the desktop's Secret Service (GNOME Keyring, KWallet) over D-Bus. It is encrypted at rest but needs a running keyring, and autostart still keeps a root-only copy.
+  - Decided: in the **desktop's keyring** through the Secret Service API, spoken directly over D-Bus with zbus (no new crate); fallback `~/.config/axross-wifi/secrets.toml` (0600) when there is no keyring.
+  - Built: `AXW_SECRETS=keyring|file` chooses explicitly; `secret set/list/rm` and the GUI's "Store" use the keyring when one runs. Autostart still keeps a root-only copy in `/var/lib/axross-wifi`. CI tests it with gnome-keyring. (DESIGN § 8.1)
 - **Q2. iwd on a card you select.**
-  - iwd has no runtime way to release a card. Built: we refuse and show the fix (an `iwd.service` drop-in with `-P phyN`, then restart iwd).
-  - Should the helper write that drop-in and restart iwd itself, after a confirmation? Restarting iwd drops its other connections for a moment.
+  - Decided: the helper may write the `iwd.service` drop-in and restart iwd itself, **asking first**, and undo it on handback or revert.
+  - Built: `release_from_iwd = true` on the radio (`--release-from-iwd`); `up` in the CLI and the GUI ask for it when iwd holds a selected card. The drop-in lives in `/run/systemd/system/iwd.service.d/`, repeats iwd's own `ExecStart=` with `-P <phys>`, and is removed (iwd restarted again) on stop, revert and crash cleanup. (DESIGN § 3.6)
 - **Q3. Taking the uplink card.**
-  - Built: a card that carries the host's default route is never taken over unless you select it after a warning.
-  - Keep that, or forbid it entirely?
+  - Decided: possible with an explicit flag and a clear warning; a card that carries the current session is refused unless forced.
+  - Built: `allow_uplink_takeover` (`--allow-uplink`) and `force_session_takeover` (`--force-session`), GUI switches with a warning line; the session card is found from the established TCP connections; such a plan is applied only with keep-or-revert, and a revert hands the card back. (DESIGN § 3.6, § 5.4)
 - **Q4. Captive portal for guest networks.**
-  - Not built (out of the stated scope).
-  - Wanted later, for example a local "accept the rules" page before internet access?
+  - Decided: not wanted. Not built.
 - **Q5. IPv6 to the internet without a delegated prefix.**
-  - Built: ULA inside, IPv6 internet only with an explicit NAT66 switch in the profile (`nat66`, off by default).
-  - Is NAT66 acceptable to offer at all?
+  - Decided: NAT66 is offered, off by default.
+  - Built: `nat66 = true` in the profile's settings (GUI: Firewall tab). Without it, RAs of a zone without IPv6 way out say "no default router".
 - **Q6. WEP.**
-  - Built: offered after a warning, only when the radio has a WEP cipher. It also needs a hostapd built with `CONFIG_WEP`, which upstream disables by default since 2.10.
-  - Keep it, or drop WEP?
-- **Q7. Bridging a network into an existing LAN** (L2, instead of our routed subnets).
-  - Not built: every network is its own routed subnet.
-  - Wanted?
-- **Q8. dnsmasq's user.**
-  - Built: dnsmasq drops to its own user as packaged (Debian/Ubuntu: `dnsmasq`) after opening its files.
-  - Keep that, or run it as root for simplicity? Root is less safe.
+  - Decided: keep it behind the warning.
+  - Built: only with `accept_broken_wep = true` (`--accept-broken-wep`, GUI "I know WEP is broken"), only when the radio has a WEP cipher and hostapd has `CONFIG_WEP`.
+- **Q7. Bridging a network into an existing LAN.**
+  - Decided: wanted, fitted into zones and the firewall, revertible.
+  - Built: `bridge = "br0"` or an unaddressed wired port (`--bridge`, GUI "Bridge into LAN"): AP via hostapd `bridge=`, client bridge in 4-address mode; no own subnet or DHCP; the network sits in an uplink zone; isolation through an nft `bridge` table; `br_netfilter` warning; bridges and ports in the journal and undone on stop and revert. CI scenario `bridge_into_lan`. (DESIGN § 4.1)
+- **Q8. dnsmasq.**
+  - Decided: the host's dnsmasq, never bundled; detect it and name the missing package clearly; keep its privilege drop.
+  - Built: every program the plan needs is looked up; a missing one is a plan error naming the package (Debian/Ubuntu and Fedora/Arch names). dnsmasq still drops to its own user.
 - **Q9. Screenshots in the README.**
-  - Rendering needs a GPU stack (wgpu + Mesa) that is not in this sandbox.
-  - Should CI render them (egui_kittest on lavapipe, as axross-files-matrix does) for the first release?
+  - Decided: rendered in CI and committed.
+  - Built: a software rasterizer in the GUI's tests draws egui's triangles into PNGs (`docs/screenshots/`, no GPU); CI renders them as an artifact and fails when the committed ones are stale.

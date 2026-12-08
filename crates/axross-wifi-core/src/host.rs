@@ -246,6 +246,7 @@ pub fn package_hint(program: &str) -> &'static str {
         "dnsmasq" => "dnsmasq-base (Debian/Ubuntu) or dnsmasq (Fedora/Arch)",
         "dhcpcd" => "dhcpcd-base (Debian/Ubuntu) or dhcpcd (Fedora/Arch)",
         "nft" => "nftables",
+        "iw" => "iw",
         "udevadm" => "udev (systemd)",
         _ => "its package",
     }

@@ -9,7 +9,9 @@ axross-wifi-manager brings up **several Wi-Fi networks at once** on Linux:
 
 It checks what each USB stick or PCIe card supports. It plans addresses, DHCP and DNS, suggests and sets routes, and sets nftables rules for "what goes where". There is a GUI (egui, with a canvas to build the setup) and a CLI that can do everything the GUI does.
 
-**Status:** everything described here is built. It is tested by unit tests and against simulated radios (mac80211_hwsim scenarios in CI). **It has not been run on real sticks yet.** Reviews come before the first release.
+**Status:** everything described here is built. It is tested by unit tests and against simulated radios (mac80211_hwsim scenarios in CI). **It has not been run on real sticks yet.** Three independent reviews come before the first release; the first one's findings are fixed.
+
+![The canvas](screenshots/canvas.png)
 
 Contents:
 
@@ -18,6 +20,7 @@ Contents:
 - [Radios](#radios-axross-wifi-caps)
 - [Profiles](#profiles)
 - [Networks and security](#networks-and-security)
+- [Bridging into your LAN](#bridging-into-your-lan)
 - [Zones and policies](#zones-and-policies-what-goes-where)
 - [Running a profile](#running-a-profile)
 - [Routes and suggestions](#routes-and-suggestions)
@@ -38,15 +41,16 @@ There are three parts:
   - create and delete `axw*` interfaces;
   - start hostapd, wpa_supplicant, dnsmasq and dhcpcd;
   - set addresses, routes (protocol 213) and forwarding;
-  - write the nftables table `inet axross_wifi`;
-  - take cards from NetworkManager or systemd-networkd and give them back.
+  - make bridges `axwbr*` when you bridge a network into a wired port;
+  - write the nftables tables `inet axross_wifi` (and `bridge axross_wifi` for isolated bridged networks);
+  - take cards from NetworkManager, systemd-networkd or (with your permission) iwd and give them back.
 - Your profile goes to the helper as text. The helper checks it again and builds the same plan you saw.
 
 The details are in [DESIGN.md](DESIGN.md).
 
 ## Install
 
-You need these from your distribution: `hostapd`, `wpa_supplicant`, `dnsmasq` (or `dnsmasq-base`), `dhcpcd` (`dhcpcd-base` on Debian/Ubuntu), `nftables`, systemd, polkit and D-Bus.
+You need these from your distribution: `hostapd`, `wpa_supplicant` (`wpasupplicant` on Debian/Ubuntu), `dnsmasq` (`dnsmasq-base` on Debian/Ubuntu), `dhcpcd` (`dhcpcd-base` on Debian/Ubuntu), `nftables`, `iw`, systemd, polkit and D-Bus. Nothing of these is bundled: the helper uses your distribution's programs (dnsmasq keeps its own privilege drop to its user). When one is missing, `profile check` and `up` say which package to install.
 
 From source (Rust 1.95 or newer):
 
@@ -71,7 +75,7 @@ For each radio (wiphy) this shows what the kernel reports through nl80211. Readi
 
 - **The device:** driver, bus, USB or PCI ids, and the strings a USB stick reports about itself.
 - **Interface types:** AP, managed (station), mesh point, IBSS, monitor …. Software types (monitor, AP/VLAN) need no slot.
-- **Interface combinations:** how many APs, stations and meshes can run at once, on how many different channels, and whether radar detection works beside them. This is the limit for several SSIDs on one card.
+- **Interface combinations:** how many APs, stations and meshes can run at once, on how many different channels, and whether radar detection works beside them. This is the limit for several SSIDs on one card. On a multi-radio card (Linux 6.12 and later, e.g. some Wi-Fi 7 cards) each physical radio's own limits are shown and checked too.
 - **Bands and channels:** 2.4/5/6/60 GHz; disabled, no-IR (no AP allowed here) and radar channels; maximum power; HT/VHT/HE/EHT.
 - **Cipher suites, feature flags, extended features, the regulatory domain.**
 - **A verdict for each role and security mode:** yes, "likely" with the reason, or no with the reason.
@@ -88,7 +92,7 @@ axross-wifi caps --replay F      # read a recording instead of the kernel
 axross-wifi caps --replay fixtures/hwsim-3radios.json   # an example
 ```
 
-A recording holds your radios' MAC addresses and the SSIDs of running interfaces. Look at it before you share it.
+A recording holds your radios' MAC addresses and the SSIDs of running interfaces (it is written 0600). Look at it before you share it.
 
 ## Profiles
 
@@ -96,7 +100,7 @@ A profile describes radios, networks, zones and policies:
 
 - it lives in `~/.config/axross-wifi/profiles/NAME.toml`, mode 0600;
 - it holds **no secrets**, only their names;
-- the secrets are in `~/.config/axross-wifi/secrets.toml` (0600).
+- the secrets are in your **desktop's keyring** (GNOME Keyring, KWallet, KeePassXC: anything that offers the Secret Service), as items "axross-wifi: NAME". Without a keyring (a server, a plain console) they go to `~/.config/axross-wifi/secrets.toml` (0600). `AXW_SECRETS=file` or `AXW_SECRETS=keyring` chooses explicitly.
 
 The commands:
 
@@ -108,7 +112,7 @@ axross-wifi zone add lab guest
 axross-wifi zone add lab wan --uplink --if eth0
 axross-wifi net add lab guest --role ap --radio r1 --ssid "Guest" --zone guest \
     --security wpa2-wpa3 --secret guest-psk --isolate
-axross-wifi secret set guest-psk                         # asked without echo; or from stdin
+axross-wifi secret set guest-psk                         # asked without echo; or from stdin (read whole)
 axross-wifi policy add lab guest wan internet
 axross-wifi profile check lab                            # validate against the radios
 axross-wifi profile plan lab --configs                   # everything that would be done (secrets redacted)
@@ -180,6 +184,7 @@ Passphrases:
 
 - WPA2: 8-63 printable ASCII characters.
 - SAE: 8-128 characters, without `|` (hostapd reads `|` as the start of an option).
+- EAP passwords: 8-128 characters; private-key passwords 4-128.
 
 These limits are checked before anything runs. SSIDs can hold any bytes: they are written to hostapd and wpa_supplicant as hex.
 
@@ -203,6 +208,33 @@ axross-wifi secret set alice-pw
 
 For a RADIUS server, write `radius = { address = "10.0.0.2", secret = "radius-secret" }` instead of the users and certificates.
 
+**Enterprise as a station** (an uplink into an 802.1X network): give the CA and the server's name, so that only that server is accepted. Without `server_domain` any certificate of that CA passes, and an evil twin with a certificate from a public CA could collect your password; the plan warns.
+
+```toml
+[network.security.eap]
+method = "peap"
+identity = "alice"
+secret = "alice-pw"
+ca_cert = "corp-ca"
+server_domain = "radius.example.org"     # or: axross-wifi net set NAME ID --server-domain radius.example.org
+```
+
+## Bridging into your LAN
+
+Instead of a subnet of its own, a network can join your **wired LAN**: its clients then get addresses from the LAN's router, like any wired device.
+
+```sh
+axross-wifi zone add lab lan --uplink --if br0
+axross-wifi net add lab home --role ap --radio r1 --ssid Home --zone lan --security wpa3 --secret home-sae --bridge br0
+```
+
+- `--bridge br0`: into a bridge that exists already.
+- `--bridge eth1`: into a wired port **without addresses**; the helper makes a bridge `axwbr0` around it and takes it apart on stop. A port that has addresses (or carries your SSH session) is refused: make a bridge with it yourself and name the bridge.
+- A bridged network goes into an **uplink zone** (it is part of that LAN). There is no DHCP of ours and no zone policy: its traffic is switched, not routed.
+- `--isolate` keeps its clients apart from each other and from our other ports in the same bridge (an nftables `bridge` table).
+- A **station** can be bridged too (a client bridge, 4-address mode), but only into an access point that accepts 4-address frames (WDS); most home routers do not.
+- If the `br_netfilter` module is loaded, other firewalls' rules also see bridged traffic; the plan warns.
+
 ## Zones and policies: what goes where
 
 Every network is in a zone. An **uplink** zone holds the ways out: system interfaces (`eth0`) and the profile's stations.
@@ -224,7 +256,9 @@ The firewall is one nftables table, `inet axross_wifi`:
 
 - it is replaced atomically and removed atomically;
 - its chains accept by default and drop only traffic that enters or leaves one of our interfaces without a policy, so Docker, VMs and your own rules are untouched;
-- `axross-wifi fw show NAME` prints it.
+- DHCP and DNS are answered only on each network's own router address;
+- **forwarding** is switched on only where needed: IPv4 per interface; where it was off on one of your interfaces before, a guard rule lets that interface forward only to and from our networks, so it does not become a router between your other networks. IPv6 forwarding has only a global switch; when it was off, a guard rule does the same for IPv6, and your interfaces keep their router advertisements (`accept_ra = 2`). Everything goes back on stop;
+- `axross-wifi fw show NAME` prints the ruleset for a profile, `axross-wifi fw show` the one that runs.
 
 If **another firewall** drops forwarded traffic (firewalld, ufw, Docker's FORWARD policy), our accept cannot override it. The plan says so and names the chain.
 
@@ -238,18 +272,20 @@ axross-wifi net down lab guest    # one network off; the rest keeps running
 axross-wifi down            # everything off, cards handed back
 ```
 
-**Keep or revert.** When the firewall or routing changes, `up` asks:
+**Keep or revert.** When anything changes, `up` asks:
 
-> Keep the firewall and routing changes? They are reverted in 30 s otherwise [y/N]
+> Keep these changes? Everything goes back to the last confirmed state in 30 s otherwise [y/N]
 
-Without an answer the helper puts the old firewall and routes back, so a remote session cannot lock you out. You can also answer later with `axross-wifi confirm ID`. Answer at once with `--yes`. Scripts may skip the timer with `--no-confirm`.
+"No" reverts at once; no answer reverts when the time is up. **Revert means the whole change**: networks, programs, cards taken from the system, sysctls, routes and the firewall go back exactly to the last state you kept, or, if you never kept one, everything is taken down and every card handed back. A second `up` while one is pending keeps the same way back. You can also answer later with `axross-wifi confirm ID` or `axross-wifi revert ID`; the GUI has **Keep** and **Revert now**. Answer at once with `--yes`. Scripts may skip the timer with `--no-confirm`. The time is the profile's `confirm_seconds` (default 30).
+
+**Your own connection.** A card that carries a connection from another machine right now (your SSH session) is never taken unless the radio says `force_session_takeover = true` (`radio add … --force-session`), and even then only with the keep-or-revert question: if taking it cuts your session and you cannot answer, the card is handed back when the time is up and you can log in again. The same holds for the card of the host's internet connection (`allow_uplink_takeover`, `--allow-uplink`).
 
 The helper only changes what differs from what runs. One network can go up or down without the others noticing, unless they share a radio: that radio's hostapd restarts.
 
 If the helper crashes or is killed, it cleans up on its next start from its journal (`/run/axross-wifi/state.json`):
 
-- the programs are stopped;
-- our interfaces, routes, rules and table are removed;
+- the programs are stopped (only if pid, program and start time still match: never another program that got the same pid);
+- our interfaces, bridges, routes, rules and tables are removed;
 - the forwarding sysctls are restored;
 - the cards are handed back.
 
@@ -269,7 +305,9 @@ Each suggestion explains itself and says which profile change it makes. The sugg
 - **IPv6**: the networks get unique local addresses. To the internet they use IPv4, or NAT66 if you switch it on (`nat66 = true`).
 - **Another firewall in the way.**
 
-IPv4 subnets come from `10.42.0.0/16` (configurable). Each network gets a /24 that does not overlap anything the host uses. The router is `.1` and DHCP hands out `.100`-`.199`. A Wi-Fi uplink's DHCP client never takes over the host's default route unless you set `default_route = true`.
+IPv4 subnets come from `10.42.0.0/16` (configurable, private address space only). Each network gets a /24 that does not overlap anything the host uses. The router is `.1` and DHCP hands out `.100`-`.199`. A Wi-Fi uplink's DHCP client never takes over the host's default route unless you set `default_route = true`, and it **ignores routes pushed by the upstream network** (DHCP options 121/249, the TunnelVision attack, CVE-2024-3661) and IPv6 router advertisements there: an untrusted hotspot cannot steer the host's other traffic, VPN included.
+
+When a zone has no IPv6 way out, its router advertisements say "no default router", so clients keep using IPv4 for the internet.
 
 ## Channel survey
 
@@ -278,7 +316,9 @@ axross-wifi scan phy1
 axross-wifi scan phy1 --show-networks
 ```
 
-The survey lists per channel the number of networks seen, the strongest signal, the busy time and the noise floor, and recommends the least busy usable channel per band. `--show-networks` also lists the SSIDs seen, on screen only.
+The survey lists per channel the number of networks seen, the strongest signal, the busy time and the noise floor, and recommends the least busy usable channel per band. `--show-networks` also lists the SSIDs seen, on screen only: the result goes only to you, once, and is never in the helper's status or log.
+
+A scan needs an interface of that radio that is up; the helper makes a temporary one only on a radio your running profile owns, never on a card of the system. Each user may scan one radio at a time, at most every 10 seconds; scans never delay an apply or a confirmation.
 
 **No monitor interface is made and no frames are captured.** Channel planning does not need it.
 
@@ -308,14 +348,19 @@ The look is the Hallmark "Console" theme of the axross apps: graphite (dark) or 
   - a zone's port to another zone or an uplink, which makes a policy.
 
   Click a policy to change or remove it. Delete removes the selected node. Drag the background or scroll to pan, and Ctrl+scroll to zoom. Nodes with problems are outlined red, with the reasons on hover.
-- **Networks:** the list, and an editor for the selected network. You can store its passphrase here.
+- **Networks:** the list, and an editor for the selected network (also "Bridge into LAN"). You can store its passphrase here (into your keyring).
 - **Firewall:** the zone matrix (from × to), host access, NAT66, and the generated ruleset.
-- **Radios:** the profile's radio settings, "use this card", the survey and the capability cards.
+- **Radios:** the profile's radio settings (with the two takeover switches, each with its warning), "use this card", the survey and the capability cards.
 - **Log:** the units and the helper's log.
 
 Below every tab, the findings update live with each change.
 
-When the firewall or routing changed, a dialog asks **"Keep these changes?"** and counts down.
+When a change is pending, a dialog asks **"Keep these changes?"** with **Keep** and **Revert now**, and counts down with the helper's clock (also for a change made from the CLI). If iwd holds a card, a button asks your permission to restart iwd without it.
+
+| | |
+|---|---|
+| ![Networks](screenshots/networks.png) | ![Firewall](screenshots/firewall.png) |
+| ![Radios](screenshots/radios.png) | |
 
 ## Other network managers
 
@@ -323,14 +368,14 @@ When the firewall or routing changed, a dialog asks **"Keep these changes?"** an
 |---|---|
 | NetworkManager | released for the runtime (`SetManaged`), managed again on stop |
 | systemd-networkd | a runtime `Unmanaged=yes` file, removed on stop |
-| iwd | **refused**: iwd cannot release a card while it runs. Add `-P phyN` to iwd's command line (an `iwd.service` drop-in) and restart iwd |
+| iwd | iwd cannot release a card while it runs. **With your permission** (`up` asks; or `release_from_iwd = true`, `radio add … --release-from-iwd`) the helper writes a runtime drop-in for `iwd.service` that adds `-P phyN` to iwd's own command line and restarts iwd (its other connections drop for a moment); on stop or revert the drop-in is removed and iwd restarted again. Without permission: refused |
 | a wpa_supplicant or dhcpcd of its own | refused, with the process named |
 
 **The interfaces we create** (`axw*`) are kept away from NetworkManager and networkd by a runtime udev rule.
 
 **A system dhcpcd** in manager mode would also act on them. The plan warns; add `denyinterfaces axw*` to `/etc/dhcpcd.conf`.
 
-**The card carrying your internet stays yours:** it is refused unless the profile says `allow_uplink_takeover = true`.
+**The card carrying your internet stays yours:** it is refused unless the radio says `allow_uplink_takeover = true` (`--allow-uplink`, with a warning). **The card carrying your SSH session** is refused unless `force_session_takeover = true` (`--force-session`), and then only with keep-or-revert (see [Running a profile](#running-a-profile)).
 
 ## Privacy and security
 
@@ -348,6 +393,8 @@ When the firewall or routing changed, a dialog asks **"Keep these changes?"** an
 ## Troubleshooting
 
 - **"iwd manages wlan1":** see [Other network managers](#other-network-managers).
+- **"dnsmasq is not installed (package dnsmasq-base …)":** install the package named; nothing is bundled.
+- **"wlan1 carries a connection from another machine right now":** that is probably your SSH session. Use another card, or see `--force-session`.
 - **"channel 36 does not allow an AP here (no-IR …)":** set the radio's `country`. The world domain allows no AP on 5 GHz.
 - **"… cannot run these interfaces together":** the card's interface combination does not allow it. `axross-wifi caps` shows the limits.
 - **Clients connect but get nowhere:** check `axross-wifi profile check NAME` for a foreign firewall warning, and `axross-wifi routes suggest NAME`.
@@ -365,8 +412,9 @@ CI also runs these:
 
 - the supply-chain gate (`security/`);
 - the mac80211_hwsim scenarios (`scripts/ci/hwsim-scenarios.sh`): real hostapd, wpa_supplicant, dnsmasq, dhcpcd and nft, with clients in network namespaces;
-- the D-Bus and polkit path as a user (`scripts/ci/hwsim-dbus.sh`).
+- the D-Bus and polkit path as a user (`scripts/ci/hwsim-dbus.sh`), with dhcpcd inside the real systemd unit and secrets in a keyring;
+- the README screenshots, drawn without a GPU and compared with the committed ones (`AXW_SCREENSHOTS=docs/screenshots cargo test -p axross-wifi-gui screenshots -- --ignored` renders them again).
 
 To regenerate the nl80211 constants from a kernel header, run `python3 -I scripts/gen_nl80211_consts.py PATH/nl80211.h`.
 
-Architecture: [DESIGN.md](DESIGN.md). Open questions: [QUESTIONS.md](QUESTIONS.md).
+Architecture: [DESIGN.md](DESIGN.md). Decisions: [QUESTIONS.md](QUESTIONS.md).

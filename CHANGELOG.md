@@ -10,7 +10,7 @@ axross-wifi-manager brings up and manages several Wi-Fi networks at once on Linu
   - ciphers, features, the regulatory domain, device facts from sysfs;
   - a verdict for every role and security mode;
   - `axross-wifi caps` with `--json`, `-v`, `--phy`, `--record` and `--replay`.
-- **Profiles (TOML)** with radios, networks, zones and policies. Secrets are kept by name in a separate 0600 file. A random ULA prefix is set on the first save.
+- **Profiles (TOML)** with radios, networks, zones and policies. Secrets are kept by name, in the desktop's keyring (Secret Service) or else a separate 0600 file. A random ULA prefix is set on the first save.
 - **Validation** against the radios: the kernel's interface-combination rule, channels and widths, DFS opt-in, the security each card can do, subnet clashes, the secret rules.
 - **Networks:**
   - access points, several per radio (hostapd multi-BSS);
@@ -28,17 +28,22 @@ axross-wifi-manager brings up and manages several Wi-Fi networks at once on Linu
 - **The privileged helper**, a D-Bus service with polkit and an allowlist:
   - it changes only what differs (reconcile);
   - it supervises the programs with restarts;
-  - it reverts firewall and routing changes not confirmed in time;
+  - keep-or-revert: a change not kept in time (or reverted on request) goes back exactly to the last confirmed state, the whole change, cards included;
   - it keeps a journal and cleans up after a crash;
-  - it takes cards from NetworkManager and systemd-networkd and hands them back;
-  - it refuses iwd-managed cards and the uplink card;
+  - it takes cards from NetworkManager and systemd-networkd and hands them back; from iwd only with your permission (a runtime drop-in, undone on stop);
+  - it refuses the uplink card and the card that carries your SSH session unless you allow it explicitly, and then only with keep-or-revert;
+  - scans run apart from changes, rate-limited per user, results only to the asker;
   - it has autostart.
+- **Bridging into a wired LAN** (an existing bridge or an unaddressed port), AP and client bridge, with isolation in an nft bridge table.
+- **A hardened DHCP client for Wi-Fi uplinks:** routes pushed by the upstream (options 121/249, TunnelVision, CVE-2024-3661) and its IPv6 RAs are ignored; the gateway goes into the uplink's own routing table.
+- **Forwarding guards:** forwarding is switched on only where needed, and an interface that was not a router before forwards only to and from our networks (IPv4 and IPv6, with `accept_ra = 2`).
+- **Multi-radio cards** (Linux 6.12 `WIPHY_RADIOS`): each radio's own combinations are read and checked.
 - **The CLI** with every action of the GUI.
-- **The GUI** (Hallmark Console look): a canvas built with wires between ports, a networks editor, a firewall matrix, radios with the survey, the log, and a keep-or-revert dialog. `--demo` mode.
+- **The GUI** (Hallmark Console look): a canvas built with wires between ports, a networks editor, a firewall matrix, radios with the survey, the log, and a keep-or-revert dialog with "Revert now". `--demo` mode. Helper calls never block the window (time limits on every call). README screenshots rendered without a GPU in CI.
 - **Tests:**
   - unit tests;
   - a recorded mac80211_hwsim fixture;
   - the executor against a fake machine;
   - headless GUI frames;
   - CLI end to end;
-  - CI scenarios on mac80211_hwsim with real hostapd, wpa_supplicant, dnsmasq, dhcpcd and nft, and through D-Bus and polkit.
+  - CI scenarios on mac80211_hwsim with real hostapd, wpa_supplicant, dnsmasq, dhcpcd and nft, and through D-Bus and polkit (with dhcpcd in the real systemd unit and a keyring).
