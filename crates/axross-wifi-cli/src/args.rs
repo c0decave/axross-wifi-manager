@@ -52,7 +52,13 @@ Profiles (files in ~/.config/axross-wifi)
           [--secret SECRETNAME] [--hidden] [--isolate] [--subnet auto|none|CIDR]
           [--ipv6 off|slaac|slaac-dhcp|dhcp] [--dhcp dnsmasq|networkd|none]
           [--client dhcpcd|networkd|static|none] [--default-route]
-          [--accept-broken-wep]
+          [--accept-broken-wep] [--bridge BR|IF | --no-bridge]
+          [--server-domain DOMAIN]
+                          --bridge: into a wired LAN (an existing bridge such
+                          as br0, or an unaddressed port such as eth1): no own
+                          subnet or DHCP; the network goes in an uplink zone;
+                          --server-domain: an EAP station accepts only this
+                          server name (domain_suffix_match)
   net set NAME ID [the same options]
   net rm NAME ID
   net up|down NAME ID      enable/disable a network (applied if NAME runs)
@@ -66,10 +72,12 @@ Profiles (files in ~/.config/axross-wifi)
 
 Running (through the helper, after polkit)
   up NAME [--yes] [--no-confirm] [--timeout S]
-                          bring the profile up; firewall and routing changes
-                          are reverted unless confirmed (--yes confirms at once)
+                          bring the profile up; the whole change is reverted
+                          (to the last kept state) unless you keep it in time
+                          (--yes keeps it at once)
   down                    tear everything down, hand the cards back
   confirm ID              keep a pending change
+  revert ID               revert a pending change now (to the last kept state)
   status [--json]
   log [--follow]
   autostart enable NAME | disable | status
@@ -143,6 +151,7 @@ pub fn run(argv: &[String]) -> Result<ExitCode, String> {
             down()
         }
         "confirm" => confirm(&mut a),
+        "revert" => revert(&mut a),
         "status" => status(&mut a),
         "log" => log(&mut a),
         "autostart" => autostart(&mut a),
@@ -583,6 +592,20 @@ fn net_options(a: &mut Args, n: &mut Network) -> Result<(), String> {
                 }
             }
             "--default-route" => n.default_route = true,
+            "--bridge" => n.bridge = Some(a.value(&o)?),
+            "--no-bridge" => n.bridge = None,
+            "--server-domain" => {
+                let d = a.value(&o)?;
+                match n.security.eap.as_mut() {
+                    Some(e) => e.server_domain = Some(d),
+                    None => {
+                        return Err(
+                            "--server-domain: this network has no EAP settings yet (security.eap in the profile file)"
+                                .into(),
+                        );
+                    }
+                }
+            }
             "--no-dns" => n.dns = false,
             other => return Err(format!("unknown option {other:?}")),
         }
@@ -923,6 +946,15 @@ fn confirm(a: &mut Args) -> Result<ExitCode, String> {
     let h = helper()?;
     finish(&h.wait(h.confirm(&id)?, Duration::from_secs(30))?)?;
     out("kept\n");
+    Ok(ExitCode::SUCCESS)
+}
+
+fn revert(a: &mut Args) -> Result<ExitCode, String> {
+    let id = a.positional("ID")?;
+    no_more(a)?;
+    let h = helper()?;
+    finish(&h.wait(h.revert(&id)?, Duration::from_secs(120))?)?;
+    out("reverted\n");
     Ok(ExitCode::SUCCESS)
 }
 

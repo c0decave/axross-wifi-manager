@@ -174,3 +174,34 @@ fn takeover_flags_are_explicit_and_warned() {
     assert_eq!(c, 2, "an unknown option is a usage error");
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// A network bridged into a wired LAN: no subnet of its own in the plan.
+#[test]
+fn a_bridged_network_from_the_command_line() {
+    let home = std::env::temp_dir().join(format!("axw-cli-br-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let ok = |args: &[&str]| {
+        let (c, o, e) = run(&home, args, None);
+        assert_eq!(c, 0, "{args:?}: {o}{e}");
+        o
+    };
+    ok(&["profile", "new", "b"]);
+    ok(&["radio", "add", "b", "r1", "--phy", "phy1", "--channel", "6"]);
+    ok(&["zone", "add", "b", "lan", "--uplink"]);
+    ok(&[
+        "net", "add", "b", "home", "--role", "ap", "--radio", "r1", "--ssid", "Home", "--zone", "lan", "--bridge",
+        "br0",
+    ]);
+    let toml = std::fs::read_to_string(home.join("axross-wifi/profiles/b.toml")).unwrap();
+    assert!(toml.contains("bridge = \"br0\""), "{toml}");
+    let plan = ok(&["profile", "plan", "b", "--json", "--replay", &fixture()]);
+    let v: serde_json::Value = serde_json::from_str(&plan).unwrap();
+    let br = &v["bridges"];
+    assert_eq!(br[0]["name"], "br0", "{plan}");
+    ok(&["net", "set", "b", "home", "--no-bridge"]);
+    assert!(!std::fs::read_to_string(home.join("axross-wifi/profiles/b.toml")).unwrap().contains("bridge ="));
+    let (c, _, e) = run(&home, &["net", "set", "b", "home", "--server-domain", "radius.example"], None);
+    assert_ne!(c, 0, "no EAP settings: {e}");
+    let _ = std::fs::remove_dir_all(&home);
+}

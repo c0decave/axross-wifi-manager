@@ -593,6 +593,20 @@ impl App {
                     changed |= ui.checkbox(&mut n.isolate_clients, "").changed();
                     ui.end_row();
                 }
+                if matches!(n.role, Role::Ap | Role::Station) {
+                    ui.label("Bridge into LAN");
+                    let mut b = n.bridge.clone().unwrap_or_default();
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut b).hint_text("none (own subnet); or br0, eth1"))
+                        .on_hover_text("Bridged: the clients join that wired LAN and its DHCP; no own subnet. Put the network in an uplink zone.")
+                        .changed()
+                    {
+                        let b = b.trim();
+                        n.bridge = if b.is_empty() { None } else { Some(b.to_string()) };
+                        changed = true;
+                    }
+                    ui.end_row();
+                }
                 if n.role == Role::Station {
                     ui.label("Address");
                     egui::ComboBox::from_id_salt("client").selected_text(format!("{:?}", n.client)).show_ui(ui, |ui| {
