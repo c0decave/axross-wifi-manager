@@ -869,7 +869,18 @@ fn confirm(a: &mut Args) -> Result<ExitCode, String> {
 
 fn status(a: &mut Args) -> Result<ExitCode, String> {
     let json = a.rest().iter().any(|x| x == "--json");
-    let st = helper()?.status()?;
+    let st = match helper()?.status() {
+        Ok(s) => s,
+        Err(e) if e == axross_wifi_client::helper::NOT_RUNNING => {
+            out(if json {
+                "{\"profile\": null, \"helper\": \"not running\"}\n"
+            } else {
+                "the helper is not running: nothing runs\n"
+            });
+            return Ok(ExitCode::SUCCESS);
+        }
+        Err(e) => return Err(e),
+    };
     if json {
         out(&format!("{}\n", serde_json::to_string_pretty(&st).unwrap_or_default()));
         return Ok(ExitCode::SUCCESS);

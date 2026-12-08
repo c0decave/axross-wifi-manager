@@ -88,6 +88,8 @@ pub struct Executor<S: System> {
     addrs: Vec<(String, IfAddr)>,
     pending: Option<Pending>,
     counter: u64,
+    /// When the routes waiting for a DHCP gateway were last looked at.
+    routes_checked_ms: u64,
 }
 
 fn unit_hash(u: &Unit) -> u64 {
@@ -142,6 +144,7 @@ impl<S: System> Executor<S> {
             addrs: Vec::new(),
             pending: None,
             counter: 0,
+            routes_checked_ms: 0,
         }
     }
 
@@ -769,7 +772,11 @@ impl<S: System> Executor<S> {
                 }
             }
         }
-        if self.routes.iter().any(|r| !r.installed || matches!(r.op.gateway, Gateway::FromMain)) {
+        // a lease (and so a gateway) may come or change: every 2 s
+        if now.saturating_sub(self.routes_checked_ms) >= 2000
+            && self.routes.iter().any(|r| !r.installed || matches!(r.op.gateway, Gateway::FromMain))
+        {
+            self.routes_checked_ms = now;
             self.install_routes();
         }
     }

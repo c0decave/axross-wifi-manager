@@ -6,6 +6,11 @@ use std::time::{Duration, Instant};
 use axross_wifi_core::profile::{Profile, Secrets};
 use serde::Deserialize;
 use zbus::blocking::{Connection, Proxy};
+use zbus::proxy::MethodFlags;
+
+/// What `status` and `logs` say when the helper does not run (it is started
+/// by the first changing call).
+pub const NOT_RUNNING: &str = "the helper is not running";
 
 pub const BUS_NAME: &str = "io.github.c0decave.AxrossWifi1";
 pub const OBJECT_PATH: &str = "/io/github/c0decave/AxrossWifi1";
@@ -63,13 +68,36 @@ impl Helper {
         self.proxy()?.call("Version", &()).map_err(err)
     }
 
+    /// Calls that only read never start the helper (D-Bus `NoAutoStart`):
+    /// an open GUI does not keep a root process alive.
+    fn read_call<R>(
+        &self,
+        method: &str,
+        body: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+    ) -> Result<R, String>
+    where
+        R: for<'d> zbus::zvariant::DynamicDeserialize<'d>,
+    {
+        let r: zbus::Result<Option<R>> = self.proxy()?.call_with_flags(method, MethodFlags::NoAutoStart.into(), body);
+        match r {
+            Ok(Some(v)) => Ok(v),
+            Ok(None) => Err("no answer".into()),
+            Err(zbus::Error::MethodError(name, _, _))
+                if name.as_str().ends_with("ServiceUnknown") || name.as_str().ends_with("NameHasNoOwner") =>
+            {
+                Err(NOT_RUNNING.into())
+            }
+            Err(e) => Err(err(e)),
+        }
+    }
+
     pub fn status(&self) -> Result<serde_json::Value, String> {
-        let s: String = self.proxy()?.call("Status", &()).map_err(err)?;
+        let s: String = self.read_call("Status", &())?;
         serde_json::from_str(&s).map_err(|e| format!("status: {e}"))
     }
 
     pub fn logs(&self, since: u64) -> Result<(u64, Vec<String>), String> {
-        self.proxy()?.call("Logs", &(since,)).map_err(err)
+        self.read_call("Logs", &(since,))
     }
 
     pub fn apply(&self, profile: &Profile, secrets: &Secrets, confirm: bool) -> Result<u64, String> {

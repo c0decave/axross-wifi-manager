@@ -15,7 +15,7 @@ Each has a safe default that is built now; a decision changes only that part.
   - Not built (out of the stated scope).
   - Wanted later, for example a local "accept the rules" page before internet access?
 - **Q5. IPv6 to the internet without a delegated prefix.**
-  - Built: ULA inside, IPv6 internet only with an explicit "NAT66" choice per uplink (off by default).
+  - Built: ULA inside, IPv6 internet only with an explicit NAT66 switch in the profile (`nat66`, off by default).
   - Is NAT66 acceptable to offer at all?
 - **Q6. WEP.**
   - Built: offered after a warning, only when the radio has a WEP cipher. It also needs a hostapd built with `CONFIG_WEP`, which upstream disables by default since 2.10.
