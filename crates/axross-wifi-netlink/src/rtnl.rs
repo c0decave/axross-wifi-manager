@@ -257,7 +257,12 @@ pub fn addr_request(add: bool, index: u32, a: &IfAddr) -> Vec<u8> {
         IfAddr::V4 { addr, len } => (AF_INET, *len, IpAddr::V4(*addr)),
         IfAddr::V6 { addr, len } => (AF_INET6, *len, IpAddr::V6(*addr)),
     };
-    let mut fixed = vec![family, len, 0, 0];
+    // our own IPv6 router address skips duplicate address detection: a
+    // tentative address cannot be bound, and dnsmasq binds it right away
+    // (IFA_F_NODAD, if_addr.h)
+    const IFA_F_NODAD: u8 = 0x02;
+    let flags = if family == AF_INET6 { IFA_F_NODAD } else { 0 };
+    let mut fixed = vec![family, len, flags, 0];
     fixed.extend_from_slice(&index.to_ne_bytes());
     let mut w = AttrWriter::new();
     w.bytes(libc::IFA_LOCAL, &ip_bytes(&ip)).bytes(libc::IFA_ADDRESS, &ip_bytes(&ip));
@@ -550,6 +555,10 @@ mod tests {
             .remove(0);
         assert_eq!(m.flags & (NLM_F_CREATE | NLM_F_EXCL), NLM_F_CREATE | NLM_F_EXCL);
         assert_eq!(m.payload[1], 24);
+        assert_eq!(m.payload[2], 0, "IPv4: no flags");
+        let v6 = IfAddr::V6 { addr: "fd00::1".parse().unwrap(), len: 64 };
+        let m = crate::msg::parse(&addr_request(true, 3, &v6)).unwrap().remove(0);
+        assert_eq!(m.payload[2], 0x02, "IPv6: no DAD");
     }
 
     #[test]
