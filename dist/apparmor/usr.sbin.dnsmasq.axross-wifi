@@ -1,6 +1,8 @@
 # axross-wifi-manager: the dnsmasq instances it starts keep their
 # configuration, leases and pid file below /run/axross-wifi (one folder per
-# network). Added to the distribution's dnsmasq profile when that profile
-# is enforced (dist/install.sh).
+# network). Where the distribution confines dnsmasq (Ubuntu's
+# usr.sbin.dnsmasq), dist/install.sh installs this file as
+# /etc/apparmor.d/local/usr.sbin.dnsmasq.d/axross-wifi and includes it from
+# the profile's local override, /etc/apparmor.d/local/usr.sbin.dnsmasq.
 /run/axross-wifi/ r,
 /run/axross-wifi/** rw,

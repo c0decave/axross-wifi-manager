@@ -14,6 +14,55 @@ set -eu
 RADIOS="${1:-3}"
 KREL="$(uname -r)"
 echo "kernel: $KREL"
+
+# preflight for a module built here (review 3, CI-M5): an unsigned module
+# cannot be loaded under lockdown, with Secure Boot (Ubuntu's kernels lock
+# down then) or when signatures are enforced; hwsim needs mac80211 and
+# cfg80211 in the kernel (built in or as modules)
+preflight() {
+  CONF="/boot/config-$KREL"
+  LOCK="$(cat /sys/kernel/security/lockdown 2>/dev/null || echo 'unknown (no /sys/kernel/security/lockdown)')"
+  if command -v mokutil > /dev/null; then
+    SB="$(mokutil --sb-state 2>&1 || true)"
+  else
+    SB="unknown (no mokutil)"
+  fi
+  SIG="$(cat /sys/module/module/parameters/sig_enforce 2>/dev/null || echo unknown)"
+  if [ -f "$CONF" ]; then
+    MAC="$(grep '^CONFIG_MAC80211=' "$CONF" || echo 'CONFIG_MAC80211 not set')"
+    CFG="$(grep '^CONFIG_CFG80211=' "$CONF" || echo 'CONFIG_CFG80211 not set')"
+    FORCE="$(grep '^CONFIG_MODULE_SIG_FORCE=' "$CONF" || echo 'CONFIG_MODULE_SIG_FORCE not set')"
+  else
+    MAC="unknown (no $CONF)"; CFG="$MAC"; FORCE="$MAC"
+  fi
+  echo "preflight for a self-built mac80211_hwsim:"
+  echo "  lockdown:           $LOCK"
+  echo "  Secure Boot:        $SB"
+  echo "  sig_enforce:        $SIG"
+  echo "  kernel config:      $MAC, $CFG, $FORCE"
+  case "$LOCK" in
+    *"[integrity]"*|*"[confidentiality]"*)
+      echo "the kernel is locked down ($LOCK): a module built here cannot be loaded. Use a runner whose kernel packages mac80211_hwsim (linux-modules-extra), or one without lockdown."
+      exit 1 ;;
+  esac
+  case "$SB" in
+    *"SecureBoot enabled"*)
+      echo "Secure Boot is on: the kernel accepts only signed modules, and a module built here is not signed. Use a runner whose kernel packages mac80211_hwsim."
+      exit 1 ;;
+  esac
+  if [ "$SIG" = Y ] || [ "$FORCE" = "CONFIG_MODULE_SIG_FORCE=y" ]; then
+    echo "the kernel enforces module signatures: a module built here cannot be loaded"
+    exit 1
+  fi
+  case "$MAC" in
+    CONFIG_MAC80211=m|CONFIG_MAC80211=y|unknown*) ;;
+    *) echo "this kernel has no mac80211 ($MAC): hwsim cannot work on it"; exit 1 ;;
+  esac
+  case "$CFG" in
+    CONFIG_CFG80211=m|CONFIG_CFG80211=y|unknown*) ;;
+    *) echo "this kernel has no cfg80211 ($CFG): hwsim cannot work on it"; exit 1 ;;
+  esac
+}
 if ! modinfo mac80211_hwsim >/dev/null 2>&1; then
   sudo apt-get update -qq
   sudo apt-get install -y -qq "linux-modules-extra-$KREL" || true
@@ -22,17 +71,7 @@ if modinfo mac80211_hwsim >/dev/null 2>&1; then
   sudo modprobe mac80211_hwsim radios="$RADIOS"
 else
   echo "mac80211_hwsim not packaged for $KREL: building it from the kernel source"
-  # preflight: an unsigned module cannot load under lockdown or Secure
-  # Boot, and hwsim needs mac80211 as a module
-  if grep -q '\[integrity\]\|\[confidentiality\]' /sys/kernel/security/lockdown 2>/dev/null; then
-    echo "the kernel is locked down ($(cat /sys/kernel/security/lockdown)): a module built here cannot be loaded"; exit 1
-  fi
-  if command -v mokutil > /dev/null && mokutil --sb-state 2>/dev/null | grep -q 'SecureBoot enabled'; then
-    echo "Secure Boot is on: a module built here cannot be loaded"; exit 1
-  fi
-  if [ -f "/boot/config-$KREL" ] && ! grep -q '^CONFIG_MAC80211=m' "/boot/config-$KREL"; then
-    echo "this kernel has no modular mac80211 ($(grep '^CONFIG_MAC80211=' "/boot/config-$KREL" || echo 'not set')): hwsim cannot be built for it"; exit 1
-  fi
+  preflight
   sudo apt-get install -y -qq "linux-headers-$KREL" make
   VER="$(echo "$KREL" | cut -d. -f1,2)"
   WORK="$(mktemp -d)"
@@ -55,9 +94,14 @@ else
   (cd "$WORK" && printf '%s\n' "$SUMS" | sha256sum -c -)
   echo 'obj-m := mac80211_hwsim.o' > "$WORK/Kbuild"
   make -C "/lib/modules/$KREL/build" M="$WORK" modules
-  sudo modprobe mac80211
-  sudo modprobe cfg80211
-  sudo insmod "$WORK/mac80211_hwsim.ko" radios="$RADIOS"
+  # (built in, they need no modprobe)
+  case "$MAC" in CONFIG_MAC80211=y) ;; *) sudo modprobe mac80211 || { echo "mac80211 cannot be loaded: hwsim cannot work"; sudo dmesg | tail -n 20; exit 1; } ;; esac
+  case "$CFG" in CONFIG_CFG80211=y) ;; *) sudo modprobe cfg80211 || { echo "cfg80211 cannot be loaded: hwsim cannot work"; sudo dmesg | tail -n 20; exit 1; } ;; esac
+  if ! sudo insmod "$WORK/mac80211_hwsim.ko" radios="$RADIOS"; then
+    echo "insmod of the self-built mac80211_hwsim failed (lockdown, signatures, or a module built against other headers); the kernel says:"
+    sudo dmesg | tail -n 20
+    exit 1
+  fi
 fi
 for i in $(seq 1 20); do
   n="$(ls /sys/class/ieee80211 2>/dev/null | wc -l)"

@@ -14,16 +14,41 @@ install -D -m 0644 "$HERE/dbus/io.github.c0decave.AxrossWifi1.service" /usr/shar
 install -D -m 0644 "$HERE/polkit/io.github.c0decave.axross-wifi.policy" /usr/share/polkit-1/actions/io.github.c0decave.axross-wifi.policy
 install -D -m 0644 "$HERE/systemd/axross-wifi-helper.service" /usr/lib/systemd/system/axross-wifi-helper.service
 install -D -m 0644 "$HERE/systemd/axross-wifi-autostart.service" /usr/lib/systemd/system/axross-wifi-autostart.service
-# AppArmor: where the distribution confines dnsmasq, its profile must let
-# our instances read their files below /run/axross-wifi
-if [ -f /etc/apparmor.d/usr.sbin.dnsmasq ]; then
-  mkdir -p /etc/apparmor.d/local
-  touch /etc/apparmor.d/local/usr.sbin.dnsmasq
-  if ! grep -q '/run/axross-wifi/' /etc/apparmor.d/local/usr.sbin.dnsmasq; then
-    cat "$HERE/apparmor/usr.sbin.dnsmasq.axross-wifi" >> /etc/apparmor.d/local/usr.sbin.dnsmasq
-  fi
-  if command -v apparmor_parser > /dev/null; then
-    apparmor_parser -r /etc/apparmor.d/usr.sbin.dnsmasq || echo "dnsmasq's AppArmor profile could not be reloaded: run apparmor_parser -r /etc/apparmor.d/usr.sbin.dnsmasq"
+# AppArmor: where the distribution confines dnsmasq (Ubuntu's
+# usr.sbin.dnsmasq), its profile must let our instances use their files
+# below /run/axross-wifi. Our rules go into a file of our own, included from
+# the profile's local override; the profile is reloaded only when it is
+# loaded (one an admin disabled stays disabled).
+AA=/etc/apparmor.d
+if [ -f "$AA/usr.sbin.dnsmasq" ]; then
+  if ! grep -q 'local/usr.sbin.dnsmasq>' "$AA/usr.sbin.dnsmasq"; then
+    echo "AppArmor: $AA/usr.sbin.dnsmasq has no local override; add the rules of $HERE/apparmor/usr.sbin.dnsmasq.axross-wifi to it by hand, else dnsmasq cannot serve our networks"
+  else
+    install -D -m 0644 "$HERE/apparmor/usr.sbin.dnsmasq.axross-wifi" "$AA/local/usr.sbin.dnsmasq.d/axross-wifi"
+    AA_LOCAL="$AA/local/usr.sbin.dnsmasq"
+    AA_LINE="include if exists <local/usr.sbin.dnsmasq.d/axross-wifi>"
+    [ -f "$AA_LOCAL" ] || touch "$AA_LOCAL"
+    AA_ADDED=0
+    if ! grep -qxF "$AA_LINE" "$AA_LOCAL"; then
+      printf '%s\n' "$AA_LINE" >> "$AA_LOCAL"
+      AA_ADDED=1
+    fi
+    if ! grep -qE '^(/usr/s?bin/)?dnsmasq \(' /sys/kernel/security/apparmor/profiles 2>/dev/null; then
+      echo "AppArmor: dnsmasq's profile is not loaded; our rules apply once it is"
+    elif ! command -v apparmor_parser > /dev/null; then
+      echo "AppArmor: no apparmor_parser; reload dnsmasq's profile yourself: apparmor_parser -r $AA/usr.sbin.dnsmasq"
+    elif apparmor_parser -r "$AA/usr.sbin.dnsmasq"; then
+      echo "AppArmor: dnsmasq's profile reloaded; it allows /run/axross-wifi"
+    else
+      echo "AppArmor: dnsmasq's profile could not be reloaded with our rules; dnsmasq cannot serve our networks until it is (apparmor_parser -r $AA/usr.sbin.dnsmasq)"
+      if [ "$AA_ADDED" = 1 ]; then
+        # (our line out again: the profile must load as it did before)
+        grep -vxF "$AA_LINE" "$AA_LOCAL" > "$AA_LOCAL.axw-tmp" || true
+        cat "$AA_LOCAL.axw-tmp" > "$AA_LOCAL"
+        rm -f "$AA_LOCAL.axw-tmp"
+        echo "AppArmor: our include was taken out of $AA_LOCAL again"
+      fi
+    fi
   fi
 fi
 systemctl daemon-reload

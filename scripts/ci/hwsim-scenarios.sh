@@ -17,15 +17,26 @@ shift
 H="$(realpath "$T/axross-wifi-helper")"
 W="${RUNNER_TEMP:-/tmp}/axw-ci"
 RADIOS="$(ls /sys/class/ieee80211 | wc -l)"
-rm -rf "$W"
+# a scenario that has not ended after this long is stopped and failed
+SCENARIO_TIMEOUT="${AXW_CI_SCENARIO_TIMEOUT:-600}"
+sudo rm -rf "$W"
 mkdir -p "$W"
-FAILED=0
+FAILED=""
+SKIPPED=""
+PASSED=""
 
 log() { echo "== $*"; }
 # whether a process lives (its pid is sudo's, which runs as root: kill -0
 # from the runner's user would fail with EPERM, so look in /proc)
 alive() { [ -n "${1:-}" ] && [ -e "/proc/$1" ]; }
 current() { cat "$W/current" 2>/dev/null || true; }
+
+# a scenario that cannot run here: `skip REASON; return 0` (reported as
+# SKIPPED, not as passed)
+skip() {
+  echo "$*"
+  echo "$*" > "$W/skip"
+}
 
 dump() {
   local c
@@ -42,6 +53,61 @@ sysctl_snapshot() {
   sudo sysctl -a 2>/dev/null \
     | grep -E '^net\.ipv4\.conf\.[^.]+\.forwarding |^net\.ipv6\.conf\.all\.forwarding |^net\.ipv6\.conf\.[^.]+\.accept_ra ' \
     | grep -v '\.axw' | sort || true
+}
+
+# sysctl_changed BEFORE AFTER: the keys in both snapshots whose value
+# changed ("key: old -> new"). Keys in only one of them are left out: a
+# radio's interfaces leave and come back with namespaces, asynchronously.
+sysctl_changed() {
+  awk -F' = ' 'NR == FNR { b[$1] = $2; next } ($1 in b) && b[$1] != $2 { print $1 ": " b[$1] " -> " $2 }' "$1" "$2"
+}
+
+# the radios in client namespaces (they are not lost, only away)
+phys_away() {
+  local n=0 ns k
+  for ns in $(ip netns list | awk '{print $1}'); do
+    k="$(sudo ip netns exec "$ns" iw phy 2>/dev/null | grep -c '^Wiphy' || true)"
+    n=$((n + ${k:-0}))
+  done
+  echo "$n"
+}
+
+# wait (at most 10 s) until every radio is either home or in a namespace:
+# one of a deleted namespace comes home asynchronously
+radios_settle() {
+  local _
+  for _ in $(seq 1 40); do
+    [ $(($(ls /sys/class/ieee80211 | wc -l) + $(phys_away))) -ge "$RADIOS" ] && return 0
+    sleep 0.25
+  done
+  return 0
+}
+
+# phy_home PHY: wait (at most 10 s) until PHY is back in the main namespace
+phy_home() {
+  local _
+  for _ in $(seq 1 40); do
+    [ -e "/sys/class/ieee80211/$1" ] && return 0
+    sleep 0.25
+  done
+  echo "$1 is not in the main namespace" >&2
+  return 1
+}
+
+# leases of an earlier run (review 3, F9): dhcpcd keeps them after it stops
+# (our interfaces, and the test clients' wlan* in their namespaces, which
+# share this file system); networkd's are named by ifindex: those of links
+# that are gone
+stale_leases() {
+  sudo sh -c 'rm -f /var/lib/dhcpcd/axw*.lease* /var/lib/dhcpcd/wlan*.lease*'
+  local have f
+  have=" $(ip -o link | awk -F': ' '{printf "%s ", $1}')"
+  for f in $(sudo sh -c 'ls /run/systemd/netif/leases 2>/dev/null' || true); do
+    case "$have" in
+      *" $f "*) ;;
+      *) sudo rm -f "/run/systemd/netif/leases/$f" ;;
+    esac
+  done
 }
 
 # start_helper NAME PROFILE SECRETS [--confirm]
@@ -71,14 +137,26 @@ leftovers() {
   local bad=0 x
   x="$(ip -br link | grep '^axw' || true)"; [ -z "$x" ] || { echo "interfaces left: $x"; bad=1; }
   x="$(sudo nft list tables | grep axross_wifi || true)"; [ -z "$x" ] || { echo "tables left: $x"; bad=1; }
+  # (by priority: our rules also look up main, with suppress_prefixlength)
   x="$( (ip rule; ip -6 rule) | grep -E '^310[0-9][0-9]:' || true)"; [ -z "$x" ] || { echo "rules left: $x"; bad=1; }
   x="$( (ip route show table all; ip -6 route show table all) | grep -E 'table 310[0-9][0-9]' || true)"; [ -z "$x" ] || { echo "routes left: $x"; bad=1; }
   x="$(ls /run/udev/rules.d/00-axross-wifi* /run/systemd/network/00-axross-wifi-* 2>/dev/null || true)"; [ -z "$x" ] || { echo "runtime files left: $x"; bad=1; }
   x="$(sudo ls -A /run/axross-wifi 2>/dev/null || true)"; [ -z "$x" ] || { echo "/run/axross-wifi not empty: $x"; bad=1; }
   x="$(pgrep -af /run/axross-wifi/ || true)"; [ -z "$x" ] || { echo "programs left: $x"; bad=1; }
-  # (dhcpcd rewrites its title: "dhcpcd: axw0s0 [ip4]")
-  x="$(pgrep -af 'dhcpcd.*axw' || true)"; [ -z "$x" ] || { echo "dhcpcd left: $x"; bad=1; }
+  # (dhcpcd rewrites its process title: "dhcpcd: axw0s0 [ip4]"; only
+  # processes that are dhcpcd, not a shell whose command line names one)
+  x="$(pgrep -af 'dhcpcd.*axw' | awk '$2 ~ /(^|\/)dhcpcd:?$/' || true)"; [ -z "$x" ] || { echo "dhcpcd left: $x"; bad=1; }
   return $bad
+}
+
+# the sysctls as they were before NAME's helper started (keys in both
+# snapshots only)
+sysctls_restored() {
+  radios_settle
+  sysctl_snapshot > "$W/$1.sysctl-after"
+  local d
+  d="$(sysctl_changed "$W/$1.sysctl-before" "$W/$1.sysctl-after")"
+  [ -z "$d" ] || { echo "sysctls not restored:"; echo "$d"; return 1; }
 }
 
 # stop_helper NAME: stop and check that nothing of ours is left
@@ -93,31 +171,14 @@ stop_helper() {
   if alive "$pid"; then echo "the helper did not stop"; dump; return 1; fi
   rm -f "$W/$1.pid"
   leftovers || { dump; return 1; }
-  sysctl_snapshot > "$W/$1.sysctl-after"
-  # only the keys in both (radios move between namespaces, their
-  # interfaces come and go): a changed value is what counts
-  local changed
-  changed="$(join -j 1 <(sort "$W/$1.sysctl-before") <(sort "$W/$1.sysctl-after") 2>/dev/null | awk '$3 != $5' || true)"
-  if [ -z "$changed" ]; then
-    changed="$(python3 -I -c '
-import sys
-def load(f):
-    d = {}
-    for l in open(f):
-        k, _, v = l.partition(" = ")
-        d[k.strip()] = v.strip()
-    return d
-a, b = load(sys.argv[1]), load(sys.argv[2])
-print("\n".join(f"{k}: {a[k]} -> {b[k]}" for k in sorted(set(a) & set(b)) if a[k] != b[k]))
-' "$W/$1.sysctl-before" "$W/$1.sysctl-after")"
-  fi
-  [ -z "$changed" ] || { echo "sysctls not restored:"; echo "$changed"; return 1; }
+  sysctls_restored "$1"
 }
 
-# client NS PHY CONF: move PHY into NS, connect with wpa_supplicant; prints
-# the client's interface
-client() {
-  local ns="$1" phy="$2" conf="$3" ifc st=""
+# client_start NS PHY CONF: move PHY into NS, start wpa_supplicant; prints
+# the client's interface (wpa_supplicant daemonizes: fine inside $(...))
+client_start() {
+  local ns="$1" phy="$2" conf="$3" ifc
+  phy_home "$phy"
   sudo ip netns add "$ns"
   sudo iw phy "$phy" set netns name "$ns"
   ifc="$(sudo ip netns exec "$ns" iw dev | awk '/Interface/ {print $2; exit}')"
@@ -125,6 +186,14 @@ client() {
   sudo ip netns exec "$ns" ip link set lo up
   sudo mkdir -p "/run/axw-ci/$ns"
   sudo ip netns exec "$ns" wpa_supplicant -B -D nl80211 -i "$ifc" -c "$conf" -P "/run/axw-ci/$ns/wpa.pid" -f "$W/$ns-wpa.log"
+  echo "$ifc"
+}
+
+# client NS PHY CONF: move PHY into NS, connect with wpa_supplicant; prints
+# the client's interface
+client() {
+  local ns="$1" ifc st=""
+  ifc="$(client_start "$@")"
   for _ in $(seq 1 60); do
     st="$(sudo ip netns exec "$ns" wpa_cli -p "/run/axw-ci/$ns" -i "$ifc" status 2>/dev/null || true)"
     if grep -q 'wpa_state=COMPLETED' <<<"$st"; then
@@ -134,9 +203,27 @@ client() {
     sleep 0.5
   done
   echo "client $ns did not connect" >&2
-  tail -n 40 "$W/$ns-wpa.log" >&2 || true
+  sudo tail -n 40 "$W/$ns-wpa.log" >&2 || true
   dump >&2
   return 1
+}
+
+# client_refused NS PHY CONF SECONDS: like client, but the client must NOT
+# connect within SECONDS; prints the client's interface
+client_refused() {
+  local ns="$1" secs="$4" ifc st=""
+  ifc="$(client_start "$1" "$2" "$3")"
+  for _ in $(seq 1 $((secs * 2))); do
+    st="$(sudo ip netns exec "$ns" wpa_cli -p "/run/axw-ci/$ns" -i "$ifc" status 2>/dev/null || true)"
+    if grep -q 'wpa_state=COMPLETED' <<<"$st"; then
+      echo "client $ns connected, but must not:" >&2
+      echo "$st" >&2
+      sudo tail -n 40 "$W/$ns-wpa.log" >&2 || true
+      return 1
+    fi
+    sleep 0.5
+  done
+  echo "$ifc"
 }
 
 # dhcp NS IFC: a lease from the network; prints the address
@@ -249,16 +336,17 @@ connect() {
   [ "$(probe "$@")" = ok ]
 }
 
-# our interfaces take no router advertisements, no redirects (review 2, N1)
+# our interfaces take no router advertisements, no redirects (review 2, N1);
+# fails when there is no interface of ours at all (nothing was checked)
 ra_off() {
   local i bad=0 n=0
   for i in $(ip -br link | awk '/^axw/ {print $1}' | cut -d@ -f1); do
-    n=$((n + 1))
     [ -e "/proc/sys/net/ipv6/conf/$i/accept_ra" ] || continue
+    n=$((n + 1))
     [ "$(cat "/proc/sys/net/ipv6/conf/$i/accept_ra")" = 0 ] || { echo "$i takes router advertisements"; bad=1; }
     [ "$(cat "/proc/sys/net/ipv6/conf/$i/accept_redirects")" = 0 ] || { echo "$i takes redirects"; bad=1; }
   done
-  [ "$n" -gt 0 ] || { echo "no interface of ours to check"; return 1; }
+  [ "$n" -gt 0 ] || { echo "no interface of ours with IPv6: nothing to check"; bad=1; }
   return $bad
 }
 
@@ -278,74 +366,132 @@ for _ in range(3):
 ' "$2"
 }
 
-# how many RAs an interface received (/proc/net/dev_snmp6)
-ra_count() {
-  awk '$1 == "Icmp6InType134" {print $2}' "/proc/net/dev_snmp6/$1" 2>/dev/null || echo 0
+# nothing from a rogue RA on the host: no default route, no address, no
+# route learned from an RA (in any table) on an interface of ours
+no_rogue_ra() {
+  local r x
+  r="$(ip -6 route show default; ip -6 addr show | grep -i '2001:db8:bad' || true)"
+  if grep -q 'axw\|2001:db8:bad' <<<"$r"; then echo "a rogue router advertisement was taken:"; echo "$r"; return 1; fi
+  x="$(ip -6 route show table all proto ra | grep ' dev axw' || true)"
+  if [ -n "$x" ]; then echo "routes from a router advertisement on our interfaces:"; echo "$x"; return 1; fi
 }
 
-# send_ra_checked NS IFACE OURS: the RA must arrive on OURS, and leave
-# nothing behind
-send_ra_checked() {
-  local before after
-  before="$(ra_count "$3")"
-  send_ra "$1" "$2"
-  sleep 3
-  after="$(ra_count "$3")"
-  [ "$after" -gt "$before" ] || { echo "the test RA never reached $3: the check would prove nothing"; return 1; }
+# ICMPv6 router advertisements the host's ICMPv6 layer counted on DEV
+# (the kernel lists only counters that are not 0)
+ra_in() {
+  local f="/proc/net/dev_snmp6/$1"
+  if [ -r "$f" ]; then
+    awk '$1 == "Icmp6InType134" {n = $2} END {print n + 0}' "$f"
+  else
+    echo 0
+  fi
+}
+
+# rogue_ra NS IFACE DEV: send the rogue RA from NS's IFACE and prove that it
+# reached our DEV (a packet socket sees it, before netfilter), that the
+# firewall dropped it before the host's ICMPv6 layer (Icmp6InType134 of DEV
+# did not grow), and that nothing of it was taken. Not inside $(...).
+rogue_ra() {
+  local ns="$1" ifc="$2" dev="$3" before after seen sp
+  ra_off
+  before="$(ra_in "$dev")"
+  rm -f "$W/ra-seen" "$W/ra-seen.ready"
+  sudo python3 -I -c '
+import socket, sys, time
+dev, out, secs = sys.argv[1], sys.argv[2], float(sys.argv[3])
+bad = socket.inet_pton(socket.AF_INET6, "2001:db8:bad::")
+s = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x86DD))
+s.bind((dev, 0))
+s.settimeout(0.2)
+open(out + ".ready", "w").close()
+n = 0
+end = time.monotonic() + secs
+while time.monotonic() < end:
+    try:
+        p = s.recv(4096)
+    except socket.timeout:
+        continue
+    # IPv6, next header ICMPv6, type 134, our prefix in the first option
+    if len(p) >= 88 and p[6] == 58 and p[40] == 134 and p[72:88] == bad:
+        n += 1
+open(out, "w").write(str(n))
+' "$dev" "$W/ra-seen" 6 > /dev/null 2>&1 &
+  sp=$!
+  for _ in $(seq 1 40); do
+    [ -e "$W/ra-seen.ready" ] && break
+    alive "$sp" || break
+    sleep 0.25
+  done
+  [ -e "$W/ra-seen.ready" ] || { echo "the RA sniffer on $dev did not start"; return 1; }
+  send_ra "$ns" "$ifc"
+  wait "$sp" || true
+  seen="$(cat "$W/ra-seen" 2>/dev/null || echo 0)"
+  after="$(ra_in "$dev")"
+  echo "rogue RA: $seen seen on $dev; Icmp6InType134 $before -> $after"
+  [ "$seen" -ge 1 ] || { echo "the rogue RA never reached $dev: the check proves nothing"; return 1; }
+  [ "$after" = "$before" ] || { echo "the rogue RA passed the firewall's input hook to the host's ICMPv6 layer"; return 1; }
+  sleep 2
   no_rogue_ra
 }
 
-# nothing from a rogue RA on the host: no default route, no address
-no_rogue_ra() {
-  local r
-  r="$(ip -6 route show table all proto ra 2>/dev/null | grep axw || true)"
-  [ -z "$r" ] || { echo "routes from a rogue RA:"; echo "$r"; return 1; }
-  r="$(ip -6 route show default; ip -6 addr show | grep -i '2001:db8:bad' || true)"
-  if grep -q 'axw\|2001:db8:bad' <<<"$r"; then echo "a rogue router advertisement was taken:"; echo "$r"; return 1; fi
-}
-
-# dhcpcd's and networkd's leases of our interfaces from earlier scenarios
-stale_leases() {
-  sudo sh -c 'rm -f /var/lib/dhcpcd/axw*.lease* /var/lib/dhcpcd/axw*-*.lease*' 2>/dev/null || true
-  for i in $(ls /sys/class/net | grep '^axw' || true); do
-    sudo rm -f "/run/systemd/netif/leases/$(cat "/sys/class/net/$i/ifindex")" 2>/dev/null || true
+# a dhcpcd manager started by a scenario (dhcpcd_manager): stopped, and
+# every dhcpcd gone (a manager would take the test clients' dhcpcd)
+dhcpcd_manager_stop() {
+  [ -e "$W/dhcpcd-manager.sudo" ] || return 0
+  sudo kill -TERM "$(cat "$W/dhcpcd-manager.sudo")" 2>/dev/null || true
+  for _ in $(seq 1 40); do
+    [ -z "$(pgrep -x dhcpcd || true)" ] && break
+    sleep 0.25
   done
+  if [ -n "$(pgrep -x dhcpcd || true)" ]; then
+    echo "dhcpcd still runs, killed: $(pgrep -ax dhcpcd || true)"
+    # (pgrep, then kill: `sudo pkill -f` would match its own sudo)
+    pgrep -x dhcpcd | xargs -r sudo kill -KILL 2>/dev/null || true
+  fi
+  rm -f "$W/dhcpcd-manager.sudo"
 }
 
-# skip REASON: the scenario cannot run here (reported as SKIPPED)
-skip() {
-  echo "SKIPPED: $1"
-  echo "$CURRENT_SCENARIO" >> "$W/skipped"
+# proc_tree PID: PID and every process below it
+proc_tree() {
+  local c
+  for c in $(pgrep -P "$1" || true); do proc_tree "$c"; done
+  echo "$1"
 }
 
 run() {
-  local name="$1" rc
-  CURRENT_SCENARIO="$name"
-  export CURRENT_SCENARIO
+  local name="$1" rc=0 pid t0 late=0
   shift
   log "scenario $name"
+  rm -f "$W/skip"
   # (a subshell with errexit of its own: a function called as an `if`
-  # condition would run with errexit off)
-  stale_leases
-  set +e
-  # a scenario that hangs is ended after 10 minutes and counts as failed
+  # condition would run with errexit off; in the background, so that a
+  # hung scenario can be stopped)
   ( set -e; "$@" ) &
-  local sp=$! t=0
-  while kill -0 "$sp" 2>/dev/null; do
-    sleep 1
-    t=$((t + 1))
-    if [ "$t" -ge 600 ]; then echo "scenario $name timed out"; kill -TERM "$sp" 2>/dev/null || true; break; fi
+  pid=$!
+  t0=$SECONDS
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ $((SECONDS - t0)) -ge "$SCENARIO_TIMEOUT" ]; then
+      echo "scenario $name has not ended after $SCENARIO_TIMEOUT s: stopped"
+      dump
+      late=1
+      # (the whole tree at once, then killed: killed one by one, the
+      # children of a dead parent could no longer be found)
+      proc_tree "$pid" | xargs -r sudo kill -KILL 2>/dev/null || true
+      break
+    fi
+    sleep 0.2
   done
-  wait "$sp"
-  rc=$?
-  set -e
-  if [ "$rc" = 0 ] && grep -qx "$name" "$W/skipped" 2>/dev/null; then
-    log "scenario $name: SKIPPED"
+  wait "$pid" || rc=$?
+  [ "$late" = 0 ] || rc=124
+  if [ "$rc" = 0 ] && [ -e "$W/skip" ]; then
+    log "scenario $name: SKIPPED ($(cat "$W/skip"))"
+    SKIPPED="$SKIPPED $name"
   elif [ "$rc" = 0 ]; then
     log "scenario $name: ok"
+    PASSED="$PASSED $name"
   else
     log "scenario $name: FAILED"
-    FAILED=1
+    FAILED="$FAILED $name"
     # tidy up for the next one: every helper of ours told to stop and
     # waited for, every namespace gone, radios home
     for f in "$W"/*.pid; do
@@ -357,9 +503,14 @@ run() {
       for _ in $(seq 1 60); do alive "$(cat "$f")" || break; sleep 0.5; done
       rm -f "$f"
     done
+    dhcpcd_manager_stop
     for ns in $(ip netns list | awk '{print $1}'); do end_client "$ns"; done
+    # the scenarios' wired ports (their routes go with them)
+    for l in ciwan0 cilan0; do sudo ip link del "$l" 2>/dev/null || true; done
     sudo "$H" --cleanup || true
   fi
+  dhcpcd_manager_stop
+  stale_leases
   radios_home
 }
 
@@ -390,8 +541,7 @@ PROFILE
   case "$ip" in 10.42.*) ;; *) echo "no lease from dnsmasq"; return 1 ;; esac
   sudo ip netns exec cli1 ping -c 2 -W 3 "${ip%.*}.1"
   # a client that plays router (review 2, N1): the host takes nothing
-  ra_off
-  send_ra_checked cli1 "$ifc" axw0a0
+  rogue_ra cli1 "$ifc" axw0a0
   end_client cli1
   stop_helper open
 }
@@ -440,14 +590,18 @@ multi_ssid_isolation() {
   sudo ip netns exec cliA ping -c 1 -W 3 "${aa%.*}.1"
   sudo ip netns exec cliB ping -c 1 -W 3 "${ab%.*}.1"
   if sudo ip netns exec cliA ping -c 2 -W 2 "$ab"; then echo "zones without a policy must not reach each other"; return 1; fi
+  # (the clients end first: the sysctls are compared with the radios home)
+  end_client cliA
+  end_client cliB
   stop_helper multi
   # the positive control: with a policy A -> B, the same ping goes through
   multi_profile multi2 allow
   start_helper multi2 "$W/multi2.toml" "$W/multi2.secrets.toml"
-  for _ in $(seq 1 30); do
-    wpa_status cliA "$ia" | grep -q 'wpa_state=COMPLETED' && wpa_status cliB "$ib" | grep -q 'wpa_state=COMPLETED' && break
-    sleep 1
-  done
+  ia="$(client cliA phy1 "$ca")"
+  ib="$(client cliB phy2 "$cb")"
+  aa="$(dhcp cliA "$ia")"
+  ab="$(dhcp cliB "$ib")"
+  echo "A $aa, B $ab"
   sudo ip netns exec cliA ping -c 3 -W 3 "$ab" || { echo "the allowed path does not work: the isolation check proves nothing"; return 1; }
   end_client cliA
   end_client cliB
@@ -765,10 +919,30 @@ PROFILE
   stop_helper revert
 }
 
+# option121_control NS PHY: a plain dhcpcd (the distribution's default
+# config) on another radio, connected to the upstream AP, must get its
+# 0.0.0.0/1 route: proof that options 121/249 are really on the wire
+# (review 3, CI-M4), so that their absence on our uplink means something
+option121_control() {
+  local ns="$1" phy="$2" c i r
+  c="$(wpa_conf "$ns-121" "$ns" 'ssid="axw-upstream"' 'key_mgmt=WPA-PSK' 'psk="upstream-pass-1"')"
+  i="$(client "$ns" "$phy" "$c")"
+  dhcp "$ns" "$i" > /dev/null
+  r="$(sudo ip netns exec "$ns" ip -4 route show)"
+  if ! grep -qE '^0\.0\.0\.0/1 via 192\.168\.77\.1' <<<"$r"; then
+    echo "a plain dhcpcd got no 0.0.0.0/1 route: options 121/249 are not on the wire, the TunnelVision check proves nothing"
+    echo "$r"
+    return 1
+  fi
+  end_client "$ns"
+}
+
 station_uplink() {
   # an upstream AP of our own (plain hostapd + dnsmasq) in a namespace; its
   # DHCP pushes TunnelVision routes (options 121 and 249) that must be
   # ignored
+  stale_leases
+  phy_home phy1
   sudo ip netns add up
   sudo iw phy phy1 set netns name up
   local ifc r
@@ -806,6 +980,8 @@ kind = "uplink"
 PROFILE
   } > "$W/station.toml"
   printf 'up-pw = "upstream-pass-1"\n' > "$W/station.secrets.toml"
+  # the positive control first: a plain dhcpcd gets the pushed routes
+  option121_control pc phy2
   start_helper station "$W/station.toml" "$W/station.secrets.toml"
   for _ in $(seq 1 60); do
     if ip -4 -br addr show axw0s0 2>/dev/null | grep -q 192.168.77.; then break; fi
@@ -817,20 +993,11 @@ PROFILE
   r="$(ip route show table main)"
   if grep -qE '^(0\.0\.0\.0/1|128\.0\.0\.0/1)' <<<"$r"; then echo "the upstream's routes were installed:"; echo "$r"; return 1; fi
   if grep -E '^default' <<<"$r" | grep -q axw0s0; then echo "the uplink took the default route"; return 1; fi
-  # the positive control: a plain dhcpcd (its distribution's config) on
-  # another radio does get the pushed routes, so they were on the wire
-  local pc pci
-  pc="$(wpa_conf station-pc pc 'ssid="axw-upstream"' 'key_mgmt=WPA-PSK' 'psk="upstream-pass-1"')"
-  pci="$(client pc phy2 "$pc")"
-  dhcp pc "$pci" > /dev/null
-  sudo ip netns exec pc ip route | grep -qE '^0\.0\.0\.0/1' \
-    || { echo "a plain dhcpcd got no option-121 route: the TunnelVision check proves nothing"; sudo ip netns exec pc ip route; return 1; }
-  end_client pc
   # nor its router advertisements (review 2, N1)
-  ra_off
-  send_ra_checked up "$ifc" axw0s0
-  stop_helper station
+  rogue_ra up "$ifc" axw0s0
+  # (the upstream ends first: the sysctls are compared with the radios home)
   end_client up
+  stop_helper station
 }
 
 # an upstream AP in namespace "up" on phy1 (WPA2 "upstream-pass-1"):
@@ -838,14 +1005,16 @@ PROFILE
 upstream_ap() {
   local addr="$1" ifc
   shift
+  phy_home phy1
   sudo ip netns add up
   sudo iw phy phy1 set netns name up
   ifc="$(sudo ip netns exec up iw dev | awk '/Interface/ {print $2; exit}')"
   printf 'interface=%s\ndriver=nl80211\nssid=axw-upstream\nhw_mode=g\nchannel=1\nwpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase=upstream-pass-1\n' "$ifc" > "$W/up-hostapd.conf"
   sudo ip netns exec up hostapd -B -P "$W/up-hostapd.pid" "$W/up-hostapd.conf" > "$W/up-hostapd.log"
   sudo ip netns exec up ip addr add "$addr" dev "$ifc"
+  # (called inside $(...): the daemon gets no stdout of it)
   sudo ip netns exec up dnsmasq --interface="$ifc" --bind-interfaces --port=0 \
-    --pid-file="$W/up-dnsmasq.pid" --dhcp-leasefile="$W/up.leases" "$@"
+    --pid-file="$W/up-dnsmasq.pid" --dhcp-leasefile="$W/up.leases" "$@" > /dev/null
   echo "$ifc"
 }
 
@@ -873,6 +1042,7 @@ PROFILE
 # the uplink down (the unit test covers 128.0.0.0; here 255.254.0.0, which
 # cannot steer the runner's own traffic)
 hostile_netmask() {
+  stale_leases
   upstream_ap 192.168.77.1/15 --dhcp-range=192.168.77.50,192.168.77.60,255.254.0.0,12h > /dev/null
   station_profile hostile
   start_helper hostile "$W/hostile.toml" "$W/hostile.secrets.toml"
@@ -885,8 +1055,8 @@ hostile_netmask() {
   sleep 1
   if ip -4 addr show dev axw0s0 | grep -q 192.168.7; then echo "the hostile address stayed"; return 1; fi
   if ip route show table main | grep -q 'axw0s0'; then echo "a route via the hostile uplink stayed"; ip route; return 1; fi
-  stop_helper hostile
   end_client up
+  stop_helper hostile
 }
 
 # a Wi-Fi uplink through systemd-networkd (review 2, N3a): an address, no
@@ -896,10 +1066,13 @@ station_networkd() {
     skip "systemd-networkd does not run here"
     return 0
   fi
+  stale_leases
   local ifc
   ifc="$(upstream_ap 192.168.77.1/24 --dhcp-range=192.168.77.50,192.168.77.60,12h \
-    --dhcp-option-force=121,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1)"
+    --dhcp-option-force=121,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1 \
+    --dhcp-option-force=249,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1)"
   station_profile snd networkd
+  option121_control pc phy2
   start_helper snd "$W/snd.toml" "$W/snd.secrets.toml"
   for _ in $(seq 1 60); do
     ip -4 -br addr show axw0s0 2>/dev/null | grep -q 192.168.77. && break
@@ -910,10 +1083,9 @@ station_networkd() {
   r="$(ip route show table main)"
   if grep -qE '^(0\.0\.0\.0/1|128\.0\.0\.0/1)' <<<"$r"; then echo "networkd installed the upstream's routes:"; echo "$r"; return 1; fi
   if grep -E '^default' <<<"$r" | grep -q axw0s0; then echo "networkd made the uplink the default route"; return 1; fi
-  ra_off
-  send_ra_checked up "$ifc" axw0s0
-  stop_helper snd
+  rogue_ra up "$ifc" axw0s0
   end_client up
+  stop_helper snd
 }
 
 # ufw's input policy drops our clients' DHCP and DNS (review 2, N8): the
@@ -1069,60 +1241,184 @@ PROFILE
   : > "$W/$1.secrets.toml"
 }
 
-# a system dhcpcd manager (review 3, F1) refuses the plan: here one that
-# may only touch an interface that does not exist, so the runner is safe
-dhcpcd_manager() {
-  printf 'allowinterfaces cinone0\nnohook resolv.conf\n' > "$W/mgr.conf"
-  sudo dhcpcd -M -B -f "$W/mgr.conf" > "$W/mgr-dhcpcd.log" 2>&1 &
-  local mp=$! rc=0
-  for _ in $(seq 1 20); do pgrep -f 'dhcpcd' > /dev/null && break; sleep 0.25; done
-  open_profile mgr
-  if start_helper mgr "$W/mgr.toml" "$W/mgr.secrets.toml" 2>/dev/null; then
-    echo "applied beside a dhcpcd manager"; rc=1
-    stop_helper mgr || true
-  fi
-  sudo grep -q "dhcpcd runs as the system's manager" "$W/mgr.log" || { echo "no refusal naming the dhcpcd manager"; sudo cat "$W/mgr.log"; rc=1; }
-  rm -f "$W/mgr.pid"
-  sudo kill "$mp" 2>/dev/null || true
-  sudo pkill -f "dhcpcd -M -B -f $W/mgr.conf" 2>/dev/null || true
-  leftovers || rc=1
-  return $rc
+# v6_profile NAME [allow]: two open APs in two zones; with "allow", a
+# policy each way
+v6_profile() {
+  { profile_head "$1"; cat <<'PROFILE'
+
+[[network]]
+id = "a"
+role = "ap"
+radio = "r1"
+ssid = "axw-v6a"
+zone = "za"
+
+[[network]]
+id = "b"
+role = "ap"
+radio = "r1"
+ssid = "axw-v6b"
+zone = "zb"
+
+[[zone]]
+id = "za"
+
+[[zone]]
+id = "zb"
+PROFILE
+    if [ "${2:-}" = allow ]; then
+      printf '\n[[policy]]\nfrom = "za"\nto = "zb"\naction = "allow"\n'
+      printf '\n[[policy]]\nfrom = "zb"\nto = "za"\naction = "allow"\n'
+    fi
+  } > "$W/$1.toml"
+  : > "$W/$1.secrets.toml"
 }
 
-# a hostapd that dies is restarted, and the BSS interfaces it makes anew
-# take no RAs either (review 3, F2)
-hostapd_restart() {
-  multi_profile hrs
-  start_helper hrs "$W/hrs.toml" "$W/hrs.secrets.toml"
-  ra_off
-  sudo pkill -KILL -f /run/axross-wifi/hostapd-r1 || { echo "no hostapd to kill"; return 1; }
-  local back=0
-  for _ in $(seq 1 60); do
-    if sudo grep -q 'restarted hostapd-r1' "$W/hrs.log"; then back=1; break; fi
+# v6_addr NS IFC: the client's global (SLAAC, fd42:) address; prints it
+v6_addr() {
+  local a=""
+  for _ in $(seq 1 40); do
+    a="$(sudo ip netns exec "$1" ip -6 -br addr show dev "$2" scope global | awk '{print $3}' | cut -d/ -f1)"
+    [ -n "$a" ] && break
     sleep 0.5
   done
-  [ "$back" = 1 ] || { echo "hostapd was not restarted"; return 1; }
-  sleep 3
-  ra_off
-  stop_helper hrs
+  [ -n "$a" ] || { echo "no SLAAC address in $1" >&2; return 1; }
+  echo "$a"
 }
 
-# SIGKILL of the helper, then --cleanup: nothing of ours stays
-sigkill_cleanup() {
-  open_profile kill
-  start_helper kill "$W/kill.toml" "$W/kill.secrets.toml"
-  sudo kill -KILL "$(cat "$W/kill.pid")" 2>/dev/null || true
-  sudo pkill -KILL -f 'axross-wifi-helper --run-profile' 2>/dev/null || true
-  sleep 1
-  rm -f "$W/kill.pid"
-  sudo "$H" --cleanup
-  leftovers
+# IPv6 between two zones without a policy: nothing goes through (review 3,
+# CI-M6); the positive control: the same with a policy
+ipv6_isolation() {
+  v6_profile v6iso
+  start_helper v6iso "$W/v6iso.toml" "$W/v6iso.secrets.toml"
+  local ca cb ia ib b6
+  ca="$(wpa_conf v6iso-a v6a 'ssid="axw-v6a"' 'key_mgmt=NONE')"
+  cb="$(wpa_conf v6iso-b v6b 'ssid="axw-v6b"' 'key_mgmt=NONE')"
+  ia="$(client v6a phy1 "$ca")"
+  ib="$(client v6b phy2 "$cb")"
+  v6_addr v6a "$ia" > /dev/null
+  b6="$(v6_addr v6b "$ib")"
+  # (A has a route to B: else the ping below would fail for no reason of ours)
+  sudo ip netns exec v6a ip -6 route get "$b6" || { echo "A has no route to B: the check would prove nothing"; return 1; }
+  if sudo ip netns exec v6a ping -6 -c 2 -W 2 "$b6"; then echo "IPv6 between zones without a policy went through"; return 1; fi
+  end_client v6a
+  end_client v6b
+  stop_helper v6iso
+  v6_profile v6allow allow
+  start_helper v6allow "$W/v6allow.toml" "$W/v6allow.secrets.toml"
+  ia="$(client v6a phy1 "$ca")"
+  ib="$(client v6b phy2 "$cb")"
+  v6_addr v6a "$ia" > /dev/null
+  b6="$(v6_addr v6b "$ib")"
+  sudo ip netns exec v6a ping -6 -c 3 -W 3 "$b6" || { echo "the allowed IPv6 path does not work: the isolation check proves nothing"; return 1; }
+  end_client v6a
+  end_client v6b
+  stop_helper v6allow
 }
 
-# a wrong passphrase does not get in; a WPA2-only client does not get into
-# a WPA3-only network
+# isolate_clients: two clients of one AP do not reach each other (review 3,
+# CI-M6); the positive control: the same AP without isolation
+iso_profile() {
+  { profile_head "$1"; cat <<PROFILE
+
+[[network]]
+id = "iso"
+role = "ap"
+radio = "r1"
+ssid = "axw-iso"
+zone = "lan"
+isolate_clients = $2
+
+[[zone]]
+id = "lan"
+PROFILE
+  } > "$W/$1.toml"
+  : > "$W/$1.secrets.toml"
+}
+
+isolate_clients() {
+  iso_profile iso true
+  start_helper iso "$W/iso.toml" "$W/iso.secrets.toml"
+  local ca cb ia ib aa ab
+  ca="$(wpa_conf iso-a isoA 'ssid="axw-iso"' 'key_mgmt=NONE')"
+  cb="$(wpa_conf iso-b isoB 'ssid="axw-iso"' 'key_mgmt=NONE')"
+  ia="$(client isoA phy1 "$ca")"
+  ib="$(client isoB phy2 "$cb")"
+  aa="$(dhcp isoA "$ia")"
+  ab="$(dhcp isoB "$ib")"
+  echo "A $aa, B $ab"
+  sudo ip netns exec isoA ping -c 1 -W 3 "${aa%.*}.1"
+  sudo ip netns exec isoB ping -c 1 -W 3 "${ab%.*}.1"
+  if sudo ip netns exec isoA ping -c 2 -W 2 "$ab"; then echo "isolated clients reached each other"; return 1; fi
+  end_client isoA
+  end_client isoB
+  stop_helper iso
+  iso_profile iso2 false
+  start_helper iso2 "$W/iso2.toml" "$W/iso2.secrets.toml"
+  ia="$(client isoA phy1 "$ca")"
+  ib="$(client isoB phy2 "$cb")"
+  aa="$(dhcp isoA "$ia")"
+  ab="$(dhcp isoB "$ib")"
+  echo "A $aa, B $ab"
+  sudo ip netns exec isoA ping -c 3 -W 3 "$ab" || { echo "clients of a plain AP do not reach each other: the isolation check proves nothing"; return 1; }
+  end_client isoA
+  end_client isoB
+  stop_helper iso2
+}
+
+# a wrong WPA2 passphrase and a wrong SAE password do not get in (review 3,
+# CI-M6); the positive controls: the right ones do
 wrong_key() {
   { profile_head wk; cat <<'PROFILE'
+
+[[network]]
+id = "w2"
+role = "ap"
+radio = "r1"
+ssid = "axw-wk2"
+security = { mode = "wpa2", secret = "w2-pw" }
+zone = "lan"
+
+[[network]]
+id = "w3"
+role = "ap"
+radio = "r1"
+ssid = "axw-wk3"
+security = { mode = "wpa3", secret = "w3-pw" }
+zone = "lan"
+
+[[zone]]
+id = "lan"
+PROFILE
+  } > "$W/wk.toml"
+  printf 'w2-pw = "the right passphrase"\nw3-pw = "the right sae password"\n' > "$W/wk.secrets.toml"
+  start_helper wk "$W/wk.toml" "$W/wk.secrets.toml"
+  local c
+  c="$(wpa_conf wk-bad2 wkb2 'ssid="axw-wk2"' 'key_mgmt=WPA-PSK' 'psk="a wrong passphrase"')"
+  client_refused wkb2 phy1 "$c" 20 > /dev/null
+  c="$(wpa_conf wk-bad3 wkb3 'ssid="axw-wk3"' 'key_mgmt=SAE' 'ieee80211w=2' 'sae_password="a wrong sae password"')"
+  client_refused wkb3 phy2 "$c" 20 > /dev/null
+  # (they did try: else the refusals prove nothing)
+  sudo grep -q 'Trying to associate\|Trying to authenticate\|WRONG_KEY\|may be incorrect' "$W/wkb2-wpa.log" \
+    || { echo "the wrong WPA2 passphrase was never tried"; sudo tail -n 30 "$W/wkb2-wpa.log"; return 1; }
+  sudo grep -q 'Trying to authenticate\|Trying to associate\|WRONG_KEY\|AUTH_FAILED' "$W/wkb3-wpa.log" \
+    || { echo "the wrong SAE password was never tried"; sudo tail -n 30 "$W/wkb3-wpa.log"; return 1; }
+  end_client wkb2
+  end_client wkb3
+  # the positive controls (a failure here: the refusals prove nothing)
+  c="$(wpa_conf wk-good2 wkg2 'ssid="axw-wk2"' 'key_mgmt=WPA-PSK' 'psk="the right passphrase"')"
+  client wkg2 phy1 "$c" > /dev/null
+  c="$(wpa_conf wk-good3 wkg3 'ssid="axw-wk3"' 'key_mgmt=SAE' 'ieee80211w=2' 'sae_password="the right sae password"')"
+  client wkg3 phy2 "$c" > /dev/null
+  end_client wkg2
+  end_client wkg3
+  stop_helper wk
+}
+
+# a WPA3-only network: no WPA2-only client, no client without PMF (review
+# 3, CI-M6); the positive control: an SAE client with PMF
+wpa3_only() {
+  { profile_head w3; cat <<'PROFILE'
 
 [[network]]
 id = "w3"
@@ -1135,34 +1431,166 @@ zone = "lan"
 [[zone]]
 id = "lan"
 PROFILE
-  } > "$W/wk.toml"
-  printf 'w3-pw = "the right sae password"\n' > "$W/wk.secrets.toml"
-  start_helper wk "$W/wk.toml" "$W/wk.secrets.toml"
-  local c rc=0
-  c="$(wpa_conf wk-bad wkb 'ssid="axw-w3"' 'key_mgmt=SAE' 'ieee80211w=2' 'sae_password="a wrong sae password"')"
-  if client wkb phy1 "$c" > /dev/null 2>&1; then echo "a wrong SAE password got in"; rc=1; fi
-  end_client wkb
-  radios_home
-  c="$(wpa_conf wk-wpa2 wk2 'ssid="axw-w3"' 'key_mgmt=WPA-PSK' 'psk="the right sae password"')"
-  if client wk2 phy1 "$c" > /dev/null 2>&1; then echo "a WPA2-only client got into a WPA3-only network"; rc=1; fi
-  end_client wk2
-  radios_home
-  c="$(wpa_conf wk-good wkg 'ssid="axw-w3"' 'key_mgmt=SAE' 'ieee80211w=2' 'sae_password="the right sae password"')"
-  client wkg phy1 "$c" > /dev/null || { echo "the right password did not get in: the checks prove nothing"; rc=1; }
-  end_client wkg
-  stop_helper wk || rc=1
-  return $rc
+  } > "$W/w3.toml"
+  printf 'w3-pw = "the right sae password"\n' > "$W/w3.secrets.toml"
+  start_helper w3 "$W/w3.toml" "$W/w3.secrets.toml"
+  local c i sr line
+  c="$(wpa_conf w3-psk w3a 'ssid="axw-w3"' 'key_mgmt=WPA-PSK' 'psk="the right sae password"')"
+  i="$(client_refused w3a phy1 "$c" 20)"
+  # the WPA2-only client did see the network, and it offers no WPA2-PSK
+  sr="$(sudo ip netns exec w3a wpa_cli -p /run/axw-ci/w3a -i "$i" scan_results 2>/dev/null || true)"
+  line="$(grep 'axw-w3' <<<"$sr" || true)"
+  [ -n "$line" ] || { echo "the WPA2-only client never saw the network: the check proves nothing"; echo "$sr"; return 1; }
+  echo "seen: $line"
+  case "$line" in *PSK*) echo "the WPA3-only network offers WPA2-PSK"; return 1 ;; esac
+  c="$(wpa_conf w3-nopmf w3b 'ssid="axw-w3"' 'key_mgmt=SAE' 'ieee80211w=0' 'sae_password="the right sae password"')"
+  client_refused w3b phy2 "$c" 20 > /dev/null
+  c="$(wpa_conf w3-good w3c 'ssid="axw-w3"' 'key_mgmt=SAE' 'ieee80211w=2' 'sae_password="the right sae password"')"
+  # the positive control (a failure here: the refusals prove nothing)
+  i="$(client w3c phy3 "$c")"
+  wpa_status w3c "$i" | grep -q 'key_mgmt=SAE'
+  end_client w3a
+  end_client w3b
+  end_client w3c
+  stop_helper w3
 }
 
-for s in "${@:-open_ap multi_ssid_isolation sae_and_transition owe enterprise mesh ibss nat_and_internet_only revert_without_confirm station_uplink hostile_netmask station_networkd ipv6_between_zones bridge_into_lan hostapd_restart sigkill_cleanup wrong_key dhcpcd_manager ufw_input}"; do
+# a system dhcpcd in manager mode (review 3, F1): the plan is refused, with
+# the reason. This one may only touch an interface that does not exist,
+# so the runner's own network stays as it is.
+dhcpcd_manager() {
+  for _ in $(seq 1 20); do
+    [ -z "$(pgrep -x dhcpcd || true)" ] && break
+    sleep 0.25
+  done
+  [ -z "$(pgrep -x dhcpcd || true)" ] || { echo "a dhcpcd runs already: $(pgrep -ax dhcpcd)"; return 1; }
+  printf 'allowinterfaces cinone0\nnohook resolv.conf\n' > "$W/mgr.conf"
+  sudo dhcpcd -M -B -f "$W/mgr.conf" > "$W/mgr-dhcpcd.log" 2>&1 &
+  echo $! > "$W/dhcpcd-manager.sudo"
+  local up=0 rc=0
+  for _ in $(seq 1 40); do
+    [ -n "$(pgrep -x dhcpcd || true)" ] && { up=1; break; }
+    sleep 0.25
+  done
+  [ "$up" = 1 ] || { echo "the test's dhcpcd manager did not start"; cat "$W/mgr-dhcpcd.log"; return 1; }
+  sleep 1
+  echo "dhcpcd manager: $(pgrep -ax dhcpcd | tr '\n' ' ')"
+  open_profile mgr
+  # (in the foreground, with the stop file already there: a helper that
+  # wrongly applies stops again at once)
+  echo mgr > "$W/current"
+  sysctl_snapshot > "$W/mgr.sysctl-before"
+  touch "$W/stop-mgr"
+  sudo timeout 120 "$H" --run-profile "$W/mgr.toml" "$W/mgr.secrets.toml" --until "$W/stop-mgr" > "$W/mgr.out" 2> "$W/mgr.log" || rc=$?
+  echo "the helper ended with $rc: $(cat "$W/mgr.out")"
+  dhcpcd_manager_stop
+  if grep -q '"applied":true' "$W/mgr.out" || [ "$rc" = 0 ]; then echo "applied beside a dhcpcd manager"; dump; return 1; fi
+  grep -q "dhcpcd runs as the system's manager" "$W/mgr.log" || { echo "the refusal does not name the dhcpcd manager:"; tail -n 40 "$W/mgr.log"; return 1; }
+  leftovers
+  sysctls_restored mgr
+}
+
+# a hostapd that dies is restarted, and the BSS interfaces it makes anew
+# take no RAs, no redirects either (review 3, F2)
+hostapd_restart() {
+  multi_profile hrs
+  start_helper hrs "$W/hrs.toml" "$W/hrs.secrets.toml"
+  local pids idx="" now ok=0
+  for _ in $(seq 1 20); do
+    [ -e /sys/class/net/axw0a1 ] && break
+    sleep 0.5
+  done
+  [ -e /sys/class/net/axw0a1 ] || { echo "no second BSS axw0a1"; ip -br link; return 1; }
+  idx="$(cat /sys/class/net/axw0a1/ifindex)"
+  ra_off
+  # (pgrep, then kill: `sudo pkill -f PATTERN` matches its own sudo, whose
+  # command line holds the pattern too)
+  pids="$(pgrep -f /run/axross-wifi/hostapd-r1 || true)"
+  [ -n "$pids" ] || { echo "no hostapd-r1 to kill"; return 1; }
+  # shellcheck disable=SC2086
+  sudo kill -KILL $pids
+  local back=0
+  for _ in $(seq 1 120); do
+    if grep -q 'restarted hostapd-r1 ' "$W/hrs.log"; then back=1; break; fi
+    sleep 0.5
+  done
+  [ "$back" = 1 ] || { echo "hostapd was not restarted"; dump; return 1; }
+  # the BSS interface made anew (hostapd removes and re-creates one that is
+  # left over), then its sysctls set by the helper
+  for _ in $(seq 1 30); do
+    now="$(cat /sys/class/net/axw0a1/ifindex 2>/dev/null || true)"
+    [ -n "$now" ] && [ "$now" != "$idx" ] && break
+    sleep 0.5
+  done
+  echo "axw0a1: ifindex $idx before, ${now:-none} after"
+  [ -n "$now" ] || { echo "hostapd did not make axw0a1 again"; dump; return 1; }
+  for _ in $(seq 1 20); do
+    if ra_off > /dev/null; then ok=1; break; fi
+    sleep 0.5
+  done
+  [ "$ok" = 1 ] || { ra_off || true; echo "after the restart, an interface of ours takes RAs or redirects"; return 1; }
+  # the network works again
+  local c i
+  c="$(wpa_conf hrs-b hrsB 'ssid="axw-b"' 'key_mgmt=NONE')"
+  i="$(client hrsB phy1 "$c")"
+  dhcp hrsB "$i" > /dev/null
+  end_client hrsB
+  stop_helper hrs
+}
+
+# SIGKILL of the helper, then --cleanup: nothing of ours stays (review 3,
+# CI-M6)
+sigkill_cleanup() {
+  open_profile kill
+  start_helper kill "$W/kill.toml" "$W/kill.secrets.toml"
+  local c i pids sp
+  c="$(wpa_conf kill-1 k1 'ssid="axw-kill"' 'key_mgmt=NONE')"
+  i="$(client k1 phy1 "$c")"
+  dhcp k1 "$i" > /dev/null
+  # the helper itself, not its sudo (sudo cannot pass a SIGKILL on)
+  pids="$(pgrep -f "^$H --run-profile $W/kill.toml" || true)"
+  [ -n "$pids" ] || { echo "no helper process found"; pgrep -af axross-wifi-helper || true; return 1; }
+  # shellcheck disable=SC2086
+  sudo kill -KILL $pids
+  sp="$(cat "$W/kill.pid")"
+  for _ in $(seq 1 40); do alive "$sp" || break; sleep 0.25; done
+  alive "$sp" && { echo "the helper's sudo did not end"; return 1; }
+  rm -f "$W/kill.pid"
+  end_client k1
+  # something was left (else --cleanup is not tested)
+  if leftovers > "$W/kill.left"; then echo "nothing was left after SIGKILL: the check proves nothing"; return 1; fi
+  echo "left after SIGKILL:"
+  cat "$W/kill.left"
+  sudo "$H" --cleanup > "$W/kill-cleanup.log" 2>&1 || { echo "--cleanup failed:"; cat "$W/kill-cleanup.log"; return 1; }
+  local gone=0
+  for _ in $(seq 1 20); do
+    if leftovers > /dev/null; then gone=1; break; fi
+    sleep 0.5
+  done
+  [ "$gone" = 1 ] || { leftovers; echo "--cleanup left these"; cat "$W/kill-cleanup.log"; return 1; }
+  sysctls_restored kill
+}
+
+# Not here: a client bridge (a 4-address station bridged into a wired
+# port, review 3, F6). It needs an upstream hostapd with wds_sta=1 and
+# wds_bridge, our station with 4addr in a bridge with a veth, and a wired
+# client behind it that gets the upstream's DHCP and RAs. Whether
+# mac80211_hwsim carries 4-address frames between namespaces, and how the
+# planner treats such a profile, have not been tried; a scenario written
+# blind would fail for reasons that say nothing about F6. Add it once that
+# has been tried by hand on a hwsim host.
+
+stale_leases
+for s in "${@:-open_ap multi_ssid_isolation sae_and_transition owe enterprise mesh ibss nat_and_internet_only revert_without_confirm station_uplink hostile_netmask station_networkd ipv6_between_zones ipv6_isolation isolate_clients wrong_key wpa3_only bridge_into_lan hostapd_restart sigkill_cleanup dhcpcd_manager ufw_input}"; do
   for x in $s; do run "$x" "$x"; done
 done
 
-if [ -s "$W/skipped" ]; then
-  echo "skipped scenarios (they did not run): $(tr '\n' ' ' < "$W/skipped")"
-fi
-if [ "$FAILED" != 0 ]; then
+echo
+log "passed:${PASSED:- none}"
+log "skipped (did not run):${SKIPPED:- none}"
+log "failed:${FAILED:- none}"
+if [ -n "$FAILED" ]; then
   echo "some scenarios failed"
   exit 1
 fi
-echo "all scenarios passed"
+echo "all scenarios that ran passed"

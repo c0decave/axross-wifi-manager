@@ -109,9 +109,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: AppArmor and dnsmasq (first: confined dnsmasq would fail every DHCP scenario)
+      # (first: Docker's ip_forward=1 would hide forwarding bugs; the
+      # helper switches forwarding per interface itself)
+      - name: No global IPv4 forwarding
+        run: sudo sysctl -w net.ipv4.ip_forward=0
+      - name: AppArmor and dnsmasq (a confined dnsmasq would fail every DHCP scenario)
         run: |
-          sudo aa-status 2>/dev/null | grep -i dnsmasq || echo "dnsmasq not listed by aa-status"
+          if command -v aa-status > /dev/null; then
+            sudo aa-status 2>&1 | head -n 3 || true
+            sudo aa-status 2>/dev/null | grep -i dnsmasq && echo "dnsmasq is confined" || echo "dnsmasq is not confined (yet: dnsmasq-base comes with the next steps)"
+          else
+            echo "no aa-status: AppArmor is not in use"
+          fi
       - name: Rust (rustup, 1.99.1)
         run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
       - run: cargo build --locked -p axross-wifi-cli -p axross-wifi-helper
@@ -133,16 +142,23 @@ jobs:
           ./target/debug/axross-wifi caps --replay hwsim-recording.json > replayed.txt
           ./target/debug/axross-wifi caps > live.txt
           diff -u live.txt replayed.txt | grep '^[-+] ' | grep -v 'device:\|driver\|virtual' && exit 1 || true
-      - name: Other firewalls' forward policy (Docker's) let the scenarios' traffic through; no global forwarding
+      - name: Other firewalls' forward policy (Docker's) let the scenarios' traffic through; still no global forwarding
         run: |
           sudo iptables -P FORWARD ACCEPT || true
-          # (Docker's ip_forward=1 would hide forwarding bugs: the helper
-          # switches forwarding per interface itself)
           sudo sysctl -w net.ipv4.ip_forward=0
       - name: Scenarios (helper test entry; clients in namespaces)
         run: scripts/ci/hwsim-scenarios.sh target/debug
+      - name: AppArmor and dnsmasq before the D-Bus run
+        if: always()
+        run: sudo aa-status 2>/dev/null | grep -i dnsmasq || echo "dnsmasq is not confined"
       - name: Through D-Bus and polkit as a user; takeover from NetworkManager
         run: scripts/ci/hwsim-dbus.sh target/debug
+      - name: Logs readable for the artifact (some are root's), the helper's journal
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/axw-dbus"
+          sudo journalctl -u axross-wifi-helper --no-pager > "$RUNNER_TEMP/axw-dbus/helper-journal.txt" 2>&1 || true
+          sudo chmod -R a+rX "$RUNNER_TEMP/axw-ci" "$RUNNER_TEMP/axw-dbus" 2>/dev/null || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -152,4 +168,5 @@ jobs:
             hwsim-recording.json
             ${{ runner.temp }}/axw-ci
             ${{ runner.temp }}/axw-dbus
+            !${{ runner.temp }}/axw-ci/pki
           if-no-files-found: ignore

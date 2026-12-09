@@ -22,10 +22,38 @@ fail() {
   exit 1
 }
 
+# NetworkManager's part failed: its log too
+nm_fail() {
+  echo "---- NetworkManager"
+  sudo journalctl -u NetworkManager --no-pager | tail -n 60 || true
+  nmcli device status 2>&1 || true
+  fail "$@"
+}
+
+# our interfaces, our table (captured first: `cmd | grep -q` under
+# pipefail can fail by SIGPIPE, and a failing cmd would read as "none")
+axw_links() {
+  local l
+  l="$(ip -br link)" || fail "ip link"
+  grep '^axw' <<<"$l" || true
+}
+axw_table() {
+  local t
+  t="$(sudo nft list tables)" || fail "nft list tables"
+  grep axross_wifi <<<"$t" || true
+}
+
 echo "== install"
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq polkitd > /dev/null
 sudo dist/install.sh "$T"
 sudo systemctl restart polkit
+# (review 3, CI-H2: a confined dnsmasq must have our paths)
+if command -v aa-status > /dev/null; then
+  sudo aa-status 2>&1 | grep -i dnsmasq || echo "AppArmor: dnsmasq is not confined"
+  sudo cat /etc/apparmor.d/local/usr.sbin.dnsmasq 2>/dev/null || true
+else
+  echo "AppArmor: no aa-status"
+fi
 
 echo "== a profile, as the user (secrets in the file)"
 export XDG_CONFIG_HOME="$W/user"
@@ -40,7 +68,7 @@ echo "== polkit refuses a user without an active session"
 if "$AXW" up dbus --yes > "$W/denied.txt" 2>&1; then fail "applied without polkit's yes"; fi
 cat "$W/denied.txt"
 grep -qi 'not authorized\|AccessDenied' "$W/denied.txt" || fail "not refused by polkit"
-ip -br link | grep -q '^axw' && fail "something was made although refused"
+[ -z "$(axw_links)" ] || fail "something was made although refused"
 
 echo "== the CI rule: the runner may"
 sudo mkdir -p /etc/polkit-1/rules.d
@@ -65,33 +93,41 @@ python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d["pend
 grep -q 'applying profile dbus' "$W/log.txt" || fail "log"
 fw="$("$AXW" fw show --json)"
 python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["nftables"]' "$fw" || fail "fw show"
+# phy3 is not ours and has no interface up: the helper refuses to make one
+SCANIF="$(iw dev | awk '/phy#3$/ {f=1; next} /phy#/ {f=0} f && /Interface/ {print $2; exit}')"
+[ -n "$SCANIF" ] || fail "no interface of phy3"
+sudo ip link set "$SCANIF" down
 scan="$("$AXW" scan phy3 --json 2>&1 || true)"
 echo "$scan" | head -n 5
-# phy3 is not ours and has no interface up: the helper refuses to make one
-grep -q 'not ours\|nothing is created' <<<"$scan" || fail "scan of a card that is not ours was not refused"
-# a card that is ours (in the running profile, no AP of ours on it): a
-# real survey
-"$AXW" radio add dbus r2 --phy phy4
-"$AXW" zone add dbus probe-wan --uplink
-"$AXW" net add dbus probe --role station --radio r2 --ssid axw-nowhere --zone probe-wan --client none
-"$AXW" up dbus --yes || fail "up with a second radio"
+grep -q 'not ours\|nothing is created' <<<"$scan" || fail "the scan of a card that is not ours, with no interface up, was not refused"
+# the same card with its station interface up (as a manager would have
+# it): a real survey, through that interface, that sees our AP on 2437 MHz
+sudo ip link set "$SCANIF" up
 sleep 11  # (one scan per user every 10 s)
-scan="$("$AXW" scan phy4 --json 2>&1 || true)"
-python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["survey"]["channels"]' "$scan" || { echo "$scan"; fail "no survey of our own radio"; }
-"$AXW" net rm dbus probe
-"$AXW" zone rm dbus probe-wan
-"$AXW" radio rm dbus r2
+scan="$("$AXW" scan phy3 --json 2>&1 || true)"
+sudo ip link set "$SCANIF" down
+python3 -I -c '
+import json, sys
+d = json.loads(sys.argv[1])
+ch = d["survey"]["channels"]
+assert ch, "no channels"
+c6 = [c for c in ch if c["freq_mhz"] == 2437]
+assert c6 and c6[0]["networks"] >= 1, "our AP on 2437 MHz was not seen"
+print(len(ch), "channels surveyed;", c6[0]["networks"], "network(s) on 2437 MHz")
+' "$scan" || { echo "$scan" | head -n 40; fail "no real survey"; }
 "$AXW" down || fail "down"
-ip -br link | grep -q '^axw' && fail "interfaces left"
-sudo nft list tables | grep -q axross_wifi && fail "table left"
+[ -z "$(axw_links)" ] || fail "interfaces left"
+[ -z "$(axw_table)" ] || fail "table left"
 
 echo "== revert on request: back to nothing"
 "$AXW" up dbus < /dev/null || fail "up (no answer: reverted)"
 sleep 2
-ip -br link | grep -q '^axw' && fail "the reverted change is still there"
-sudo nft list tables | grep -q axross_wifi && fail "the reverted table is still there"
+[ -z "$(axw_links)" ] || fail "the reverted change is still there"
+[ -z "$(axw_table)" ] || fail "the reverted table is still there"
 
 echo "== a Wi-Fi uplink through the real unit (dhcpcd in the sandbox), TunnelVision routes ignored"
+# (leases of the scenarios' runs: review 3, F9)
+sudo sh -c 'rm -f /var/lib/dhcpcd/axw*.lease*'
 sudo ip netns add up
 sudo iw phy phy1 set netns name up
 UPIF="$(sudo ip netns exec up iw dev | awk '/Interface/ {print $2; exit}')"
@@ -99,7 +135,9 @@ printf 'interface=%s\ndriver=nl80211\nssid=axw-upstream\nhw_mode=g\nchannel=1\nw
 sudo ip netns exec up hostapd -B "$W/up.conf" > /dev/null
 sudo ip netns exec up ip addr add 192.168.77.1/24 dev "$UPIF"
 sudo ip netns exec up dnsmasq --interface="$UPIF" --bind-interfaces --dhcp-range=192.168.77.50,192.168.77.60,12h --port=0 \
-  --dhcp-option=121,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1 --pid-file="$W/up-dnsmasq.pid" --dhcp-leasefile="$W/up.leases"
+  --dhcp-option-force=121,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1 \
+  --dhcp-option-force=249,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1 \
+  --pid-file="$W/up-dnsmasq.pid" --dhcp-leasefile="$W/up.leases"
 "$AXW" profile new sta
 "$AXW" radio add sta r1 --phy phy0
 "$AXW" zone add sta wan --uplink
@@ -112,7 +150,7 @@ for _ in $(seq 1 60); do
 done
 ip -4 -br addr show axw0s0 | grep -q 192.168.77. || fail "no DHCP lease for the station inside the unit"
 routes="$(ip route show table main)"
-grep -qE '^(0\.0\.0\.0/1|128\.0\.0\.0/1)' <<<"$routes" && fail "TunnelVision routes installed"
+if grep -qE '^(0\.0\.0\.0/1|128\.0\.0\.0/1)' <<<"$routes"; then fail "TunnelVision routes installed"; fi
 "$AXW" down || fail "down"
 sudo ip netns pids up | xargs -r sudo kill || true
 sudo ip netns del up
@@ -123,8 +161,8 @@ echo "== takeover from NetworkManager and handback"
 # with systemd-networkd
 sudo mkdir -p /etc/NetworkManager/conf.d
 printf '[keyfile]\nunmanaged-devices=*,except:interface-name:wlan*\n' | sudo tee /etc/NetworkManager/conf.d/99-axw-ci.conf > /dev/null
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager > /dev/null
-sudo systemctl restart NetworkManager
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager > /dev/null || nm_fail "installing NetworkManager"
+sudo systemctl restart NetworkManager || nm_fail "starting NetworkManager"
 WL="$(ls /sys/class/ieee80211/phy0/device/net 2>/dev/null | head -n 1 || true)"
 [ -z "$WL" ] && WL="$(iw dev | awk '/phy#0/ {f=1} f && /Interface/ {print $2; exit}')"
 st=""
@@ -133,17 +171,16 @@ for _ in $(seq 1 30); do
   case "$st" in *unmanaged*|"") sleep 1 ;; *) break ;; esac
 done
 echo "NetworkManager on $WL: $st"
-case "$st" in *rror*) sudo journalctl -u NetworkManager --no-pager | tail -n 40 ;; esac
-case "$st" in *unmanaged*|"") fail "NetworkManager does not manage $WL" ;; esac
-"$AXW" up dbus --yes || fail "up with NetworkManager"
-st="$(nmcli -g GENERAL.STATE device show "$WL")"
+case "$st" in *unmanaged*|""|*rror*) nm_fail "NetworkManager does not manage $WL" ;; esac
+"$AXW" up dbus --yes || nm_fail "up with NetworkManager"
+st="$(nmcli -g GENERAL.STATE device show "$WL" 2>&1)" || nm_fail "nmcli while up: $st"
 echo "while up: $st"
-case "$st" in *unmanaged*) ;; *) fail "not released from NetworkManager" ;; esac
-"$AXW" down || fail "down"
+case "$st" in *unmanaged*) ;; *) nm_fail "not released from NetworkManager" ;; esac
+"$AXW" down || nm_fail "down"
 sleep 2
-st="$(nmcli -g GENERAL.STATE device show "$WL")"
+st="$(nmcli -g GENERAL.STATE device show "$WL" 2>&1)" || nm_fail "nmcli after down: $st"
 echo "after down: $st"
-case "$st" in *unmanaged*) fail "not handed back to NetworkManager" ;; esac
+case "$st" in *unmanaged*) nm_fail "not handed back to NetworkManager" ;; esac
 
 echo "== secrets in a keyring (Secret Service)"
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gnome-keyring dbus-x11 > /dev/null
