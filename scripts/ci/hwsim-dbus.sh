@@ -68,7 +68,19 @@ python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["nftables"]'
 scan="$("$AXW" scan phy3 --json 2>&1 || true)"
 echo "$scan" | head -n 5
 # phy3 is not ours and has no interface up: the helper refuses to make one
-grep -q 'not ours\|nothing is created' <<<"$scan" || python3 -I -c 'import json,sys; json.loads(sys.argv[1])["survey"]' "$scan" || fail "scan"
+grep -q 'not ours\|nothing is created' <<<"$scan" || fail "scan of a card that is not ours was not refused"
+# a card that is ours (in the running profile, no AP of ours on it): a
+# real survey
+"$AXW" radio add dbus r2 --phy phy4
+"$AXW" zone add dbus probe-wan --uplink
+"$AXW" net add dbus probe --role station --radio r2 --ssid axw-nowhere --zone probe-wan --client none
+"$AXW" up dbus --yes || fail "up with a second radio"
+sleep 11  # (one scan per user every 10 s)
+scan="$("$AXW" scan phy4 --json 2>&1 || true)"
+python3 -I -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["survey"]["channels"]' "$scan" || { echo "$scan"; fail "no survey of our own radio"; }
+"$AXW" net rm dbus probe
+"$AXW" zone rm dbus probe-wan
+"$AXW" radio rm dbus r2
 "$AXW" down || fail "down"
 ip -br link | grep -q '^axw' && fail "interfaces left"
 sudo nft list tables | grep -q axross_wifi && fail "table left"
@@ -117,10 +129,11 @@ WL="$(ls /sys/class/ieee80211/phy0/device/net 2>/dev/null | head -n 1 || true)"
 [ -z "$WL" ] && WL="$(iw dev | awk '/phy#0/ {f=1} f && /Interface/ {print $2; exit}')"
 st=""
 for _ in $(seq 1 30); do
-  st="$(nmcli -g GENERAL.STATE device show "$WL" 2>/dev/null || true)"
+  st="$(nmcli -g GENERAL.STATE device show "$WL" 2>&1 || true)"
   case "$st" in *unmanaged*|"") sleep 1 ;; *) break ;; esac
 done
 echo "NetworkManager on $WL: $st"
+case "$st" in *rror*) sudo journalctl -u NetworkManager --no-pager | tail -n 40 ;; esac
 case "$st" in *unmanaged*|"") fail "NetworkManager does not manage $WL" ;; esac
 "$AXW" up dbus --yes || fail "up with NetworkManager"
 st="$(nmcli -g GENERAL.STATE device show "$WL")"
@@ -139,9 +152,11 @@ dbus-run-session -- bash -euo pipefail -c '
   export AXW_SECRETS=keyring
   export XDG_CONFIG_HOME="'"$W"'/keyring-user"
   printf "keyring passphrase 1\n" | "'"$AXW"'" secret set kx
-  "'"$AXW"'" secret list | grep -qx kx
+  "'"$AXW"'" secret list > "$XDG_CONFIG_HOME.list"
+  grep -qx kx "$XDG_CONFIG_HOME.list"
   [ ! -e "$XDG_CONFIG_HOME/axross-wifi/secrets.toml" ] || { echo "written to the file, not the keyring"; exit 1; }
   "'"$AXW"'" secret rm kx
-  ! "'"$AXW"'" secret list | grep -qx kx
+  "'"$AXW"'" secret list > "$XDG_CONFIG_HOME.list"
+  if grep -qx kx "$XDG_CONFIG_HOME.list"; then echo "kx is still there"; exit 1; fi
 ' || fail "keyring"
 echo "all D-Bus scenarios passed"

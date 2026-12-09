@@ -109,6 +109,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: AppArmor and dnsmasq (first: confined dnsmasq would fail every DHCP scenario)
+        run: |
+          sudo aa-status 2>/dev/null | grep -i dnsmasq || echo "dnsmasq not listed by aa-status"
       - name: Rust (rustup, 1.99.1)
         run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
       - run: cargo build --locked -p axross-wifi-cli -p axross-wifi-helper
@@ -117,6 +120,8 @@ jobs:
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hostapd wpasupplicant dnsmasq-base dhcpcd-base nftables iw openssl
           hostapd -v 2>&1 | head -n 1; wpa_supplicant -v | head -n 1; dnsmasq --version | head -n 1; nft --version
+      - name: dnsmasq's AppArmor profile (if any) allows our paths
+        run: scripts/ci/apparmor-dnsmasq.sh
       - name: mac80211_hwsim with five radios
         run: scripts/ci/hwsim-load.sh 5
       - name: caps against the radios (text, JSON, a recording replayed)
@@ -128,8 +133,12 @@ jobs:
           ./target/debug/axross-wifi caps --replay hwsim-recording.json > replayed.txt
           ./target/debug/axross-wifi caps > live.txt
           diff -u live.txt replayed.txt | grep '^[-+] ' | grep -v 'device:\|driver\|virtual' && exit 1 || true
-      - name: Other firewalls' forward policy (Docker's) let the scenarios' traffic through
-        run: sudo iptables -P FORWARD ACCEPT || true
+      - name: Other firewalls' forward policy (Docker's) let the scenarios' traffic through; no global forwarding
+        run: |
+          sudo iptables -P FORWARD ACCEPT || true
+          # (Docker's ip_forward=1 would hide forwarding bugs: the helper
+          # switches forwarding per interface itself)
+          sudo sysctl -w net.ipv4.ip_forward=0
       - name: Scenarios (helper test entry; clients in namespaces)
         run: scripts/ci/hwsim-scenarios.sh target/debug
       - name: Through D-Bus and polkit as a user; takeover from NetworkManager
@@ -141,4 +150,6 @@ jobs:
           path: |
             caps.json
             hwsim-recording.json
+            ${{ runner.temp }}/axw-ci
+            ${{ runner.temp }}/axw-dbus
           if-no-files-found: ignore

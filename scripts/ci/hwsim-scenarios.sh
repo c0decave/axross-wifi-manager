@@ -71,11 +71,13 @@ leftovers() {
   local bad=0 x
   x="$(ip -br link | grep '^axw' || true)"; [ -z "$x" ] || { echo "interfaces left: $x"; bad=1; }
   x="$(sudo nft list tables | grep axross_wifi || true)"; [ -z "$x" ] || { echo "tables left: $x"; bad=1; }
-  x="$( (ip rule; ip -6 rule) | grep -E 'lookup 310[0-9][0-9]' || true)"; [ -z "$x" ] || { echo "rules left: $x"; bad=1; }
+  x="$( (ip rule; ip -6 rule) | grep -E '^310[0-9][0-9]:' || true)"; [ -z "$x" ] || { echo "rules left: $x"; bad=1; }
   x="$( (ip route show table all; ip -6 route show table all) | grep -E 'table 310[0-9][0-9]' || true)"; [ -z "$x" ] || { echo "routes left: $x"; bad=1; }
   x="$(ls /run/udev/rules.d/00-axross-wifi* /run/systemd/network/00-axross-wifi-* 2>/dev/null || true)"; [ -z "$x" ] || { echo "runtime files left: $x"; bad=1; }
   x="$(sudo ls -A /run/axross-wifi 2>/dev/null || true)"; [ -z "$x" ] || { echo "/run/axross-wifi not empty: $x"; bad=1; }
   x="$(pgrep -af /run/axross-wifi/ || true)"; [ -z "$x" ] || { echo "programs left: $x"; bad=1; }
+  # (dhcpcd rewrites its title: "dhcpcd: axw0s0 [ip4]")
+  x="$(pgrep -af 'dhcpcd.*axw' || true)"; [ -z "$x" ] || { echo "dhcpcd left: $x"; bad=1; }
   return $bad
 }
 
@@ -92,7 +94,24 @@ stop_helper() {
   rm -f "$W/$1.pid"
   leftovers || { dump; return 1; }
   sysctl_snapshot > "$W/$1.sysctl-after"
-  diff -u "$W/$1.sysctl-before" "$W/$1.sysctl-after" || { echo "sysctls not restored"; return 1; }
+  # only the keys in both (radios move between namespaces, their
+  # interfaces come and go): a changed value is what counts
+  local changed
+  changed="$(join -j 1 <(sort "$W/$1.sysctl-before") <(sort "$W/$1.sysctl-after") 2>/dev/null | awk '$3 != $5' || true)"
+  if [ -z "$changed" ]; then
+    changed="$(python3 -I -c '
+import sys
+def load(f):
+    d = {}
+    for l in open(f):
+        k, _, v = l.partition(" = ")
+        d[k.strip()] = v.strip()
+    return d
+a, b = load(sys.argv[1]), load(sys.argv[2])
+print("\n".join(f"{k}: {a[k]} -> {b[k]}" for k in sorted(set(a) & set(b)) if a[k] != b[k]))
+' "$W/$1.sysctl-before" "$W/$1.sysctl-after")"
+  fi
+  [ -z "$changed" ] || { echo "sysctls not restored:"; echo "$changed"; return 1; }
 }
 
 # client NS PHY CONF: move PHY into NS, connect with wpa_supplicant; prints
@@ -232,12 +251,14 @@ connect() {
 
 # our interfaces take no router advertisements, no redirects (review 2, N1)
 ra_off() {
-  local i bad=0
+  local i bad=0 n=0
   for i in $(ip -br link | awk '/^axw/ {print $1}' | cut -d@ -f1); do
+    n=$((n + 1))
     [ -e "/proc/sys/net/ipv6/conf/$i/accept_ra" ] || continue
     [ "$(cat "/proc/sys/net/ipv6/conf/$i/accept_ra")" = 0 ] || { echo "$i takes router advertisements"; bad=1; }
     [ "$(cat "/proc/sys/net/ipv6/conf/$i/accept_redirects")" = 0 ] || { echo "$i takes redirects"; bad=1; }
   done
+  [ "$n" -gt 0 ] || { echo "no interface of ours to check"; return 1; }
   return $bad
 }
 
@@ -257,24 +278,70 @@ for _ in range(3):
 ' "$2"
 }
 
+# how many RAs an interface received (/proc/net/dev_snmp6)
+ra_count() {
+  awk '$1 == "Icmp6InType134" {print $2}' "/proc/net/dev_snmp6/$1" 2>/dev/null || echo 0
+}
+
+# send_ra_checked NS IFACE OURS: the RA must arrive on OURS, and leave
+# nothing behind
+send_ra_checked() {
+  local before after
+  before="$(ra_count "$3")"
+  send_ra "$1" "$2"
+  sleep 3
+  after="$(ra_count "$3")"
+  [ "$after" -gt "$before" ] || { echo "the test RA never reached $3: the check would prove nothing"; return 1; }
+  no_rogue_ra
+}
+
 # nothing from a rogue RA on the host: no default route, no address
 no_rogue_ra() {
   local r
+  r="$(ip -6 route show table all proto ra 2>/dev/null | grep axw || true)"
+  [ -z "$r" ] || { echo "routes from a rogue RA:"; echo "$r"; return 1; }
   r="$(ip -6 route show default; ip -6 addr show | grep -i '2001:db8:bad' || true)"
   if grep -q 'axw\|2001:db8:bad' <<<"$r"; then echo "a rogue router advertisement was taken:"; echo "$r"; return 1; fi
 }
 
+# dhcpcd's and networkd's leases of our interfaces from earlier scenarios
+stale_leases() {
+  sudo sh -c 'rm -f /var/lib/dhcpcd/axw*.lease* /var/lib/dhcpcd/axw*-*.lease*' 2>/dev/null || true
+  for i in $(ls /sys/class/net | grep '^axw' || true); do
+    sudo rm -f "/run/systemd/netif/leases/$(cat "/sys/class/net/$i/ifindex")" 2>/dev/null || true
+  done
+}
+
+# skip REASON: the scenario cannot run here (reported as SKIPPED)
+skip() {
+  echo "SKIPPED: $1"
+  echo "$CURRENT_SCENARIO" >> "$W/skipped"
+}
+
 run() {
   local name="$1" rc
+  CURRENT_SCENARIO="$name"
+  export CURRENT_SCENARIO
   shift
   log "scenario $name"
   # (a subshell with errexit of its own: a function called as an `if`
   # condition would run with errexit off)
+  stale_leases
   set +e
-  ( set -e; "$@" )
+  # a scenario that hangs is ended after 10 minutes and counts as failed
+  ( set -e; "$@" ) &
+  local sp=$! t=0
+  while kill -0 "$sp" 2>/dev/null; do
+    sleep 1
+    t=$((t + 1))
+    if [ "$t" -ge 600 ]; then echo "scenario $name timed out"; kill -TERM "$sp" 2>/dev/null || true; break; fi
+  done
+  wait "$sp"
   rc=$?
   set -e
-  if [ "$rc" = 0 ]; then
+  if [ "$rc" = 0 ] && grep -qx "$name" "$W/skipped" 2>/dev/null; then
+    log "scenario $name: SKIPPED"
+  elif [ "$rc" = 0 ]; then
     log "scenario $name: ok"
   else
     log "scenario $name: FAILED"
@@ -324,9 +391,7 @@ PROFILE
   sudo ip netns exec cli1 ping -c 2 -W 3 "${ip%.*}.1"
   # a client that plays router (review 2, N1): the host takes nothing
   ra_off
-  send_ra cli1 "$ifc"
-  sleep 3
-  no_rogue_ra
+  send_ra_checked cli1 "$ifc" axw0a0
   end_client cli1
   stop_helper open
 }
@@ -722,8 +787,8 @@ CONF
   sudo ip netns exec up hostapd -B -P "$W/up-hostapd.pid" "$W/up-hostapd.conf" > "$W/up-hostapd.log"
   sudo ip netns exec up ip addr add 192.168.77.1/24 dev "$ifc"
   sudo ip netns exec up dnsmasq --interface="$ifc" --bind-interfaces --dhcp-range=192.168.77.50,192.168.77.60,12h --port=0 \
-    --dhcp-option=121,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1 \
-    --dhcp-option=249,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1 \
+    --dhcp-option-force=121,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1 \
+    --dhcp-option-force=249,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1 \
     --pid-file="$W/up-dnsmasq.pid" --dhcp-leasefile="$W/up.leases"
   { profile_head station; cat <<'PROFILE'
 
@@ -752,11 +817,18 @@ PROFILE
   r="$(ip route show table main)"
   if grep -qE '^(0\.0\.0\.0/1|128\.0\.0\.0/1)' <<<"$r"; then echo "the upstream's routes were installed:"; echo "$r"; return 1; fi
   if grep -E '^default' <<<"$r" | grep -q axw0s0; then echo "the uplink took the default route"; return 1; fi
+  # the positive control: a plain dhcpcd (its distribution's config) on
+  # another radio does get the pushed routes, so they were on the wire
+  local pc pci
+  pc="$(wpa_conf station-pc pc 'ssid="axw-upstream"' 'key_mgmt=WPA-PSK' 'psk="upstream-pass-1"')"
+  pci="$(client pc phy2 "$pc")"
+  dhcp pc "$pci" > /dev/null
+  sudo ip netns exec pc ip route | grep -qE '^0\.0\.0\.0/1' \
+    || { echo "a plain dhcpcd got no option-121 route: the TunnelVision check proves nothing"; sudo ip netns exec pc ip route; return 1; }
+  end_client pc
   # nor its router advertisements (review 2, N1)
   ra_off
-  send_ra up "$ifc"
-  sleep 3
-  no_rogue_ra
+  send_ra_checked up "$ifc" axw0s0
   stop_helper station
   end_client up
 }
@@ -821,12 +893,12 @@ hostile_netmask() {
 # routes from options 121/249, no default route in main
 station_networkd() {
   if ! systemctl is-active -q systemd-networkd; then
-    echo "systemd-networkd does not run here: scenario skipped"
+    skip "systemd-networkd does not run here"
     return 0
   fi
   local ifc
   ifc="$(upstream_ap 192.168.77.1/24 --dhcp-range=192.168.77.50,192.168.77.60,12h \
-    --dhcp-option=121,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1)"
+    --dhcp-option-force=121,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1)"
   station_profile snd networkd
   start_helper snd "$W/snd.toml" "$W/snd.secrets.toml"
   for _ in $(seq 1 60); do
@@ -839,9 +911,7 @@ station_networkd() {
   if grep -qE '^(0\.0\.0\.0/1|128\.0\.0\.0/1)' <<<"$r"; then echo "networkd installed the upstream's routes:"; echo "$r"; return 1; fi
   if grep -E '^default' <<<"$r" | grep -q axw0s0; then echo "networkd made the uplink the default route"; return 1; fi
   ra_off
-  send_ra up "$ifc"
-  sleep 3
-  no_rogue_ra
+  send_ra_checked up "$ifc" axw0s0
   stop_helper snd
   end_client up
 }
@@ -850,7 +920,7 @@ station_networkd() {
 # plan says so, with the command
 ufw_input() {
   if ! command -v ufw > /dev/null; then
-    echo "no ufw here: scenario skipped"
+    skip "no ufw here"
     return 0
   fi
   sudo ufw --force enable > /dev/null
@@ -982,10 +1052,115 @@ PROFILE
   end_client lan
 }
 
-for s in "${@:-open_ap multi_ssid_isolation sae_and_transition owe enterprise mesh ibss nat_and_internet_only revert_without_confirm station_uplink hostile_netmask station_networkd ipv6_between_zones bridge_into_lan ufw_input}"; do
+open_profile() {
+  { profile_head "$1"; cat <<PROFILE
+
+[[network]]
+id = "open"
+role = "ap"
+radio = "r1"
+ssid = "axw-$1"
+zone = "lan"
+
+[[zone]]
+id = "lan"
+PROFILE
+  } > "$W/$1.toml"
+  : > "$W/$1.secrets.toml"
+}
+
+# a system dhcpcd manager (review 3, F1) refuses the plan: here one that
+# may only touch an interface that does not exist, so the runner is safe
+dhcpcd_manager() {
+  printf 'allowinterfaces cinone0\nnohook resolv.conf\n' > "$W/mgr.conf"
+  sudo dhcpcd -M -B -f "$W/mgr.conf" > "$W/mgr-dhcpcd.log" 2>&1 &
+  local mp=$! rc=0
+  for _ in $(seq 1 20); do pgrep -f 'dhcpcd' > /dev/null && break; sleep 0.25; done
+  open_profile mgr
+  if start_helper mgr "$W/mgr.toml" "$W/mgr.secrets.toml" 2>/dev/null; then
+    echo "applied beside a dhcpcd manager"; rc=1
+    stop_helper mgr || true
+  fi
+  sudo grep -q "dhcpcd runs as the system's manager" "$W/mgr.log" || { echo "no refusal naming the dhcpcd manager"; sudo cat "$W/mgr.log"; rc=1; }
+  rm -f "$W/mgr.pid"
+  sudo kill "$mp" 2>/dev/null || true
+  sudo pkill -f "dhcpcd -M -B -f $W/mgr.conf" 2>/dev/null || true
+  leftovers || rc=1
+  return $rc
+}
+
+# a hostapd that dies is restarted, and the BSS interfaces it makes anew
+# take no RAs either (review 3, F2)
+hostapd_restart() {
+  multi_profile hrs
+  start_helper hrs "$W/hrs.toml" "$W/hrs.secrets.toml"
+  ra_off
+  sudo pkill -KILL -f /run/axross-wifi/hostapd-r1 || { echo "no hostapd to kill"; return 1; }
+  local back=0
+  for _ in $(seq 1 60); do
+    if sudo grep -q 'restarted hostapd-r1' "$W/hrs.log"; then back=1; break; fi
+    sleep 0.5
+  done
+  [ "$back" = 1 ] || { echo "hostapd was not restarted"; return 1; }
+  sleep 3
+  ra_off
+  stop_helper hrs
+}
+
+# SIGKILL of the helper, then --cleanup: nothing of ours stays
+sigkill_cleanup() {
+  open_profile kill
+  start_helper kill "$W/kill.toml" "$W/kill.secrets.toml"
+  sudo kill -KILL "$(cat "$W/kill.pid")" 2>/dev/null || true
+  sudo pkill -KILL -f 'axross-wifi-helper --run-profile' 2>/dev/null || true
+  sleep 1
+  rm -f "$W/kill.pid"
+  sudo "$H" --cleanup
+  leftovers
+}
+
+# a wrong passphrase does not get in; a WPA2-only client does not get into
+# a WPA3-only network
+wrong_key() {
+  { profile_head wk; cat <<'PROFILE'
+
+[[network]]
+id = "w3"
+role = "ap"
+radio = "r1"
+ssid = "axw-w3"
+security = { mode = "wpa3", secret = "w3-pw" }
+zone = "lan"
+
+[[zone]]
+id = "lan"
+PROFILE
+  } > "$W/wk.toml"
+  printf 'w3-pw = "the right sae password"\n' > "$W/wk.secrets.toml"
+  start_helper wk "$W/wk.toml" "$W/wk.secrets.toml"
+  local c rc=0
+  c="$(wpa_conf wk-bad wkb 'ssid="axw-w3"' 'key_mgmt=SAE' 'ieee80211w=2' 'sae_password="a wrong sae password"')"
+  if client wkb phy1 "$c" > /dev/null 2>&1; then echo "a wrong SAE password got in"; rc=1; fi
+  end_client wkb
+  radios_home
+  c="$(wpa_conf wk-wpa2 wk2 'ssid="axw-w3"' 'key_mgmt=WPA-PSK' 'psk="the right sae password"')"
+  if client wk2 phy1 "$c" > /dev/null 2>&1; then echo "a WPA2-only client got into a WPA3-only network"; rc=1; fi
+  end_client wk2
+  radios_home
+  c="$(wpa_conf wk-good wkg 'ssid="axw-w3"' 'key_mgmt=SAE' 'ieee80211w=2' 'sae_password="the right sae password"')"
+  client wkg phy1 "$c" > /dev/null || { echo "the right password did not get in: the checks prove nothing"; rc=1; }
+  end_client wkg
+  stop_helper wk || rc=1
+  return $rc
+}
+
+for s in "${@:-open_ap multi_ssid_isolation sae_and_transition owe enterprise mesh ibss nat_and_internet_only revert_without_confirm station_uplink hostile_netmask station_networkd ipv6_between_zones bridge_into_lan hostapd_restart sigkill_cleanup wrong_key dhcpcd_manager ufw_input}"; do
   for x in $s; do run "$x" "$x"; done
 done
 
+if [ -s "$W/skipped" ]; then
+  echo "skipped scenarios (they did not run): $(tr '\n' ' ' < "$W/skipped")"
+fi
 if [ "$FAILED" != 0 ]; then
   echo "some scenarios failed"
   exit 1

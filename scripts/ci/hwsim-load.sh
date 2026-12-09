@@ -22,6 +22,17 @@ if modinfo mac80211_hwsim >/dev/null 2>&1; then
   sudo modprobe mac80211_hwsim radios="$RADIOS"
 else
   echo "mac80211_hwsim not packaged for $KREL: building it from the kernel source"
+  # preflight: an unsigned module cannot load under lockdown or Secure
+  # Boot, and hwsim needs mac80211 as a module
+  if grep -q '\[integrity\]\|\[confidentiality\]' /sys/kernel/security/lockdown 2>/dev/null; then
+    echo "the kernel is locked down ($(cat /sys/kernel/security/lockdown)): a module built here cannot be loaded"; exit 1
+  fi
+  if command -v mokutil > /dev/null && mokutil --sb-state 2>/dev/null | grep -q 'SecureBoot enabled'; then
+    echo "Secure Boot is on: a module built here cannot be loaded"; exit 1
+  fi
+  if [ -f "/boot/config-$KREL" ] && ! grep -q '^CONFIG_MAC80211=m' "/boot/config-$KREL"; then
+    echo "this kernel has no modular mac80211 ($(grep '^CONFIG_MAC80211=' "/boot/config-$KREL" || echo 'not set')): hwsim cannot be built for it"; exit 1
+  fi
   sudo apt-get install -y -qq "linux-headers-$KREL" make
   VER="$(echo "$KREL" | cut -d. -f1,2)"
   WORK="$(mktemp -d)"

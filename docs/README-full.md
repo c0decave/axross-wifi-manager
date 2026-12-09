@@ -52,6 +52,8 @@ The details are in [DESIGN.md](DESIGN.md).
 
 You need these from your distribution: `hostapd`, `wpa_supplicant` (`wpasupplicant` on Debian/Ubuntu), `dnsmasq` (`dnsmasq-base` on Debian/Ubuntu), `dhcpcd` (`dhcpcd-base` on Debian/Ubuntu), `nftables`, `iw`, systemd, polkit and D-Bus. Nothing of these is bundled: the helper uses your distribution's programs (dnsmasq keeps its own privilege drop to its user). When one is missing, `profile check` and `up` say which package to install.
 
+**AppArmor.** Where the distribution confines dnsmasq with an enforced AppArmor profile (`/etc/apparmor.d/usr.sbin.dnsmasq`), that profile must allow our instances' folder: `dist/install.sh` adds `/run/axross-wifi/** rw` to `/etc/apparmor.d/local/usr.sbin.dnsmasq` and reloads the profile (`dist/apparmor/usr.sbin.dnsmasq.axross-wifi`). Packages do the same. Without it dnsmasq fails at start and the apply goes back.
+
 From source (Rust 1.95 or newer):
 
 ```sh
