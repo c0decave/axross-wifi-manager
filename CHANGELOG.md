@@ -40,6 +40,7 @@ axross-wifi-manager brings up and manages several Wi-Fi networks at once on Linu
 - **Multi-radio cards** (Linux 6.12 `WIPHY_RADIOS`): each radio's own combinations are read and checked.
 - **No rogue routers:** our interfaces take no router advertisements or redirects, and the firewall accepts only the ICMP types a network needs.
 - **Hostile leases:** a Wi-Fi uplink whose lease would take over routes (a wide mask, a router outside its subnet, a subnet over the host's networks or a VPN endpoint) is taken down.
+- **System dhcpcd managers** are detected (also with dhcpcd 9+'s rewritten titles) and refuse the plan until they are told to leave our interfaces alone.
 - **Sessions over tunnels:** a card that carries an SSH or mosh session, also one through a VPN that rides on it, is protected; a change that takes it cannot be kept at once.
 - **The CLI** with every action of the GUI.
 - **The GUI** (Hallmark Console look): a canvas built with wires between ports, a networks editor, a firewall matrix, radios with the survey, the log, and a keep-or-revert dialog with "Revert now". `--demo` mode. Helper calls never block the window (time limits on every call). README screenshots rendered without a GPU in CI.

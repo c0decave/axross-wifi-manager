@@ -4,7 +4,7 @@ Bring up and manage **several Wi-Fi networks at once** on Linux. You get access 
 
 It checks what each USB stick or PCIe card can do, plans addresses, DHCP and DNS, suggests routes and sets nftables rules for "what goes where". It comes as an egui GUI with a canvas to build the setup, and as a CLI with the same actions. Changes go through a small privileged helper (systemd + polkit) with an allowlist.
 
-**Status: before the first release.** Everything is built and tested against simulated radios (mac80211_hwsim in CI). It has **not yet been run on real sticks**.
+**Status: before the first release.** Everything is built and unit-tested; scenarios against simulated radios (mac80211_hwsim) are written for CI, but **the CI has not run yet**, and it has **not yet been run on real sticks**.
 
 ![The canvas: radios, networks, zones and uplinks, with the policies between them](docs/screenshots/canvas.png)
 

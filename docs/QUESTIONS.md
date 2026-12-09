@@ -10,7 +10,7 @@ Each question had a safe default built first. The owner answered all nine on 202
   - Built: `release_from_iwd = true` on the radio (`--release-from-iwd`); `up` in the CLI and the GUI ask for it when iwd holds a selected card. The drop-in lives in `/run/systemd/system/iwd.service.d/zz-axross-wifi.conf`, repeats iwd's effective command (every admin drop-in applied) with `-P <phys>`, is checked to win and iwd to have let go, and is removed (iwd restarted again) on stop, revert and crash cleanup. (DESIGN § 3.6)
 - **Q3. Taking the uplink card.**
   - Decided: possible with an explicit flag and a clear warning; a card that carries the current session is refused unless forced.
-  - Built: `allow_uplink_takeover` (`--allow-uplink`) and `force_session_takeover` (`--force-session`), GUI switches with a warning line; the session card is found from the established TCP connections; such a plan is applied only with keep-or-revert, and a revert hands the card back. (DESIGN § 3.6, § 5.4)
+  - Built: `allow_uplink_takeover` (`--allow-uplink`) and `force_session_takeover` (`--force-session`), GUI switches with a warning line; the session card is found from the live connections (TCP, connected UDP, utmp logins such as mosh), routed to their interfaces, with tunnels, bonds, bridges and VLANs followed to the cards they ride on; such a plan is applied only with keep-or-revert, and a revert hands the card back. (DESIGN § 3.6, § 5.4)
 - **Q4. Captive portal for guest networks.**
   - Decided: not wanted. Not built.
 - **Q5. IPv6 to the internet without a delegated prefix.**

@@ -9,7 +9,7 @@ axross-wifi-manager brings up **several Wi-Fi networks at once** on Linux:
 
 It checks what each USB stick or PCIe card supports. It plans addresses, DHCP and DNS, suggests and sets routes, and sets nftables rules for "what goes where". There is a GUI (egui, with a canvas to build the setup) and a CLI that can do everything the GUI does.
 
-**Status:** everything described here is built. It is tested by unit tests and against simulated radios (mac80211_hwsim scenarios in CI). **It has not been run on real sticks yet.** Three independent reviews come before the first release; the first one's findings are fixed.
+**Status:** everything described here is built and unit-tested. Scenarios against simulated radios (mac80211_hwsim) are written for CI, but **the CI has not run yet**, and **it has not been run on real sticks yet.** Three independent reviews came before the first preview; their findings are fixed.
 
 ![The canvas](screenshots/canvas.png)
 
@@ -260,7 +260,7 @@ The firewall is one nftables table, `inet axross_wifi`:
 - **forwarding** is switched on only where needed: IPv4 per interface; where it was off on one of your interfaces before, a guard rule lets that interface forward only to and from our networks, so it does not become a router between your other networks. IPv6 forwarding has only a global switch; when it was off, a guard rule does the same for IPv6, and your interfaces keep their router advertisements (`accept_ra = 2`). Everything goes back on stop;
 - `axross-wifi fw show NAME` prints the ruleset for a profile, `axross-wifi fw show` the one that runs.
 
-- the host never takes a router advertisement or a redirect from our networks: a guest (or a café's network on a Wi-Fi uplink) cannot become this machine's router;
+- the host takes no router advertisement or redirect from our networks: the firewall table that drops them is in place before our first interface exists, and every interface of ours has `accept_ra = 0` and `accept_redirects = 0` from the moment the kernel makes it (also hostapd's further SSID interfaces after a restart). A guest, or a café's network on a Wi-Fi uplink, cannot become this machine's router;
 - "internet only" also keeps out of a Wi-Fi uplink's own LAN, as soon as its lease is in.
 
 If **another firewall** drops forwarded traffic (firewalld, ufw, Docker's FORWARD policy), or drops what our clients send the host (firewalld's and ufw's input policy: no DHCP, no DNS), our accept cannot override it. The plan says so, names the chain and gives the exact command (`firewall-cmd …`, `ufw allow …`).
@@ -281,7 +281,7 @@ axross-wifi down            # everything off, cards handed back
 
 "No" reverts at once; no answer reverts when the time is up. **Revert means the whole change**: networks, programs, cards taken from the system, sysctls, routes and the firewall go back exactly to the last state you kept, or, if you never kept one, everything is taken down and every card handed back. A second `up` while one is pending keeps the same way back. You can also answer later with `axross-wifi confirm ID` or `axross-wifi revert ID`; the GUI has **Keep** and **Revert now**. Answer at once with `--yes`. Scripts may skip the timer with `--no-confirm`. The time is the profile's `confirm_seconds` (default 30).
 
-**Your own connection.** A card that carries a connection from another machine right now (your SSH or mosh session, also one through a VPN that rides on that card) is never taken unless the radio says `force_session_takeover = true` (`radio add … --force-session`), and even then only with the keep-or-revert question: if taking it cuts your session and you cannot answer, the card is handed back when the time is up and you can log in again. The same holds for the card of the host's internet connection, also when the default route goes through a VPN on that card (`allow_uplink_takeover`, `--allow-uplink`). `up --yes` refuses such a profile: the question must come through the session itself, and the change cannot be kept within its first 5 seconds. A second `up` while such a change is pending still needs the question. The autostart at boot takes what the profile allows (nobody is there to answer).
+**Your own connection.** A card that carries a connection from another machine right now (your SSH or mosh session, also one through a VPN that rides on that card) is never taken unless the radio says `force_session_takeover = true` (`radio add … --force-session`), and even then only with the keep-or-revert question: if taking it cuts your session and you cannot answer, the card is handed back when the time is up and you can log in again. The same holds for the card of the host's internet connection, also when the default route goes through a VPN on that card (`allow_uplink_takeover`, `--allow-uplink`). `up --yes` refuses such a profile: the question must come through the session itself, and the change cannot be kept within its first 5 seconds. Anything typed before the question is thrown away, and the answer is the word `keep`, not a single key. A second `up` while such a change is pending still needs the question. The autostart at boot takes what the profile allows (nobody is there to answer).
 
 The helper only changes what differs from what runs. One network can go up or down without the others noticing, unless they share a radio: that radio's hostapd restarts.
 
@@ -308,7 +308,7 @@ Each suggestion explains itself and says which profile change it makes. The sugg
 - **IPv6**: the networks get unique local addresses. To the internet they use IPv4, or NAT66 if you switch it on (`nat66 = true`).
 - **Another firewall in the way.**
 
-IPv4 subnets come from `10.42.0.0/16` (configurable, private address space only). Each network gets a /24 that does not overlap anything the host uses. The router is `.1` and DHCP hands out `.100`-`.199`. A Wi-Fi uplink's DHCP client never takes over the host's default route unless you set `default_route = true`, and it **ignores routes pushed by the upstream network** (DHCP options 121/249, the TunnelVision attack, CVE-2024-3661) and IPv6 router advertisements there (dhcpcd and networkd alike; the interface itself takes no RAs). A **hostile lease** — a mask wider than /16, a router outside its subnet, a subnet over your other networks or your VPN's server — takes the uplink down within two seconds (`axross-wifi status` says why): an untrusted hotspot cannot steer the host's other traffic, VPN included.
+IPv4 subnets come from `10.42.0.0/16` (configurable, private address space only). Each network gets a /24 that does not overlap anything the host uses. The router is `.1` and DHCP hands out `.100`-`.199`. A Wi-Fi uplink's DHCP client never takes over the host's default route unless you set `default_route = true`, and it **ignores routes pushed by the upstream network** (DHCP options 121/249, the TunnelVision attack, CVE-2024-3661) and IPv6 router advertisements there (dhcpcd and networkd alike; the interface itself takes no RAs). A **hostile lease** — a mask wider than /16 (wider than /24 for public addresses), a router outside its subnet, a subnet over your other networks, your VPN's server or your DNS servers — takes the uplink down within about two seconds (`axross-wifi status` says why), also while another apply runs. For those seconds its route exists: dhcpcd installs the subnet route before anyone can look at the lease. Within that rule a hotspot can still reach addresses on its own link only.
 
 When a zone has no IPv6 way out, its router advertisements say "no default router", so clients keep using IPv4 for the internet.
 
@@ -376,7 +376,7 @@ When a change is pending, a dialog asks **"Keep these changes?"** with **Keep** 
 
 **The interfaces we create** (`axw*`) are kept away from NetworkManager and networkd by a runtime udev rule.
 
-**A system dhcpcd** in manager mode would also act on them. The plan warns; add `denyinterfaces axw*` to `/etc/dhcpcd.conf`.
+**A system dhcpcd** in manager mode (Debian/Ubuntu `dhcpcd-base`, Arch, Raspberry Pi OS) would start DHCP on our interfaces too, where a Wi-Fi guest could answer as this host's DHCP server, DNS and router. So the plan is **refused** until `/etc/dhcpcd.conf` says `denyinterfaces axw*` (then `systemctl restart dhcpcd`). A Wi-Fi uplink cannot use dhcpcd at all while a manager runs (ours would hand the interface over to it): use `client = "networkd"` or `"static"`.
 
 **The card carrying your internet stays yours:** it is refused unless the radio says `allow_uplink_takeover = true` (`--allow-uplink`, with a warning). **The card carrying your SSH session** is refused unless `force_session_takeover = true` (`--force-session`), and then only with keep-or-revert (see [Running a profile](#running-a-profile)).
 
