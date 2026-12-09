@@ -650,6 +650,18 @@ fn wpa_join(cx: &mut GenCtx<'_>, n: &Network, ifname: &str, freq: u32) -> Unit {
     }
 }
 
+/// IPv6 leaves the network's zone (an allow edge, or NAT with nat66).
+fn v6_egress(p: &crate::profile::Profile, n: &Network) -> bool {
+    p.policies.iter().any(|x| {
+        x.from == n.zone
+            && match x.action {
+                crate::profile::Action::Allow => true,
+                crate::profile::Action::Nat | crate::profile::Action::Internet => p.settings.nat66,
+                crate::profile::Action::Deny => false,
+            }
+    })
+}
+
 fn dnsmasq(
     cx: &mut GenCtx<'_>,
     n: &Network,
@@ -662,15 +674,12 @@ fn dnsmasq(
     let mut f = File::new(&format!("dnsmasq for network {} on {ifname}", n.id));
     // IPv6 leaves the zone only through an allow edge, or NAT with nat66
     let p = cx.profile;
-    let v6_egress = p.policies.iter().any(|x| {
-        x.from == n.zone
-            && match x.action {
-                crate::profile::Action::Allow => true,
-                crate::profile::Action::Nat | crate::profile::Action::Internet => p.settings.nat66,
-                crate::profile::Action::Deny => false,
-            }
-    });
+    let v6_egress = v6_egress(p, n);
     f.kv("interface", ifname);
+    // dnsmasq adds lo to every --interface list: without this each instance
+    // binds 127.0.0.1:53 and the second one (or one beside a local
+    // resolver) cannot start
+    f.kv("except-interface", "lo");
     f.line("bind-interfaces");
     f.line("no-hosts");
     f.line("dhcp-authoritative");
@@ -756,6 +765,9 @@ fn dhcpcd(cx: &mut GenCtx<'_>, n: &Network, ifname: &str) -> Unit {
         f.line("nogateway");
         f.line("metric 3000");
     }
+    // no hook script at all: a distribution's hooks with other names
+    // (timezone, chrony, ...) would run as root with the upstream's data
+    f.line("script \"\"");
     for hook in ["resolv.conf", "wpa_supplicant", "hostname", "ntp.conf", "timesyncd.conf", "chrony.conf", "ypbind"] {
         f.kv_space("nohook", hook);
     }
@@ -817,14 +829,31 @@ pub(crate) fn runtime_files(profile: &Profile, plan: &Plan) -> Vec<RuntimeFile> 
                 let _ = writeln!(t, "Address={}/64", sn.host(1));
                 t.push_str("IPv6SendRA=yes\n");
             }
+            // our network's clients are not routers
+            t.push_str("IPv6AcceptRA=no\n");
             t.push_str("DHCPServer=yes\nConfigureWithoutCarrier=yes\n\n[DHCPServer]\nPoolOffset=100\nPoolSize=100\nEmitDNS=yes\n");
             if let Some((_, sn)) = np.and_then(|x| x.v6.iter().find(|(f, _)| *f == name)) {
                 let _ = write!(t, "\n[IPv6Prefix]\nPrefix={sn}\n");
+                if !v6_egress(profile, n) {
+                    // nothing leaves the zone over IPv6: no default router
+                    t.push_str("\n[IPv6SendRA]\nRouterLifetimeSec=0\n");
+                }
             }
         } else {
-            t.push_str("DHCP=yes\n\n[DHCPv4]\nUseDNS=no\nUseHostname=no\n");
-            if !n.default_route {
-                t.push_str("RouteMetric=3000\n");
+            // an untrusted network (as dhcpcd, docs/DESIGN.md § 4): an IPv4
+            // address and nothing else; no routes from options 121/249/33,
+            // no IPv6 router advertisements (route information options), no
+            // link-local IPv6; the router goes into the uplink's policy
+            // table (the helper reads it from the lease), not into main,
+            // unless this uplink is the host's default
+            t.push_str("DHCP=ipv4\nIPv6AcceptRA=no\nLinkLocalAddressing=no\n\n[DHCPv4]\n");
+            t.push_str(
+                "UseDNS=no\nUseHostname=no\nUseNTP=no\nUseDomains=no\nUseMTU=no\nUseTimezone=no\nUseRoutes=no\n",
+            );
+            if n.default_route {
+                t.push_str("UseGateway=yes\n");
+            } else {
+                t.push_str("UseGateway=no\nRouteMetric=3000\n");
             }
         }
         out.push(RuntimeFile { path: format!("/run/systemd/network/00-axross-wifi-{name}.network"), content: t });

@@ -91,14 +91,14 @@ impl Managers {
     }
 
     fn iwd_devices(&self) -> Vec<String> {
-        let Some(p) = self.proxy("net.connman.iwd", "/", "org.freedesktop.DBus.ObjectManager") else {
-            return Vec::new();
-        };
+        self.iwd_devices_now().unwrap_or_default()
+    }
+
+    /// iwd's devices; `None` while iwd is not on the bus.
+    fn iwd_devices_now(&self) -> Option<Vec<String>> {
+        let p = self.proxy("net.connman.iwd", "/", "org.freedesktop.DBus.ObjectManager")?;
         let objs: HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>> =
-            match p.call("GetManagedObjects", &()) {
-                Ok(o) => o,
-                Err(_) => return Vec::new(),
-            };
+            p.call("GetManagedObjects", &()).ok()?;
         let mut v = Vec::new();
         for ifaces in objs.values() {
             if let Some(dev) = ifaces.get("net.connman.iwd.Device")
@@ -108,7 +108,7 @@ impl Managers {
                 v.push(s);
             }
         }
-        v
+        Some(v)
     }
 
     /// Who manages these interfaces.
@@ -166,7 +166,22 @@ impl Managers {
                 if !phys.iter().any(|p| p == phy) {
                     phys.push(phy.to_string());
                 }
-                self.iwd_restart_with(&phys)
+                self.iwd_restart_with(&phys)?;
+                // did iwd really let go? (an admin's drop-in that sorts
+                // after ours, or an iwd without -P, would keep the card)
+                let mut last = None;
+                for _ in 0..20 {
+                    std::thread::sleep(Duration::from_millis(500));
+                    last = self.iwd_devices_now();
+                    if last.as_ref().is_some_and(|d| !d.contains(&t.ifname)) {
+                        return Ok(());
+                    }
+                }
+                match last {
+                    Some(_) => Err(format!("iwd still manages {ifname} after its restart without {phy}")),
+                    // iwd did not come back: it holds nothing
+                    None => Ok(()),
+                }
             }
             Manager::Process(p) => Err(format!("{p} uses it")),
         }
@@ -182,7 +197,11 @@ impl Managers {
             }
             Manager::Iwd => {
                 let mut phys = iwd_dropin_phys();
-                phys.retain(|p| Some(p.as_str()) != t.phy.as_deref());
+                match t.phy.as_deref() {
+                    Some(phy) => phys.retain(|p| p != phy),
+                    // (cleanup without a journal: every card back)
+                    None => phys.clear(),
+                }
                 self.iwd_restart_with(&phys)
             }
             Manager::Process(_) => Ok(()),
@@ -192,34 +211,60 @@ impl Managers {
     /// iwd keeps away from `phys` (`-P`, a runtime drop-in) or, with none,
     /// runs as before; then systemd reloads and iwd restarts.
     fn iwd_restart_with(&self, phys: &[String]) -> Result<(), String> {
-        if phys.iter().any(|p| !(p.starts_with("phy") && p.len() <= 15 && p[3..].bytes().all(|b| b.is_ascii_digit()))) {
+        if !valid_phys(phys) {
             return Err("bad phy name".into());
         }
         let p = self
             .proxy("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager")
             .ok_or("no system bus")?;
-        if phys.is_empty() {
-            let _ = std::fs::remove_file(IWD_DROPIN);
-        } else {
-            let unit: OwnedObjectPath = p.call("LoadUnit", &("iwd.service",)).map_err(|e| format!("systemd: {e}"))?;
-            let c = self.conn.as_ref().ok_or("no system bus")?;
-            let fragment: String =
-                Proxy::new(c, "org.freedesktop.systemd1", unit.as_str(), "org.freedesktop.systemd1.Unit")
-                    .and_then(|u| u.get_property("FragmentPath"))
-                    .map_err(|e| format!("systemd: {e}"))?;
-            let text = std::fs::read_to_string(&fragment).map_err(|e| format!("{fragment}: {e}"))?;
-            let exec = iwd_exec_start(&text).ok_or("iwd.service has no ExecStart line")?;
+        // iwd's command as systemd runs it now, with every drop-in of the
+        // admin's (ours first taken out, so that its -P is not counted)
+        let had_ours = std::fs::remove_file(IWD_DROPIN).is_ok();
+        if had_ours || !phys.is_empty() {
+            let _: () = p.call("Reload", &()).map_err(|e| format!("systemd: {e}"))?;
+        }
+        if !phys.is_empty() {
+            let argv = self.iwd_effective_argv(&p)?;
+            let exec = systemd_command(&argv).ok_or("iwd's command line cannot be repeated safely")?;
             let dropin = format!(
                 "# axross-wifi-manager: iwd keeps away from these cards while they are in use (runtime only)\n[Service]\nExecStart=\nExecStart={exec} -P {}\n",
                 phys.join(",")
             );
             std::fs::create_dir_all("/run/systemd/system/iwd.service.d").map_err(|e| e.to_string())?;
             crate::real::write_allowed(IWD_DROPIN, &dropin, 0o644)?;
+            let _: () = p.call("Reload", &()).map_err(|e| format!("systemd: {e}"))?;
+            // an admin's drop-in that sorts after ours would win: check
+            let now = self.iwd_effective_argv(&p)?;
+            let want = phys.join(",");
+            if !now.windows(2).any(|w| w[0] == "-P" && w[1] == want) {
+                let _ = std::fs::remove_file(IWD_DROPIN);
+                let _: () = p.call("Reload", &()).map_err(|e| format!("systemd: {e}"))?;
+                return Err(format!(
+                    "another drop-in of iwd.service sets ExecStart after ours: iwd would keep the card; add `-P {want}` to it yourself"
+                ));
+            }
         }
-        let _: () = p.call("Reload", &()).map_err(|e| format!("systemd: {e}"))?;
         let _: OwnedObjectPath =
             p.call("RestartUnit", &("iwd.service", "replace")).map_err(|e| format!("restarting iwd: {e}"))?;
         Ok(())
+    }
+
+    /// The argv of iwd.service's (last) ExecStart, from systemd itself
+    /// (`org.freedesktop.systemd1.Service.ExecStart`: every drop-in
+    /// applied).
+    fn iwd_effective_argv(&self, mgr: &Proxy<'_>) -> Result<Vec<String>, String> {
+        let unit: OwnedObjectPath = mgr.call("LoadUnit", &("iwd.service",)).map_err(|e| format!("systemd: {e}"))?;
+        let c = self.conn.as_ref().ok_or("no system bus")?;
+        type Exec = (String, Vec<String>, bool, u64, u64, u64, u64, u32, i32, i32);
+        let execs: Vec<Exec> =
+            Proxy::new(c, "org.freedesktop.systemd1", unit.as_str(), "org.freedesktop.systemd1.Service")
+                .and_then(|u| u.get_property("ExecStart"))
+                .map_err(|e| format!("systemd: {e}"))?;
+        let (path, argv, ..) = execs.into_iter().last().ok_or("iwd.service has no ExecStart")?;
+        // argv[0] is the name the program sees; systemd runs `path`
+        let mut v = vec![path];
+        v.extend(argv.into_iter().skip(1));
+        Ok(v)
     }
 
     /// Enable or disable a systemd unit file (autostart).
@@ -239,7 +284,35 @@ impl Managers {
     }
 }
 
-const IWD_DROPIN: &str = "/run/systemd/system/iwd.service.d/50-axross-wifi.conf";
+/// Sorts after the usual admin drop-ins (`override.conf`, `10-…`); one that
+/// still sorts later is caught by checking the effective command.
+pub const IWD_DROPIN: &str = "/run/systemd/system/iwd.service.d/zz-axross-wifi.conf";
+
+/// Phy names as the kernel makes them (`phy` and digits): nothing else goes
+/// into iwd's command line.
+pub fn valid_phys(phys: &[String]) -> bool {
+    phys.iter()
+        .all(|p| p.starts_with("phy") && p.len() > 3 && p.len() <= 15 && p[3..].bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// An argv as a systemd command line: every word double-quoted (`\` and `"`
+/// escaped, `$` and `%` doubled), nothing with control characters; the
+/// program must be an absolute path.
+pub fn systemd_command(argv: &[String]) -> Option<String> {
+    let first = argv.first()?;
+    if !first.starts_with('/') {
+        return None;
+    }
+    let mut out = Vec::new();
+    for a in argv {
+        if a.chars().any(char::is_control) {
+            return None;
+        }
+        let q = a.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "$$").replace('%', "%%");
+        out.push(format!("\"{q}\""));
+    }
+    Some(out.join(" "))
+}
 
 /// The phys our iwd drop-in names now.
 fn iwd_dropin_phys() -> Vec<String> {
@@ -251,16 +324,6 @@ fn iwd_dropin_phys() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The command of a unit file's ExecStart line (one line, no `-P` of ours).
-pub fn iwd_exec_start(unit: &str) -> Option<String> {
-    let line = unit.lines().map(str::trim).rfind(|l| l.starts_with("ExecStart="))?;
-    let cmd = line["ExecStart=".len()..].trim();
-    if cmd.is_empty() || cmd.chars().any(char::is_control) || cmd.contains(" -P ") {
-        return None;
-    }
-    Some(cmd.to_string())
-}
-
 fn networkd_file(ifname: &str) -> String {
     format!("/run/systemd/network/00-axross-wifi-release-{ifname}.network")
 }
@@ -268,10 +331,23 @@ fn networkd_file(ifname: &str) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn iwd_exec_line() {
-        let unit = "[Unit]\nDescription=Wireless service\n\n[Service]\nType=dbus\nExecStart=/usr/libexec/iwd\nRestart=on-failure\n";
-        assert_eq!(super::iwd_exec_start(unit).as_deref(), Some("/usr/libexec/iwd"));
-        assert_eq!(super::iwd_exec_start("[Service]\n").as_deref(), None);
-        assert_eq!(super::iwd_exec_start("ExecStart=/usr/libexec/iwd -P phy0\n").as_deref(), None, "already ours");
+    fn iwd_phys_and_command_lines() {
+        assert!(super::valid_phys(&["phy0".into(), "phy12".into()]));
+        for bad in ["phy", "phy0 -d", "wlan0", "phy0,phy1", "phy0\n"] {
+            assert!(!super::valid_phys(&[bad.to_string()]), "{bad:?}");
+        }
+        // the check comes before anything is touched
+        let m = super::Managers { conn: None };
+        assert_eq!(m.iwd_restart_with(&["phy0; reboot".into()]).unwrap_err(), "bad phy name");
+        assert_eq!(m.iwd_restart_with(&["phy0".into()]).unwrap_err(), "no system bus");
+        // an admin's arguments are kept, quoted
+        let argv: Vec<String> =
+            ["/usr/libexec/iwd", "-i", "wlan0", "-d", "a \"b\" $c 50%"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            super::systemd_command(&argv).unwrap(),
+            r#""/usr/libexec/iwd" "-i" "wlan0" "-d" "a \"b\" $$c 50%%""#
+        );
+        assert_eq!(super::systemd_command(&["iwd".into()]), None, "not an absolute path");
+        assert_eq!(super::systemd_command(&["/usr/libexec/iwd".into(), "x\ny".into()]), None);
     }
 }

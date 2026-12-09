@@ -41,6 +41,9 @@ pub struct App {
     canvas: CanvasState,
     selected_net: Option<String>,
     secret_input: String,
+    /// The secret name `secret_input` was typed for (another network's
+    /// field starts empty).
+    secret_for: String,
     new_name: String,
     delete_armed: bool,
     helper: Option<Result<serde_json::Value, String>>,
@@ -51,6 +54,8 @@ pub struct App {
     busy: Option<String>,
     message: Option<(bool, String)>,
     confirm: Option<(String, Instant, u32)>,
+    /// The pending change takes the uplink or a remote session's card.
+    confirm_risk: Vec<String>,
     log: Vec<String>,
     log_next: u64,
     scan: Option<serde_json::Value>,
@@ -77,10 +82,12 @@ impl App {
             canvas: CanvasState::default(),
             selected_net: None,
             secret_input: String::new(),
+            secret_for: String::new(),
             new_name: String::new(),
             delete_armed: false,
             helper: None,
             last_poll: None,
+            confirm_risk: Vec::new(),
             status_out: false,
             logs_out: false,
             busy: None,
@@ -196,6 +203,10 @@ impl App {
                                 if let (Some(id), Some(left)) = (pc["id"].as_str(), pc["seconds_left"].as_u64()) {
                                     self.confirm = Some((id.to_string(), Instant::now(), left as u32));
                                 }
+                                self.confirm_risk = pc["session_risk"]
+                                    .as_array()
+                                    .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                                    .unwrap_or_default();
                             }
                             None => {
                                 if self.confirm.take().is_some() && self.busy.is_none() {
@@ -207,7 +218,10 @@ impl App {
                             }
                         }
                     }
-                    self.helper = Some(r);
+                    // (busy: the last question is still out; keep what we had)
+                    if !matches!(&r, Err(e) if e == axross_wifi_client::helper::BUSY) {
+                        self.helper = Some(r);
+                    }
                 }
                 Res::Scan(r) => {
                     self.busy = None;
@@ -452,6 +466,15 @@ impl App {
             .show(ctx, |ui| {
                 let p = theme::of(ui);
                 ui.label("The networks, the firewall or the routing changed. If you can still reach what you need, keep them.");
+                if !self.confirm_risk.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "This change takes {} (your uplink or a remote session). Keep it only if this window still answers you there; otherwise it goes back by itself.",
+                            self.confirm_risk.join(", ")
+                        ))
+                        .color(p.bad),
+                    );
+                }
                 ui.label(RichText::new(format!("Back to the last confirmed state in {left} s")).font(theme::mono()).color(p.cool));
                 ui.horizontal(|ui| {
                     let keep = egui::Button::new(RichText::new("Keep").color(p.accent_ink).strong()).fill(p.accent);
@@ -572,6 +595,10 @@ impl App {
                     }
                     ui.end_row();
                     if let Some(name) = n.security.secret.clone() {
+                        if self.secret_for != name {
+                            self.secret_input.clear();
+                            self.secret_for = name.clone();
+                        }
                         let set = self.secrets.get(&name).is_some();
                         ui.label(if set { "Passphrase (set)" } else { "Passphrase (not set)" });
                         ui.horizontal(|ui| {

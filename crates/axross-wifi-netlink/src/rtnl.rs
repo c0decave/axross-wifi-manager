@@ -29,6 +29,16 @@ const FRA_TABLE: u16 = 15;
 const FRA_PROTOCOL: u16 = 21;
 const FR_ACT_TO_TBL: u8 = 1;
 
+/// `RTA_NH_ID`, `RTA_MARK` (Linux `rtnetlink.h`).
+const RTA_NH_ID: u16 = 30;
+const RTA_MARK: u16 = 16;
+/// `RTM_GETNEXTHOP` and its attributes (Linux `nexthop.h`).
+const RTM_NEWNEXTHOP: u16 = 104;
+const RTM_GETNEXTHOP: u16 = 106;
+const NHA_ID: u16 = 1;
+const NHA_GROUP: u16 = 2;
+const NHA_OIF: u16 = 5;
+
 /// A network interface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
@@ -39,6 +49,11 @@ pub struct Link {
     pub master: Option<u32>,
     /// `IFLA_INFO_KIND`: "bridge", "veth", ...
     pub kind: Option<String>,
+    /// A tunnel's remote end (ipip, sit, ip6tnl, gre and its kin, vxlan,
+    /// geneve: from `IFLA_INFO_DATA`).
+    pub remote: Option<IpAddr>,
+    /// The device a tunnel or VLAN is bound to (`IFLA_LINK`).
+    pub link: Option<u32>,
 }
 
 /// A route as the kernel lists it.
@@ -50,12 +65,40 @@ pub struct Route {
     pub oif: Option<u32>,
     /// The devices of a multipath route's next hops (`RTA_MULTIPATH`).
     pub nexthop_oifs: Vec<u32>,
+    /// A nexthop object (`RTA_NH_ID`, `ip nexthop`): resolved with
+    /// [`nexthops`].
+    pub nh_id: Option<u32>,
     pub table: u32,
     pub metric: u32,
     pub protocol: u8,
 }
 
-/// A route to add or delete.
+/// The remote end of a tunnel, from its `IFLA_INFO_DATA` (Linux
+/// `if_tunnel.h`, `if_link.h`).
+fn tunnel_remote(kind: &str, data: &crate::attr::Attr<'_>) -> Option<IpAddr> {
+    let want: &[u16] = match kind {
+        // IFLA_IPTUN_REMOTE
+        "ipip" | "sit" | "ip6tnl" | "vti" | "vti6" => &[3],
+        // IFLA_GRE_REMOTE
+        "gre" | "gretap" | "ip6gre" | "ip6gretap" | "erspan" | "ip6erspan" => &[7],
+        // IFLA_VXLAN_GROUP, IFLA_VXLAN_GROUP6
+        "vxlan" => &[2, 16],
+        // IFLA_GENEVE_REMOTE, IFLA_GENEVE_REMOTE6
+        "geneve" => &[2, 7],
+        _ => return None,
+    };
+    for x in data.nested() {
+        let Ok(x) = x else { return None };
+        if want.contains(&x.kind)
+            && let Some(ip) = ip_from(x.payload)
+            && !ip.is_unspecified()
+            && !ip.is_multicast()
+        {
+            return Some(ip);
+        }
+    }
+    None
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteSpec {
     pub v6: bool,
@@ -114,24 +157,32 @@ pub fn links(t: &mut dyn Transport) -> Result<Vec<Link>, Error> {
         let flags = u32::from_ne_bytes(hdr[8..12].try_into().unwrap_or([0; 4]));
         let mut name = String::new();
         let mut master = None;
-        let mut kind = None;
+        let mut kind: Option<String> = None;
+        let mut remote = None;
+        let mut link = None;
         for a in attrs {
             let a = a?;
             match a.kind {
                 libc::IFLA_IFNAME => name = a.string(),
                 libc::IFLA_MASTER => master = Some(a.u32()?).filter(|m| *m != 0),
+                libc::IFLA_LINK => link = Some(a.u32()?).filter(|m| *m != 0 && *m != index),
                 libc::IFLA_LINKINFO => {
+                    // IFLA_INFO_KIND comes before IFLA_INFO_DATA
                     for x in a.nested() {
                         let x = x?;
                         if x.kind == libc::IFLA_INFO_KIND {
                             kind = Some(x.string());
+                        } else if x.kind == libc::IFLA_INFO_DATA
+                            && let Some(k) = kind.as_deref()
+                        {
+                            remote = tunnel_remote(k, &x);
                         }
                     }
                 }
                 _ => {}
             }
         }
-        out.push(Link { index, name, up: flags & libc::IFF_UP as u32 != 0, master, kind });
+        out.push(Link { index, name, up: flags & libc::IFF_UP as u32 != 0, master, kind, remote, link });
     }
     Ok(out)
 }
@@ -183,6 +234,7 @@ fn route_dump(t: &mut dyn Transport, family: u8) -> Result<Vec<Route>, Error> {
             gateway: None,
             oif: None,
             nexthop_oifs: Vec::new(),
+            nh_id: None,
             table: hdr[4] as u32,
             metric: 0,
             protocol: hdr[5],
@@ -196,6 +248,7 @@ fn route_dump(t: &mut dyn Transport, family: u8) -> Result<Vec<Route>, Error> {
                 libc::RTA_OIF => r.oif = Some(a.u32()?),
                 libc::RTA_PRIORITY => r.metric = a.u32()?,
                 libc::RTA_TABLE => r.table = a.u32()?,
+                RTA_NH_ID => r.nh_id = Some(a.u32()?),
                 // struct rtnexthop: len u16, flags u8, hops u8, ifindex i32,
                 // then its attributes
                 libc::RTA_MULTIPATH => {
@@ -283,7 +336,8 @@ pub fn set_mac(t: &mut dyn Transport, index: u32, mac: &[u8; 6]) -> Result<(), E
     t.exchange(&set_mac_request(index, mac)).map(|_| ())
 }
 
-/// Make a bridge (`ip link add NAME type bridge`).
+/// Make a bridge (`ip link add NAME type bridge`). One that exists already
+/// is fine only when it is a bridge.
 pub fn new_bridge(t: &mut dyn Transport, name: &str) -> Result<(), Error> {
     let fixed = [AF_UNSPEC, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let mut w = AttrWriter::new();
@@ -291,9 +345,106 @@ pub fn new_bridge(t: &mut dyn Transport, name: &str) -> Result<(), Error> {
         n.string(libc::IFLA_INFO_KIND, "bridge");
     });
     match t.exchange(&req(libc::RTM_NEWLINK, NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL, &fixed, w.as_slice())) {
-        Err(Error::Kernel { errno, .. }) if errno == libc::EEXIST => Ok(()),
+        Err(Error::Kernel { errno, .. }) if errno == libc::EEXIST => {
+            match links(t)?.into_iter().find(|l| l.name == name) {
+                Some(l) if l.kind.as_deref() == Some("bridge") => Ok(()),
+                Some(l) => Err(Error::Malformed(format!(
+                    "{name} exists and is not a bridge ({})",
+                    l.kind.as_deref().unwrap_or("a plain device")
+                ))),
+                None => Err(Error::Malformed(format!("{name} exists and vanished again"))),
+            }
+        }
         r => r.map(|_| ()),
     }
+}
+
+/// The interface the kernel would send a packet to `dst` through (`ip
+/// route get`), with `mark` as the packet's firewall mark (a WireGuard
+/// device's own packets carry its fwmark). `None` for no route.
+pub fn route_get(t: &mut dyn Transport, dst: IpAddr, mark: Option<u32>) -> Result<Option<u32>, Error> {
+    let (family, len) = match dst {
+        IpAddr::V4(_) => (AF_INET, 32u8),
+        IpAddr::V6(_) => (AF_INET6, 128u8),
+    };
+    let fixed = [family, len, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut w = AttrWriter::new();
+    w.bytes(libc::RTA_DST, &ip_bytes(&dst));
+    if let Some(m) = mark.filter(|m| *m != 0) {
+        w.u32(RTA_MARK, m);
+    }
+    let replies = match t.exchange(&req(libc::RTM_GETROUTE, NLM_F_ACK, &fixed, w.as_slice())) {
+        Err(Error::Kernel { errno, .. })
+            if errno == libc::ENETUNREACH || errno == libc::EHOSTUNREACH || errno == libc::EINVAL =>
+        {
+            return Ok(None);
+        }
+        r => r?,
+    };
+    for m in &replies {
+        if m.ty != libc::RTM_NEWROUTE {
+            continue;
+        }
+        let (_, attrs) = m.after(RTMSG_LEN)?;
+        for a in attrs {
+            let a = a?;
+            if a.kind == libc::RTA_OIF {
+                return Ok(Some(a.u32()?));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Every nexthop object: its id and the devices it (or its group's
+/// members) leave through. Empty on a kernel without nexthop objects.
+pub fn nexthops(t: &mut dyn Transport) -> Result<Vec<(u32, Vec<u32>)>, Error> {
+    let fixed = [AF_UNSPEC, 0, 0, 0, 0, 0, 0, 0];
+    let msgs = match crate::transport::dump(t, &req(RTM_GETNEXTHOP, NLM_F_DUMP, &fixed, &[])) {
+        Err(Error::Kernel { errno, .. }) if errno == libc::EOPNOTSUPP || errno == libc::EINVAL => return Ok(vec![]),
+        r => r?,
+    };
+    let mut plain: Vec<(u32, Option<u32>, Vec<u32>)> = Vec::new();
+    for m in &msgs {
+        if m.ty != RTM_NEWNEXTHOP {
+            continue;
+        }
+        let (_, attrs) = m.after(8)?;
+        let (mut id, mut oif, mut group) = (0, None, Vec::new());
+        for a in attrs {
+            let a = a?;
+            match a.kind {
+                NHA_ID => id = a.u32()?,
+                NHA_OIF => oif = Some(a.u32()?),
+                // struct nexthop_grp: id u32, weight u8, resvd1 u8, resvd2 u16
+                NHA_GROUP => {
+                    group = a
+                        .payload
+                        .as_chunks::<8>()
+                        .0
+                        .iter()
+                        .map(|g| u32::from_ne_bytes([g[0], g[1], g[2], g[3]]))
+                        .collect()
+                }
+                _ => {}
+            }
+        }
+        plain.push((id, oif, group));
+    }
+    Ok(plain
+        .iter()
+        .map(|(id, oif, group)| {
+            let mut devs: Vec<u32> = oif.iter().copied().collect();
+            for g in group {
+                if let Some((_, Some(o), _)) = plain.iter().find(|(i, _, _)| i == g) {
+                    devs.push(*o);
+                }
+            }
+            devs.sort_unstable();
+            devs.dedup();
+            (*id, devs)
+        })
+        .collect())
 }
 
 /// Put an interface into a bridge (`master` 0: out of it).
@@ -468,10 +619,21 @@ pub fn host_state(t: &mut dyn Transport, wireless: &[(String, u32)]) -> Result<H
             h.addrs.push(HostAddr { ifname, addr: a });
         }
     }
-    for r in routes(t)? {
+    let routes = routes(t)?;
+    // routes through nexthop objects name no device: ask for the objects
+    // (only then, so that a host without them needs no extra dump)
+    let nhs = if routes.iter().any(|r| r.nh_id.is_some()) { nexthops(t)? } else { vec![] };
+    for r in routes {
         // a multipath route counts once per device of its next hops
-        let devs: Vec<Option<u32>> =
-            if r.nexthop_oifs.is_empty() { vec![r.oif] } else { r.nexthop_oifs.iter().map(|i| Some(*i)).collect() };
+        let nh_devs: Vec<u32> =
+            r.nh_id.and_then(|id| nhs.iter().find(|(i, _)| *i == id)).map(|(_, d)| d.clone()).unwrap_or_default();
+        let devs: Vec<Option<u32>> = if !r.nexthop_oifs.is_empty() {
+            r.nexthop_oifs.iter().map(|i| Some(*i)).collect()
+        } else if r.oif.is_none() && !nh_devs.is_empty() {
+            nh_devs.iter().map(|i| Some(*i)).collect()
+        } else {
+            vec![r.oif]
+        };
         for d in devs {
             h.routes.push(HostRoute {
                 dst: r.dst.as_ref().filter(|(_, l)| *l > 0).map(prefix_text),
@@ -536,6 +698,127 @@ mod tests {
             p
         };
         to_hex(&build(libc::RTM_NEWROUTE, NLM_F_MULTI, 0, 0, &p))
+    }
+
+    fn gre_link_msg(index: u32, name: &str, remote: Ipv4Addr, bound: u32) -> String {
+        let mut p = vec![AF_UNSPEC, 0, 1, 0];
+        p.extend_from_slice(&(index as i32).to_ne_bytes());
+        p.extend_from_slice(&1u32.to_ne_bytes());
+        p.extend_from_slice(&0u32.to_ne_bytes());
+        let mut w = AttrWriter::new();
+        w.string(libc::IFLA_IFNAME, name).u32(libc::IFLA_LINK, bound);
+        w.nested(libc::IFLA_LINKINFO, |li| {
+            li.string(libc::IFLA_INFO_KIND, "gre");
+            li.nested(libc::IFLA_INFO_DATA, |d| {
+                d.bytes(6, &[10, 0, 0, 1]).bytes(7, &remote.octets());
+            });
+        });
+        p.extend_from_slice(w.as_slice());
+        to_hex(&build(libc::RTM_NEWLINK, NLM_F_MULTI, 0, 0, &p))
+    }
+
+    /// Review 2 (N6): a tunnel's remote and bound device, a route lookup,
+    /// and default routes through nexthop objects.
+    #[test]
+    fn tunnels_route_lookups_and_nexthop_objects() {
+        // links: a gre tunnel to 198.51.100.7 bound to wlan0
+        let links_req = to_hex(&req(libc::RTM_GETLINK, NLM_F_DUMP, &[0; 16], &[]));
+        let mut t = Replay::new(&Recording {
+            about: String::new(),
+            exchanges: vec![Exchange {
+                request: links_req.clone(),
+                replies: vec![
+                    link_msg(3, "wlan0", true),
+                    gre_link_msg(9, "gre1", Ipv4Addr::new(198, 51, 100, 7), 3),
+                    done(),
+                ],
+            }],
+        })
+        .unwrap();
+        let l = links(&mut t).unwrap();
+        assert_eq!(l[1].kind.as_deref(), Some("gre"));
+        assert_eq!(l[1].remote, Some(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7))));
+        assert_eq!(l[1].link, Some(3));
+
+        // ip route get 198.51.100.7 mark 51820 -> oif 3
+        let mut w = AttrWriter::new();
+        w.bytes(libc::RTA_DST, &[198, 51, 100, 7]).u32(RTA_MARK, 51820);
+        let get =
+            to_hex(&req(libc::RTM_GETROUTE, NLM_F_ACK, &[AF_INET, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], w.as_slice()));
+        let reply = {
+            let mut p = vec![AF_INET, 32, 0, 0, 254, 2, 0, libc::RTN_UNICAST, 0, 0, 0, 0];
+            let mut w = AttrWriter::new();
+            w.bytes(libc::RTA_DST, &[198, 51, 100, 7]).u32(libc::RTA_OIF, 3);
+            p.extend_from_slice(w.as_slice());
+            to_hex(&build(libc::RTM_NEWROUTE, 0, 0, 0, &p))
+        };
+        let mut t = Replay::new(&Recording {
+            about: String::new(),
+            exchanges: vec![Exchange { request: get, replies: vec![reply, ack()] }],
+        })
+        .unwrap();
+        assert_eq!(route_get(&mut t, "198.51.100.7".parse().unwrap(), Some(51820)).unwrap(), Some(3));
+
+        // a default route through nexthop group 7 = {nh 5 (eth0), nh 6 (wlan0)}
+        let nh_route = {
+            let mut p = vec![AF_INET, 0, 0, 0, 254, 3, 0, libc::RTN_UNICAST, 0, 0, 0, 0];
+            let mut w = AttrWriter::new();
+            w.u32(RTA_NH_ID, 7).u32(libc::RTA_TABLE, 254);
+            p.extend_from_slice(w.as_slice());
+            to_hex(&build(libc::RTM_NEWROUTE, NLM_F_MULTI, 0, 0, &p))
+        };
+        let nh = |id: u32, oif: Option<u32>, group: &[u32]| {
+            let mut p = vec![AF_INET, 0, 0, 0, 0, 0, 0, 0];
+            let mut w = AttrWriter::new();
+            w.u32(NHA_ID, id);
+            if let Some(o) = oif {
+                w.u32(NHA_OIF, o);
+            }
+            if !group.is_empty() {
+                let g: Vec<u8> =
+                    group.iter().flat_map(|i| [i.to_ne_bytes().to_vec(), vec![1, 0, 0, 0]].concat()).collect();
+                w.bytes(NHA_GROUP, &g);
+            }
+            p.extend_from_slice(w.as_slice());
+            to_hex(&build(RTM_NEWNEXTHOP, NLM_F_MULTI, 0, 0, &p))
+        };
+        let mut t = Replay::new(&Recording {
+            about: String::new(),
+            exchanges: vec![
+                Exchange {
+                    request: links_req,
+                    replies: vec![link_msg(2, "eth0", true), link_msg(3, "wlan0", true), done()],
+                },
+                Exchange { request: to_hex(&req(libc::RTM_GETADDR, NLM_F_DUMP, &[0; 8], &[])), replies: vec![done()] },
+                Exchange {
+                    request: to_hex(&req(
+                        libc::RTM_GETROUTE,
+                        NLM_F_DUMP,
+                        &[AF_INET, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                        &[],
+                    )),
+                    replies: vec![nh_route, done()],
+                },
+                Exchange {
+                    request: to_hex(&req(
+                        libc::RTM_GETROUTE,
+                        NLM_F_DUMP,
+                        &[AF_INET6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                        &[],
+                    )),
+                    replies: vec![done()],
+                },
+                Exchange {
+                    request: to_hex(&req(RTM_GETNEXTHOP, NLM_F_DUMP, &[0; 8], &[])),
+                    replies: vec![nh(5, Some(2), &[]), nh(6, Some(3), &[]), nh(7, None, &[5, 6]), done()],
+                },
+            ],
+        })
+        .unwrap();
+        let h = host_state(&mut t, &[]).unwrap();
+        let mut devs: Vec<String> = h.default_uplinks().iter().filter_map(|r| r.dev.clone()).collect();
+        devs.sort();
+        assert_eq!(devs, vec!["eth0", "wlan0"], "{:#?}", h.routes);
     }
 
     #[test]

@@ -17,5 +17,7 @@ pub mod plan;
 pub mod profile;
 pub mod redact;
 pub mod report;
+#[cfg(test)]
+mod review2;
 pub mod secrets_check;
 pub mod suggest;

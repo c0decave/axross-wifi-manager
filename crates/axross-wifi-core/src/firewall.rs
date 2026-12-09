@@ -90,6 +90,71 @@ fn verdict(v: &str) -> Value {
     json!({ v: null })
 }
 
+/// The ICMPv6 types our networks may send the host: no router
+/// advertisement (134), no redirect (137).
+pub const ICMPV6_ALLOWED: &[&str] = &[
+    "destination-unreachable",
+    "packet-too-big",
+    "time-exceeded",
+    "parameter-problem",
+    "echo-request",
+    "echo-reply",
+    "nd-router-solicit",
+    "nd-neighbor-solicit",
+    "nd-neighbor-advert",
+];
+
+/// The ICMP types our networks may send the host: no redirect.
+pub const ICMPV4_ALLOWED: &[&str] =
+    &["destination-unreachable", "time-exceeded", "parameter-problem", "echo-request", "echo-reply"];
+
+fn icmp_type(proto: &str, types: &[&str]) -> Value {
+    json!({"match": {"op": "==", "left": {"payload": {"protocol": proto, "field": "type"}}, "right": {"set": types}}})
+}
+
+/// The named sets of the uplinks' own networks: internet-only edges never
+/// reach them. The helper refills them when a lease or an address changes
+/// ([`uplink_sets_update`]).
+pub const UPLINK_SET4: &str = "uplink_nets4";
+pub const UPLINK_SET6: &str = "uplink_nets6";
+
+fn set_ref(name: &str) -> Value {
+    json!(format!("@{name}"))
+}
+
+fn add_set(name: &str, ty: &str) -> Value {
+    json!({"add": {"set": {"family": FAMILY, "table": TABLE, "name": name, "type": ty, "flags": ["interval"]}}})
+}
+
+fn set_elements(name: &str, elems: Vec<Value>) -> Option<Value> {
+    if elems.is_empty() {
+        return None;
+    }
+    Some(json!({"add": {"element": {"family": FAMILY, "table": TABLE, "name": name, "elem": elems}}}))
+}
+
+/// One transaction that replaces the uplink sets' contents (only for a
+/// ruleset that has them).
+pub fn uplink_sets_update(v4: &[V4Net], v6: &[V6Net], with_v6: bool) -> Value {
+    let mut cmds = vec![json!({"flush": {"set": {"family": FAMILY, "table": TABLE, "name": UPLINK_SET4}}})];
+    cmds.extend(set_elements(UPLINK_SET4, merge_v4(v4.to_vec()).iter().map(|n| prefix(n.addr, n.len)).collect()));
+    if with_v6 {
+        cmds.push(json!({"flush": {"set": {"family": FAMILY, "table": TABLE, "name": UPLINK_SET6}}}));
+        cmds.extend(set_elements(UPLINK_SET6, merge_v6(v6.to_vec()).iter().map(|n| prefix(n.addr, n.len)).collect()));
+    }
+    json!({"nftables": cmds})
+}
+
+/// Whether a ruleset has the uplink sets (and the IPv6 one).
+pub fn has_uplink_sets(v: &Value) -> (bool, bool) {
+    let has = |n: &str| {
+        v["nftables"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|c| c.pointer("/add/set/name").and_then(Value::as_str) == Some(n)))
+    };
+    (has(UPLINK_SET4), has(UPLINK_SET6))
+}
+
 /// The whole ruleset for a plan.
 pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
     let mut cmds: Vec<Value> = vec![
@@ -134,10 +199,19 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
         "replies",
     ));
     cmds.push(rule("input", vec![ifmatch("iifname", &ours), ct_state(&["invalid"]), verdict("drop")], ""));
+    // ICMP: only what a network needs (neighbour discovery, router
+    // solicitations for dnsmasq's RAs, echo, the error messages); never a
+    // router advertisement or a redirect from a client or an upstream
+    // (anything else falls to the catch-all drop below)
     cmds.push(rule(
         "input",
-        vec![ifmatch("iifname", &ours), l4proto(&["icmp", "ipv6-icmp"]), verdict("accept")],
-        "ICMP and neighbour discovery",
+        vec![ifmatch("iifname", &ours), icmp_type("icmpv6", ICMPV6_ALLOWED), verdict("accept")],
+        "neighbour discovery, router solicitation, echo, errors",
+    ));
+    cmds.push(rule(
+        "input",
+        vec![ifmatch("iifname", &ours), icmp_type("icmp", ICMPV4_ALLOWED), verdict("accept")],
+        "echo, errors",
     ));
     let mut dhcp_ifs: BTreeSet<String> = BTreeSet::new();
     let mut dns_ifs: BTreeSet<String> = BTreeSet::new();
@@ -262,6 +336,29 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
     let mut edges: Vec<&crate::profile::Policy> = profile.policies.iter().collect();
     edges.sort_by_key(|p| p.action != Action::Deny);
     let mut nat: Vec<Value> = Vec::new();
+    // the uplinks' own networks, as named sets the helper keeps current
+    // (a Wi-Fi uplink's LAN is known only once its lease is in)
+    let internet: Vec<&crate::profile::Policy> =
+        profile.policies.iter().filter(|p| p.action == Action::Internet).collect();
+    if !internet.is_empty() {
+        let mut u4: Vec<V4Net> = Vec::new();
+        let mut u6: Vec<V6Net> = Vec::new();
+        for pol in &internet {
+            for i in zone_ifs(&pol.to) {
+                u4.extend(host.subnets_on(&i));
+                u6.extend(host.addrs.iter().filter(|a| a.ifname == i).filter_map(|a| match a.addr {
+                    crate::net::IfAddr::V6 { addr, len } => Some(V6Net::containing(addr, len)),
+                    _ => None,
+                }));
+            }
+        }
+        cmds.push(add_set(UPLINK_SET4, "ipv4_addr"));
+        cmds.extend(set_elements(UPLINK_SET4, merge_v4(u4).iter().map(|n| prefix(n.addr, n.len)).collect()));
+        if profile.settings.nat66 {
+            cmds.push(add_set(UPLINK_SET6, "ipv6_addr"));
+            cmds.extend(set_elements(UPLINK_SET6, merge_v6(u6).iter().map(|n| prefix(n.addr, n.len)).collect()));
+        }
+    }
     for pol in edges {
         let from = zone_ifs(&pol.from);
         let to = zone_ifs(&pol.to);
@@ -291,12 +388,8 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
                 }
             }
             Action::Internet => {
-                // never to private space, nor to the uplink's own subnets
-                let mut p4: Vec<V4Net> = PRIVATE_V4.to_vec();
-                for i in &to {
-                    p4.extend(host.subnets_on(i));
-                }
-                let set4: Vec<Value> = merge_v4(p4).iter().map(|n| prefix(n.addr, n.len)).collect();
+                // never to private space, nor to the uplinks' own networks
+                let set4: Vec<Value> = merge_v4(PRIVATE_V4.to_vec()).iter().map(|n| prefix(n.addr, n.len)).collect();
                 cmds.push(rule(
                     "forward",
                     vec![
@@ -304,19 +397,14 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
                         ifmatch("oifname", &to),
                         nfproto("ipv4"),
                         json!({"match": {"op": "!=", "left": {"payload": {"protocol": "ip", "field": "daddr"}}, "right": {"set": set4}}}),
+                        json!({"match": {"op": "!=", "left": {"payload": {"protocol": "ip", "field": "daddr"}}, "right": set_ref(UPLINK_SET4)}}),
                         verdict("accept"),
                     ],
                     &label,
                 ));
                 if profile.settings.nat66 {
-                    let mut p6: Vec<V6Net> = PRIVATE_V6.to_vec();
-                    for i in &to {
-                        p6.extend(host.addrs.iter().filter(|a| &a.ifname == i).filter_map(|a| match a.addr {
-                            crate::net::IfAddr::V6 { addr, len } => Some(V6Net::containing(addr, len)),
-                            _ => None,
-                        }));
-                    }
-                    let set6: Vec<Value> = merge_v6(p6).iter().map(|n| prefix(n.addr, n.len)).collect();
+                    let set6: Vec<Value> =
+                        merge_v6(PRIVATE_V6.to_vec()).iter().map(|n| prefix(n.addr, n.len)).collect();
                     cmds.push(rule(
                         "forward",
                         vec![
@@ -324,6 +412,7 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
                             ifmatch("oifname", &to),
                             nfproto("ipv6"),
                             json!({"match": {"op": "!=", "left": {"payload": {"protocol": "ip6", "field": "daddr"}}, "right": {"set": set6}}}),
+                            json!({"match": {"op": "!=", "left": {"payload": {"protocol": "ip6", "field": "daddr"}}, "right": set_ref(UPLINK_SET6)}}),
                             verdict("accept"),
                         ],
                         &label,
@@ -347,11 +436,36 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
     json!({"nftables": cmds})
 }
 
-/// The bridge-family table: isolated networks bridged into a LAN may not
-/// reach our other ports in the same bridge (hostapd's ap_isolate covers
-/// one BSS only). Empty when nothing is bridged and isolated.
+/// The bridge-family table, whenever a network is bridged into a LAN:
+/// - its Wi-Fi clients may not act as the LAN's router or DHCP server
+///   (router advertisements, redirects, DHCP/DHCPv6 server answers from our
+///   bridged ports are dropped, towards the LAN and towards the host);
+/// - isolated networks may not reach our other ports in the same bridge
+///   (hostapd's ap_isolate covers one BSS only).
 fn bridge_table(profile: &Profile, plan: &Plan) -> Vec<Value> {
     let mut rules = Vec::new();
+    let ports: Vec<String> = plan.bridges.iter().flat_map(|b| b.members.iter().cloned()).collect();
+    if !ports.is_empty() {
+        for chain in ["forward", "input"] {
+            let r = |expr: Vec<Value>, comment: &str| json!({"add": {"rule": {"family": "bridge", "table": TABLE, "chain": chain, "expr": expr, "comment": comment}}});
+            rules.push(r(
+                vec![
+                    ifmatch("iifname", &ports),
+                    icmp_type("icmpv6", &["nd-router-advert", "nd-redirect"]),
+                    verdict("drop"),
+                ],
+                "no router advertisements from Wi-Fi clients",
+            ));
+            rules.push(r(
+                vec![
+                    ifmatch("iifname", &ports),
+                    json!({"match": {"op": "==", "left": {"payload": {"protocol": "udp", "field": "sport"}}, "right": {"set": [67, 547]}}}),
+                    verdict("drop"),
+                ],
+                "no DHCP servers among Wi-Fi clients",
+            ));
+        }
+    }
     for b in &plan.bridges {
         for np in &plan.networks {
             if !profile.network(&np.id).is_some_and(|n| n.isolate_clients && n.bridge.is_some()) {
@@ -376,6 +490,7 @@ fn bridge_table(profile: &Profile, plan: &Plan) -> Vec<Value> {
         json!({"delete": {"table": t.clone()}}),
         json!({"add": {"table": t}}),
         json!({"add": {"chain": {"family": "bridge", "table": TABLE, "name": "forward", "type": "filter", "hook": "forward", "prio": 0, "policy": "accept"}}}),
+        json!({"add": {"chain": {"family": "bridge", "table": TABLE, "name": "input", "type": "filter", "hook": "input", "prio": 0, "policy": "accept"}}}),
     ];
     v.extend(rules);
     v
@@ -400,10 +515,22 @@ pub fn remove_bridge() -> Value {
 /// neighbour must not route through this host into a VPN or a container
 /// network). `v4_guard`: system interfaces whose IPv4 forwarding was off;
 /// `v6_guard`: IPv6 forwarding (all) was off.
-pub fn guard_rules(v4_guard: &[String], v6_guard: bool, ours: &[String]) -> Vec<Value> {
+///
+/// `bridges`: the host's bridges when br_netfilter is loaded: frames bridged
+/// inside one of them pass the IP hooks with the bridge as both in- and
+/// out-interface, and are not routing, so the guards let them pass.
+pub fn guard_rules(v4_guard: &[String], v6_guard: bool, ours: &[String], bridges: &[String]) -> Vec<Value> {
     let mut v = Vec::new();
-    if ours.is_empty() {
+    if ours.is_empty() || (v4_guard.is_empty() && !v6_guard) {
         return v;
+    }
+    for b in bridges {
+        let one = std::slice::from_ref(b);
+        v.push(rule(
+            "forward",
+            vec![ifmatch("iifname", one), ifmatch("oifname", one), verdict("accept")],
+            "bridged inside one bridge (br_netfilter): not routed",
+        ));
     }
     let not_ours = |key: &str| json!({"match": {"op": "!=", "left": {"meta": {"key": key}}, "right": {"set": ours}}});
     if !v4_guard.is_empty() {
@@ -652,14 +779,30 @@ pub(crate) mod eval {
         pub l4: &'static str,
         pub dport: u16,
         pub ct: &'static str,
+        /// ICMP/ICMPv6 type name (l4 "icmp"/"ipv6-icmp").
+        pub icmp: &'static str,
     }
 
     impl Packet {
         pub fn fwd(iif: &'static str, oif: &'static str, daddr: &str) -> Packet {
-            Packet { hook: "forward", iif, oif, daddr: daddr.parse().unwrap(), l4: "tcp", dport: 443, ct: "new" }
+            Packet {
+                hook: "forward",
+                iif,
+                oif,
+                daddr: daddr.parse().unwrap(),
+                l4: "tcp",
+                dport: 443,
+                ct: "new",
+                icmp: "",
+            }
         }
         pub fn input(iif: &'static str, daddr: &str, l4: &'static str, dport: u16) -> Packet {
-            Packet { hook: "input", iif, oif: "", daddr: daddr.parse().unwrap(), l4, dport, ct: "new" }
+            Packet { hook: "input", iif, oif: "", daddr: daddr.parse().unwrap(), l4, dport, ct: "new", icmp: "" }
+        }
+        pub fn icmp(iif: &'static str, daddr: &str, ty: &'static str) -> Packet {
+            let daddr: IpAddr = daddr.parse().unwrap();
+            let l4 = if daddr.is_ipv4() { "icmp" } else { "ipv6-icmp" };
+            Packet { hook: "input", iif, oif: "", daddr, l4, dport: 0, ct: "new", icmp: ty }
         }
     }
 
@@ -701,10 +844,32 @@ pub(crate) mod eval {
         }
     }
 
-    fn matches(m: &Value, p: &Packet) -> bool {
+    /// A named set's elements as an anonymous set (`@name`).
+    fn resolve(rs: &Value, right: &Value) -> Value {
+        let Some(name) = right.as_str().and_then(|s| s.strip_prefix('@')) else { return right.clone() };
+        let elems: Vec<Value> = rs["nftables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c.pointer("/add/element"))
+            .filter(|e| e["name"] == name)
+            .flat_map(|e| e["elem"].as_array().cloned().unwrap_or_default())
+            .collect();
+        assert!(
+            rs["nftables"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c.pointer("/add/set/name").and_then(Value::as_str) == Some(name)),
+            "set {name} is not defined"
+        );
+        serde_json::json!({ "set": elems })
+    }
+
+    fn matches(rs: &Value, m: &Value, p: &Packet) -> bool {
         let op = m["op"].as_str().unwrap_or("==");
         let left = &m["left"];
-        let right = &m["right"];
+        let right = &resolve(rs, &m["right"]);
         let v4 = p.daddr.is_ipv4();
         let hit = if let Some(k) = left.pointer("/meta/key").and_then(Value::as_str) {
             match k {
@@ -723,6 +888,8 @@ pub(crate) mod eval {
                 ("udp", "dport") => p.l4 == "udp" && num_in(right, p.dport as u64),
                 ("tcp", "dport") => p.l4 == "tcp" && num_in(right, p.dport as u64),
                 ("th", "dport") => num_in(right, p.dport as u64),
+                ("icmp", "type") => p.l4 == "icmp" && str_in(right, p.icmp),
+                ("icmpv6", "type") => p.l4 == "ipv6-icmp" && str_in(right, p.icmp),
                 other => panic!("payload {other:?}"),
             }
         } else {
@@ -753,7 +920,7 @@ pub(crate) mod eval {
             let mut v = None;
             for e in r["expr"].as_array().unwrap() {
                 if let Some(m) = e.get("match") {
-                    if !matches(m, p) {
+                    if !matches(rs, m, p) {
                         ok = false;
                         break;
                     }
@@ -853,7 +1020,7 @@ mod semantics {
     fn guards() {
         let (mut rs, pl) = setup(|_| {});
         let ours = ours(&pl);
-        let extra = guard_rules(&["eth0".into()], true, &ours);
+        let extra = guard_rules(&["eth0".into()], true, &ours, &[]);
         rs["nftables"].as_array_mut().unwrap().extend(extra);
         assert_eq!(verdict(&rs, &Packet::fwd("eth0", "wg0", "10.9.0.1")), "drop", "a LAN neighbour into the VPN");
         assert_eq!(verdict(&rs, &Packet::fwd("eth0", "axw0a0", "10.42.1.5")), "drop", "no policy into guest");

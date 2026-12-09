@@ -7,21 +7,32 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use axross_wifi_core::net::V6Net;
 use axross_wifi_core::profile::{Profile, Secrets, valid_profile_name};
 
+/// Where secrets go: chosen at start, the keyring opened only when a
+/// secret is first needed (so a window never waits for a keyring before it
+/// shows, and the demo never asks one).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Choice {
+    File,
+    Keyring,
+    Auto,
+}
+
 #[derive(Clone)]
 pub struct Store {
     pub root: PathBuf,
-    keyring: Option<crate::keyring::Keyring>,
+    choice: Choice,
+    keyring: std::sync::Arc<std::sync::OnceLock<Option<crate::keyring::Keyring>>>,
 }
 
 impl std::fmt::Debug for Store {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Store({}, keyring: {})", self.root.display(), self.keyring.is_some())
+        write!(f, "Store({}, {:?})", self.root.display(), self.choice)
     }
 }
 
@@ -32,26 +43,37 @@ impl Store {
             Some(x) => PathBuf::from(x),
             None => PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?).join(".config"),
         };
-        let keyring = match std::env::var("AXW_SECRETS").as_deref() {
-            Ok("file") => None,
-            Ok("keyring") => Some(
-                crate::keyring::Keyring::open().ok_or("AXW_SECRETS=keyring, but no keyring runs on the session bus")?,
-            ),
-            _ => crate::keyring::Keyring::open(),
+        let choice = match std::env::var("AXW_SECRETS").as_deref() {
+            Ok("file") => Choice::File,
+            Ok("keyring") => Choice::Keyring,
+            _ => Choice::Auto,
         };
-        Ok(Store { root: base.join("axross-wifi"), keyring })
+        Ok(Store { root: base.join("axross-wifi"), choice, keyring: Default::default() })
     }
 
-    /// A store in a folder, secrets in its file only (tests, scripts).
+    /// A store in a folder, secrets in its file only (tests, scripts, the
+    /// demo).
     pub fn at(root: &Path) -> Store {
-        Store { root: root.to_path_buf(), keyring: None }
+        Store { root: root.to_path_buf(), choice: Choice::File, keyring: Default::default() }
+    }
+
+    /// The keyring, opened on first use.
+    fn keyring(&self) -> Result<Option<&crate::keyring::Keyring>, String> {
+        if self.choice == Choice::File {
+            return Ok(None);
+        }
+        let k = self.keyring.get_or_init(crate::keyring::Keyring::open).as_ref();
+        if k.is_none() && self.choice == Choice::Keyring {
+            return Err("AXW_SECRETS=keyring, but no keyring runs on the session bus".into());
+        }
+        Ok(k)
     }
 
     /// Where new secrets go.
     pub fn secrets_where(&self) -> String {
-        match &self.keyring {
-            Some(_) => "the desktop's keyring".into(),
-            None => self.secrets_path().display().to_string(),
+        match self.keyring() {
+            Ok(Some(_)) => "the desktop's keyring".into(),
+            _ => self.secrets_path().display().to_string(),
         }
     }
 
@@ -120,7 +142,7 @@ impl Store {
     /// Every secret: the file's, and over them the keyring's.
     pub fn secrets(&self) -> Result<Secrets, String> {
         let mut s = self.file_secrets()?;
-        if let Some(k) = &self.keyring {
+        if let Some(k) = self.keyring()? {
             for (n, v) in k.all()? {
                 s.0.insert(n, v);
             }
@@ -130,9 +152,10 @@ impl Store {
 
     /// Store one secret (in the keyring when there is one).
     pub fn set_secret(&self, name: &str, value: &str) -> Result<(), String> {
-        match &self.keyring {
+        match self.keyring()? {
             Some(k) => k.set(name, value),
             None => {
+                let _lock = self.lock()?;
                 let mut s = self.file_secrets()?;
                 s.0.insert(name.to_string(), value.to_string());
                 self.save_secrets(&s)
@@ -143,11 +166,12 @@ impl Store {
     /// Remove one secret from wherever it is; false when there was none.
     pub fn remove_secret(&self, name: &str) -> Result<bool, String> {
         let mut found = false;
-        if let Some(k) = &self.keyring {
+        if let Some(k) = self.keyring()? {
             found |= k.remove(name)?;
         }
         let p = self.secrets_path();
         if p.exists() {
+            let _lock = self.lock()?;
             // (an oversized or broken file must not keep a secret from going)
             let mut s = self.file_secrets().unwrap_or_default();
             if s.0.remove(name).is_some() {
@@ -166,15 +190,40 @@ impl Store {
                 if m.permissions().mode() & 0o077 != 0 {
                     return Err(format!("{} is readable by others: chmod 600 it", p.display()));
                 }
+                // ours, not planted by someone else (or root's from a sudo)
+                if m.uid() != own_uid() {
+                    return Err(format!("{} belongs to another user", p.display()));
+                }
                 Secrets::from_toml(&read_limited(&p)?)
             }
         }
+    }
+
+    /// An exclusive lock (`flock`) on `secrets.lock` while the file is read,
+    /// changed and written: two writers at once cannot lose a secret.
+    fn lock(&self) -> Result<fs::File, String> {
+        self.ensure(&self.root.clone())?;
+        let p = self.root.join("secrets.lock");
+        let f = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(&p)
+            .map_err(|e| format!("{}: {e}", p.display()))?;
+        f.lock().map_err(|e| format!("{}: {e}", p.display()))?;
+        Ok(f)
     }
 
     pub fn save_secrets(&self, s: &Secrets) -> Result<(), String> {
         self.ensure(&self.root.clone())?;
         write_private(&self.secrets_path(), &s.to_toml())
     }
+}
+
+fn own_uid() -> u32 {
+    // the owner of /proc/self is our effective uid
+    fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(u32::MAX)
 }
 
 fn read_limited(p: &Path) -> Result<String, String> {

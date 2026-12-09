@@ -62,8 +62,30 @@ pub enum Source {
     Demo,
 }
 
+/// One connection to the helper for the whole window (its clones share
+/// it), made again only when it broke.
+static ONE: std::sync::Mutex<Option<Helper>> = std::sync::Mutex::new(None);
+
 fn helper() -> Result<Helper, String> {
-    Helper::connect()
+    let mut g = ONE.lock().map_err(|_| "the helper connection".to_string())?;
+    if let Some(h) = g.as_ref() {
+        return Ok(h.clone());
+    }
+    let h = Helper::connect()?;
+    *g = Some(h.clone());
+    Ok(h)
+}
+
+/// A call's result; a broken connection (not a refusal, not "busy") is
+/// made again next time.
+fn checked<T>(r: Result<T, String>) -> Result<T, String> {
+    if let Err(e) = &r
+        && e.starts_with("the helper: ")
+        && let Ok(mut g) = ONE.lock()
+    {
+        *g = None;
+    }
+    r
 }
 
 fn job(what: &str, f: impl FnOnce(&Helper) -> Result<u64, String>, budget: Duration) -> Res {
@@ -112,8 +134,8 @@ pub fn start(ctx: egui::Context, source: Source, store: Store) -> Worker {
             }
             // helper calls: a thread each (they have budgets of their own)
             let helper_call: Option<Box<dyn FnOnce() -> Res + Send>> = match req {
-                Req::HelperStatus => Some(Box::new(|| Res::HelperStatus(helper().and_then(|h| h.status())))),
-                Req::Logs(since) => Some(Box::new(move || Res::Logs(helper().and_then(|h| h.logs(since))))),
+                Req::HelperStatus => Some(Box::new(|| Res::HelperStatus(checked(helper().and_then(|h| h.status()))))),
+                Req::Logs(since) => Some(Box::new(move || Res::Logs(checked(helper().and_then(|h| h.logs(since)))))),
                 Req::Apply(ref p) => {
                     let (p, st) = (p.clone(), store.clone());
                     Some(Box::new(move || match st.secrets() {

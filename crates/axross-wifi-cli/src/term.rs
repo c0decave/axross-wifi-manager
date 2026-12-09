@@ -93,3 +93,14 @@ pub fn read_hidden(prompt: &str) -> Result<String, String> {
     std::io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())?;
     Ok(line.trim_end_matches(['\n', '\r']).to_string())
 }
+
+/// No core dumps of this process: a crash while a secret is in memory must
+/// not leave it in systemd-coredump's store (`PR_SET_DUMPABLE` 0; also
+/// keeps other processes of the user from ptrace-reading it).
+#[allow(unsafe_code)]
+pub fn no_core_dumps() {
+    // SAFETY: prctl(2) with an integer option and value; no memory involved.
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
+}

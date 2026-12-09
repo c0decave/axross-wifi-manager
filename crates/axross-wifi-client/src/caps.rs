@@ -65,13 +65,14 @@ pub fn host_state(caps: &SystemCaps) -> HostState {
         },
         Err(e) => HostState { notes: vec![format!("host state: {e}")], ..HostState::default() },
     };
-    // the connections from other machines (an SSH session) - the helper
-    // checks again
-    h.session_ifaces = axross_wifi_core::host::session_ifaces(
-        &std::fs::read_to_string("/proc/net/tcp").unwrap_or_default(),
-        &std::fs::read_to_string("/proc/net/tcp6").unwrap_or_default(),
-        &h.addrs,
-    );
+    // the connections from other machines (an SSH session, mosh, a VPN's
+    // underlay) - the helper checks again (it also sees WireGuard's peers)
+    let peers = axross_wifi_netlink::tunnels::session_peers(&h);
+    if let Ok(mut s) = Socket::open(Protocol::Route)
+        && let Err(e) = axross_wifi_netlink::tunnels::sessions_and_tunnels(&mut s, None, &mut h, &peers)
+    {
+        h.notes.push(format!("sessions: {e}"));
+    }
     h
 }
 

@@ -3,7 +3,8 @@
 //! (premultiplied alpha, bilinear texture sampling), written as PNG. Only in
 //! the tests: `AXW_SCREENSHOTS=DIR cargo test -p axross-wifi-gui
 //! screenshots -- --ignored` renders the demo mode's tabs into DIR;
-//! `AXW_SCREENSHOTS_CHECK=DIR` compares them with DIR's (CI).
+//! `AXW_SCREENSHOTS_CHECK=DIR` compares them with DIR's (CI). A relative DIR
+//! is the workspace's.
 
 use std::collections::HashMap;
 
@@ -211,8 +212,15 @@ mod tests {
     #[test]
     #[ignore = "writes PNGs: AXW_SCREENSHOTS=DIR cargo test -p axross-wifi-gui screenshots -- --ignored"]
     fn screenshots() {
-        let write = std::env::var_os("AXW_SCREENSHOTS").map(std::path::PathBuf::from);
-        let check = std::env::var_os("AXW_SCREENSHOTS_CHECK").map(std::path::PathBuf::from);
+        // a relative path is the workspace's (cargo test runs in the crate's
+        // own folder)
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let path = |v: std::ffi::OsString| {
+            let p = std::path::PathBuf::from(v);
+            if p.is_absolute() { p } else { root.join(p) }
+        };
+        let write = std::env::var_os("AXW_SCREENSHOTS").map(path);
+        let check = std::env::var_os("AXW_SCREENSHOTS_CHECK").map(path);
         if write.is_none() && check.is_none() {
             return;
         }

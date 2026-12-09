@@ -32,7 +32,13 @@ pub struct FakeSystem {
     pub released: BTreeSet<String>,
     pub bridges: BTreeMap<String, Vec<String>>,
     pub accept_ra: Vec<(String, String)>,
-    pub leases: BTreeMap<String, std::net::IpAddr>,
+    pub leases: BTreeMap<String, axross_wifi_core::host::Lease>,
+    /// Addresses as add_addr/del_addr left them (plus a lease's).
+    pub addrs: BTreeMap<String, Vec<IfAddr>>,
+    /// Updates of the uplink sets (flush + add element).
+    pub nft_set_updates: Vec<serde_json::Value>,
+    /// Every journal written: (how many ops had run, its text).
+    pub journal_at: Vec<(usize, String)>,
 }
 
 impl FakeSystem {
@@ -109,10 +115,16 @@ impl System for FakeSystem {
         Ok(self.links.get(name).copied())
     }
     fn add_addr(&mut self, name: &str, a: &IfAddr) -> Result<(), String> {
-        self.op(format!("add_addr {name} {a}"))
+        self.op(format!("add_addr {name} {a}"))?;
+        self.addrs.entry(name.into()).or_default().push(*a);
+        Ok(())
     }
     fn del_addr(&mut self, name: &str, a: &IfAddr) -> Result<(), String> {
-        self.op(format!("del_addr {name} {a}"))
+        self.op(format!("del_addr {name} {a}"))?;
+        if let Some(v) = self.addrs.get_mut(name) {
+            v.retain(|x| x != a);
+        }
+        Ok(())
     }
     fn join(
         &mut self,
@@ -132,8 +144,28 @@ impl System for FakeSystem {
     fn gateway_of(&mut self, dev: &str, _v6: bool) -> Result<Option<std::net::IpAddr>, String> {
         Ok(self.gateways.get(dev).copied())
     }
-    fn lease_gateway(&mut self, dev: &str) -> Result<Option<std::net::IpAddr>, String> {
+    fn lease(&mut self, dev: &str) -> Result<Option<axross_wifi_core::host::Lease>, String> {
         Ok(self.leases.get(dev).copied())
+    }
+    fn addrs_of(&mut self, dev: &str) -> Vec<IfAddr> {
+        let mut v = self.addrs.get(dev).cloned().unwrap_or_default();
+        // the host's own interfaces as the host state says
+        if !dev.starts_with("axw") {
+            v.extend(self.host.addrs.iter().filter(|a| a.ifname == dev).map(|a| a.addr));
+        }
+        // dhcpcd's address, while its unit runs
+        if let Some(l) = self.leases.get(dev)
+            && self.ops.iter().any(|o| o.starts_with("spawn dhcpcd-") || o.contains(&format!("{dev}.network")))
+        {
+            let a = IfAddr::V4 { addr: l.addr, len: l.len };
+            if !v.contains(&a) && !self.ops.contains(&format!("del_addr {dev} {a}")) {
+                v.push(a);
+            }
+        }
+        v
+    }
+    fn master_of(&mut self, name: &str) -> Option<String> {
+        self.bridges.iter().find(|(_, ports)| ports.iter().any(|p| p == name)).map(|(b, _)| b.clone())
     }
     fn add_route(&mut self, r: &RouteOp, gw: Option<std::net::IpAddr>) -> Result<(), String> {
         let s = format!("table {} dev {} via {:?}", r.table, r.dev, gw);
@@ -169,8 +201,23 @@ impl System for FakeSystem {
         if !crate::real::sysctl_allowed(key, value) {
             return Err(format!("refusing to set {key}"));
         }
+        let old = self.sysctl_get(key)?;
         self.op(format!("sysctl {key}={value}"))?;
-        Ok(self.sysctls.insert(key.into(), value.into()).unwrap_or_else(|| "0".into()))
+        self.sysctls.insert(key.into(), value.into());
+        Ok(old)
+    }
+    fn sysctl_get(&mut self, key: &str) -> Result<String, String> {
+        if !crate::real::sysctl_allowed(key, "0") {
+            return Err(format!("refusing to read {key}"));
+        }
+        if let Some(v) = self.sysctls.get(key) {
+            return Ok(v.clone());
+        }
+        let ra = key.strip_prefix("net/ipv6/conf/").and_then(|k| k.strip_suffix("/accept_ra"));
+        Ok(ra
+            .and_then(|i| self.accept_ra.iter().find(|(n, _)| n == i))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| "0".into()))
     }
     fn accept_ra(&mut self) -> Vec<(String, String)> {
         self.accept_ra.clone()
@@ -180,6 +227,10 @@ impl System for FakeSystem {
         self.op(format!("nft {} {n}", if check { "check" } else { "apply" }))?;
         if !axross_wifi_core::firewall::only_our_table(ruleset) {
             return Err("not only our table".into());
+        }
+        if !check && ruleset["nftables"][0].get("flush").is_some() {
+            self.nft_set_updates.push(ruleset.clone());
+            return Ok(());
         }
         if !check {
             // a removal of the inet table is add+delete only
@@ -197,6 +248,8 @@ impl System for FakeSystem {
     fn write_file(&mut self, path: &str, content: &str, mode: u32) -> Result<(), String> {
         if path != crate::exec::JOURNAL {
             self.op(format!("write {path} {mode:o}"))?;
+        } else {
+            self.journal_at.push((self.ops.len(), content.to_string()));
         }
         self.files.insert(path.into(), (content.into(), mode));
         Ok(())
@@ -216,6 +269,10 @@ impl System for FakeSystem {
     }
     fn remove_dir(&mut self, path: &str) -> Result<(), String> {
         self.op(format!("rmdir {path}"))
+    }
+    fn list_dir(&mut self, dir: &str) -> Vec<String> {
+        let d = format!("{}/", dir.trim_end_matches('/'));
+        self.files.keys().filter(|p| p.starts_with(&d) && !p[d.len()..].contains('/')).cloned().collect()
     }
     fn spawn(&mut self, unit: &Unit, dir: &str) -> Result<Pid, String> {
         self.op(format!("spawn {} {dir}", unit.id))?;

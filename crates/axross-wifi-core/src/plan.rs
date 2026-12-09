@@ -311,6 +311,25 @@ pub struct Plan {
     /// Bridges this plan creates or joins.
     #[serde(default)]
     pub bridges: Vec<BridgePlan>,
+    /// The host's bridges when br_netfilter is loaded (the forwarding guards
+    /// let frames bridged inside one of them pass).
+    #[serde(default)]
+    pub host_bridges: Vec<String>,
+    /// What a Wi-Fi uplink's lease must not cover: the host's other
+    /// networks and ours (docs/DESIGN.md § 4, LocalNet).
+    #[serde(default)]
+    pub lease_avoid: Vec<V4Net>,
+    /// Tunnel endpoints a lease must not cover.
+    #[serde(default)]
+    pub tunnel_endpoints: Vec<IpAddr>,
+    /// Interfaces internet-only edges leave through: the helper keeps
+    /// their networks in the uplink sets (a Wi-Fi uplink's LAN is known
+    /// only once its lease is in).
+    #[serde(default)]
+    pub internet_uplinks: Vec<String>,
+    /// Wi-Fi uplinks whose DHCP lease the helper checks.
+    #[serde(default)]
+    pub dhcp_uplinks: Vec<String>,
 }
 
 /// A network bridged into a wired LAN.
@@ -326,6 +345,10 @@ pub struct BridgePlan {
     /// Our interfaces in it (an AP joins through hostapd's `bridge=`, a
     /// 4-address station through the helper).
     pub members: Vec<String>,
+    /// The wired port taken from NetworkManager or networkd while it is in
+    /// our bridge (handed back after).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takeovers: Vec<Takeover>,
 }
 
 impl Plan {
@@ -732,7 +755,8 @@ pub fn plan(
         }
         // the phy's current netdevs: parked, taken over, never the uplink or
         // the caller's session without an explicit flag
-        let defaults: Vec<String> = host.default_uplinks().iter().filter_map(|r| r.dev.clone()).collect();
+        // (also the underlay of a VPN whose default route rides on this card)
+        let defaults: Vec<String> = host.uplink_ifaces();
         for i in &phy.interfaces {
             if crate::net::is_own_ifname(&i.name) {
                 continue;
@@ -932,6 +956,87 @@ pub fn plan(
             ),
         );
     }
+    // another firewall's input chain drops DHCP and DNS from our clients:
+    // a drop in any base chain is final, so our accept cannot help; say
+    // exactly what to run
+    let served: Vec<String> = plan
+        .networks
+        .iter()
+        .filter(|np| np.role != Role::Station && !np.v4.is_empty())
+        .flat_map(|np| np.ifaces.iter().cloned())
+        .collect();
+    if !served.is_empty() {
+        for f in &host.foreign_input_drop {
+            let fix = if f.contains("firewalld") {
+                served
+                    .iter()
+                    .map(|i| format!("firewall-cmd --zone=trusted --change-interface={i}"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+                    + " (or a zone of your own with the services dhcp, dhcpv6 and dns)"
+            } else if f.contains("ufw") {
+                served
+                    .iter()
+                    .map(|i| format!("ufw allow in on {i} to any port 67,53 proto udp && ufw allow in on {i} to any port 53 proto tcp"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            } else {
+                format!("allow udp 67, 547 and udp/tcp 53 from {} in that chain", served.join(", "))
+            };
+            cx.warn(
+                "firewall",
+                format!(
+                    "the base chain {f} drops what our clients send the host (DHCP, DNS): they would get no address. Our rules cannot override another table's drop. Run: {fix}"
+                ),
+            );
+        }
+    }
+    // what the helper watches after the apply
+    if host.br_netfilter {
+        plan.host_bridges = host.links.iter().filter(|l| l.bridge).map(|l| l.name.clone()).collect();
+    }
+    let mut avoid: Vec<V4Net> = Vec::new();
+    for a in host.addrs.iter().filter(|a| !crate::net::is_own_ifname(&a.ifname)) {
+        if let crate::net::IfAddr::V4 { addr, len } = a.addr
+            && !addr.is_loopback()
+        {
+            avoid.push(V4Net::containing(addr, len));
+        }
+    }
+    for r in &host.routes {
+        if r.v6 || r.protocol == RTPROT_AXW || r.dev.as_deref().is_some_and(crate::net::is_own_ifname) {
+            continue;
+        }
+        if let Some(n) = r.dst.as_deref().and_then(|d| d.parse::<V4Net>().ok())
+            && n.len > 0
+            && !n.addr.is_loopback()
+        {
+            avoid.push(n);
+        }
+    }
+    avoid.extend(plan.networks.iter().flat_map(|np| np.v4.iter().map(|(_, sn, _)| *sn)));
+    avoid.sort();
+    avoid.dedup();
+    plan.lease_avoid = avoid;
+    plan.tunnel_endpoints = host.tunnel_endpoints.clone();
+    plan.internet_uplinks = {
+        let mut v: Vec<String> = profile
+            .policies
+            .iter()
+            .filter(|p| p.action == crate::profile::Action::Internet)
+            .flat_map(|p| plan.zones.get(&p.to).cloned().unwrap_or_default())
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    plan.dhcp_uplinks = profile
+        .networks
+        .iter()
+        .filter(|n| n.enabled && n.role == Role::Station && n.bridge.is_none())
+        .filter(|n| matches!(n.client, ClientMode::Dhcpcd | ClientMode::Networkd))
+        .flat_map(|n| plan.interfaces.iter().filter(|i| i.network == n.id).map(|i| i.name.clone()).collect::<Vec<_>>())
+        .collect();
     // the programs come from the distribution, never bundled
     let mut needed: Vec<&str> = plan.units.iter().map(|u| u.kind.program()).collect();
     if !plan.interfaces.is_empty() {
@@ -1260,6 +1365,16 @@ fn plan_bridges(cx: &mut Ctx<'_>, plan: &mut Plan) {
                     );
                     continue;
                 }
+                let mut refused = false;
+                for m in cx.host.manager_of(&target) {
+                    if let Manager::Process(pr) = m {
+                        cx.err(&s, format!("{target} is used by {pr}; stop it first"));
+                        refused = true;
+                    }
+                }
+                if refused {
+                    continue;
+                }
                 match plan.bridges.iter().find(|b| b.port.as_deref() == Some(target.as_str())) {
                     Some(b) => (b.name.clone(), true, Some(target.clone())),
                     None => {
@@ -1275,9 +1390,22 @@ fn plan_bridges(cx: &mut Ctx<'_>, plan: &mut Plan) {
             }
             None => (target.clone(), false, None),
         };
+        // a port of ours is taken from its manager (NetworkManager,
+        // networkd) like a card, and handed back after
+        let takeovers: Vec<Takeover> = port
+            .as_ref()
+            .map(|p| {
+                cx.host
+                    .manager_of(p)
+                    .into_iter()
+                    .filter(|m| matches!(m, Manager::NetworkManager | Manager::Networkd))
+                    .map(|m| Takeover { ifname: p.clone(), manager: m.clone(), phy: None })
+                    .collect()
+            })
+            .unwrap_or_default();
         match plan.bridges.iter_mut().find(|b| b.name == name) {
             Some(b) => b.members.extend(members),
-            None => plan.bridges.push(BridgePlan { name, create, port, members }),
+            None => plan.bridges.push(BridgePlan { name, create, port, members, takeovers }),
         }
     }
     if !plan.bridges.is_empty() && cx.host.br_netfilter {
@@ -1495,7 +1623,9 @@ fn plan_forwarding_and_routes(cx: &mut Ctx<'_>, plan: &mut Plan) {
                         .unwrap_or(Gateway::OnLink),
                     // dhcpcd installs no default route (nogateway): the
                     // router comes from its lease
-                    Some(n) if n.client == ClientMode::Dhcpcd && !n.default_route => Gateway::FromLease,
+                    Some(n) if matches!(n.client, ClientMode::Dhcpcd | ClientMode::Networkd) && !n.default_route => {
+                        Gateway::FromLease
+                    }
                     _ => Gateway::FromMain,
                 };
                 plan.routes.push(RoutePlan {

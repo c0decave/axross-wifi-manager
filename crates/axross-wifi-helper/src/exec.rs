@@ -30,6 +30,10 @@ const RESTART_DELAYS_MS: [u64; 5] = [1000, 2000, 4000, 8000, 16000];
 const RESTART_WINDOW_MS: u64 = 120_000;
 const STOP_GRACE: Duration = Duration::from_secs(5);
 const V6_ALL_FORWARDING: &str = "net/ipv6/conf/all/forwarding";
+/// A change that takes the uplink or a remote session's card can be kept
+/// only this long after it was applied: by then a keystroke through the
+/// session proves it survived (an `up --yes` cannot keep it at once).
+pub const RISK_CONFIRM_AFTER_MS: u64 = 5_000;
 
 /// What the journal keeps (no secrets).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -47,6 +51,9 @@ pub struct Journal {
     /// Bridges we made, and the wired port we put into each.
     #[serde(default)]
     pub bridges: Vec<(String, Option<String>)>,
+    /// A wired port's state before it went into our bridge: was it up.
+    #[serde(default)]
+    pub ports: Vec<(String, bool)>,
     /// unit id, program, pid, the process's start time (`/proc/PID/stat`
     /// field 22: a reused pid has another one)
     pub children: Vec<(String, String, Pid, u64)>,
@@ -76,6 +83,9 @@ struct Pending {
     id: String,
     uid: u32,
     deadline_ms: u64,
+    /// Interfaces of the uplink or a remote session this change takes.
+    risk: Vec<String>,
+    applied_ms: u64,
 }
 
 /// A route whose gateway may come later (a DHCP lease).
@@ -107,6 +117,14 @@ pub struct Executor<S: System> {
     counter: u64,
     /// When the routes waiting for a gateway were last looked at.
     routes_checked_ms: u64,
+    uplinks_checked: u64,
+    /// Wi-Fi uplinks taken down because of a hostile lease, and why.
+    refused_uplinks: BTreeMap<String, String>,
+    /// What the uplink sets hold now.
+    uplink_nets: (Vec<axross_wifi_core::net::V4Net>, Vec<axross_wifi_core::net::V6Net>),
+    /// Set from a signal: give up waiting (a long apply ends early, so
+    /// that a stop does not end in SIGKILL).
+    pub abort: Arc<std::sync::atomic::AtomicBool>,
 }
 
 fn unit_hash(u: &Unit) -> u64 {
@@ -172,6 +190,10 @@ impl<S: System> Executor<S> {
             pending: None,
             counter: 0,
             routes_checked_ms: 0,
+            uplinks_checked: 0,
+            refused_uplinks: BTreeMap::new(),
+            uplink_nets: (Vec::new(), Vec::new()),
+            abort: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -200,6 +222,25 @@ impl<S: System> Executor<S> {
         self.plan.as_ref().map(|p| p.radios.iter().map(|r| r.phy).collect()).unwrap_or_default()
     }
 
+    /// The phys that run an access point, mesh or IBSS of ours (a scan
+    /// would take them off their channel).
+    pub fn beaconing_phys(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self
+            .plan
+            .as_ref()
+            .map(|p| {
+                p.interfaces
+                    .iter()
+                    .filter(|i| matches!(i.iftype, IfType::Ap | IfType::MeshPoint | IfType::Adhoc))
+                    .map(|i| i.phy)
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
     pub fn pending(&mut self) -> Option<(String, u64)> {
         let now = self.sys.now_ms();
         self.pending.as_ref().map(|p| (p.id.clone(), p.deadline_ms.saturating_sub(now).div_ceil(1000)))
@@ -222,14 +263,41 @@ impl<S: System> Executor<S> {
     /// confirmed within the plan's time or it is reverted; the confirmation
     /// id is returned (none when nothing changed).
     pub fn apply(&mut self, plan: Plan, uid: u32, confirm: bool) -> Result<Option<String>, String> {
+        self.apply_as(plan, uid, confirm, false)
+    }
+
+    /// The autostart at boot: nobody is there to confirm, so the stored
+    /// profile may take what it explicitly allows (`allow_uplink_takeover`,
+    /// `force_session_takeover`; docs/DESIGN.md § 7.3).
+    pub fn apply_unattended(&mut self, plan: Plan) -> Result<Option<String>, String> {
+        self.apply_as(plan, 0, false, true)
+    }
+
+    fn apply_as(&mut self, plan: Plan, uid: u32, confirm: bool, unattended: bool) -> Result<Option<String>, String> {
         if plan.has_errors() {
             let errs: Vec<String> = plan.errors().map(|d| format!("{}: {}", d.subject, d.message)).collect();
             return Err(format!("the plan has errors: {}", errs.join("; ")));
         }
-        if !confirm && !plan.session_risk.is_empty() {
+        // the risk of this plan, and that of a pending change whose card
+        // this plan still takes (once taken, the card no longer shows the
+        // session, so a re-plan alone would not see it)
+        let taken_now: Vec<String> = plan
+            .radios
+            .iter()
+            .flat_map(|r| r.takeovers.iter().map(|t| t.ifname.clone()).chain(r.park.iter().cloned()))
+            .collect();
+        let mut risk = plan.session_risk.clone();
+        if let Some(p) = &self.pending {
+            for r in &p.risk {
+                if taken_now.contains(r) && !risk.contains(r) {
+                    risk.push(r.clone());
+                }
+            }
+        }
+        if !confirm && !unattended && !risk.is_empty() {
             return Err(format!(
                 "this profile takes {} (the uplink or a remote session): it is applied only with the keep-or-revert confirmation",
-                plan.session_risk.join(", ")
+                risk.join(", ")
             ));
         }
         if let Ok(mut l) = self.log.lock() {
@@ -257,8 +325,9 @@ impl<S: System> Executor<S> {
             if let Some(p) = &self.pending {
                 self.note(format!("the unconfirmed change {} is replaced", p.id));
             }
-            let deadline_ms = self.sys.now_ms() + secs as u64 * 1000;
-            self.pending = Some(Pending { id: id.clone(), uid, deadline_ms });
+            let now = self.sys.now_ms();
+            let deadline_ms = now + secs as u64 * 1000;
+            self.pending = Some(Pending { id: id.clone(), uid, deadline_ms, risk, applied_ms: now });
             self.save_journal();
             self.note(format!("confirm {id} within {secs} s, or everything goes back to the last confirmed state"));
             Ok(Some(id))
@@ -273,6 +342,17 @@ impl<S: System> Executor<S> {
     /// Keep the pending change.
     pub fn confirm(&mut self, id: &str, uid: u32) -> Result<(), String> {
         self.check_pending(id, uid)?;
+        let now = self.sys.now_ms();
+        if let Some(p) = &self.pending
+            && !p.risk.is_empty()
+            && now < p.applied_ms + RISK_CONFIRM_AFTER_MS
+        {
+            return Err(format!(
+                "too early: this change takes {} (the uplink or a remote session); keep it only once you can tell that your connection survived (in {} s)",
+                p.risk.join(", "),
+                (p.applied_ms + RISK_CONFIRM_AFTER_MS - now).div_ceil(1000)
+            ));
+        }
         self.pending = None;
         self.confirmed = self.plan.clone();
         self.note(format!("change {id} confirmed"));
@@ -317,6 +397,8 @@ impl<S: System> Executor<S> {
 
     fn reconcile(&mut self, plan: &Plan) -> Result<(), String> {
         let old = self.plan.clone();
+        // a refused uplink gets a new chance with a new apply
+        self.refused_uplinks.clear();
         let want_units: BTreeMap<String, (u64, &Unit)> =
             plan.units.iter().map(|u| (u.id.clone(), (unit_hash(u), u))).collect();
         let want_ifaces: Vec<&axross_wifi_core::plan::IfacePlan> =
@@ -380,7 +462,7 @@ impl<S: System> Executor<S> {
         for (b, port) in self.journal.bridges.clone() {
             if !want_bridges.contains(&(b.clone(), port.clone())) {
                 if let Some(p) = &port {
-                    let _ = self.sys.set_master(p, None);
+                    self.release_port(p, &b);
                 }
                 let _ = self.sys.del_bridge(&b);
                 self.journal.bridges.retain(|x| x.0 != b);
@@ -397,7 +479,12 @@ impl<S: System> Executor<S> {
             }
             self.journal.parked.retain(|(x, _)| *x != n);
         }
-        let want_taken: Vec<Takeover> = plan.radios.iter().flat_map(|r| r.takeovers.iter().cloned()).collect();
+        let want_taken: Vec<Takeover> = plan
+            .radios
+            .iter()
+            .flat_map(|r| r.takeovers.iter().cloned())
+            .chain(plan.bridges.iter().flat_map(|b| b.takeovers.iter().cloned()))
+            .collect();
         let back: Vec<Takeover> = self.journal.taken.iter().filter(|t| !want_taken.contains(t)).cloned().collect();
         for t in back {
             if let Err(e) = self.sys.hand_back(&t) {
@@ -469,10 +556,19 @@ impl<S: System> Executor<S> {
                 if !b.starts_with("axwbr") {
                     return Err(format!("refusing to make the bridge {b}: not one of ours"));
                 }
+                if let Some(p) = port {
+                    let was_up = self.sys.link_up(p)?.unwrap_or(false);
+                    self.journal.ports.retain(|(x, _)| x != p);
+                    self.journal.ports.push((p.clone(), was_up));
+                }
                 self.journal.bridges.push((b.clone(), port.clone()));
                 self.save_journal();
                 self.sys.new_bridge(b)?;
+                self.quiet_ra(b);
                 if let Some(p) = port {
+                    if let Some(m) = self.sys.master_of(p) {
+                        return Err(format!("{p} went into {m} meanwhile: not taking it"));
+                    }
                     self.sys.set_master(p, Some(b))?;
                     self.sys.set_link(p, true)?;
                 }
@@ -491,6 +587,7 @@ impl<S: System> Executor<S> {
                 self.journal.ifaces.push(i.name.clone());
                 self.save_journal();
                 self.sys.new_interface(i.phy, &i.name, create_type(i.iftype), i.four_addr)?;
+                self.quiet_ra(&i.name);
                 if let Some(m) = &i.mac {
                     self.sys.set_mac(&i.name, m)?;
                 }
@@ -508,6 +605,18 @@ impl<S: System> Executor<S> {
                 if !self.units.contains_key(&u.id) {
                     self.start_unit(u)?;
                     self.wait_ready(u, plan)?;
+                    // the further BSS interfaces hostapd made itself
+                    let phys: Vec<u32> =
+                        plan.interfaces.iter().filter(|i| u.ifaces.contains(&i.name)).map(|i| i.phy).collect();
+                    let bss: Vec<String> = plan
+                        .interfaces
+                        .iter()
+                        .filter(|i| i.created_by == CreatedBy::Hostapd && phys.contains(&i.phy))
+                        .map(|i| i.name.clone())
+                        .collect();
+                    for i in bss {
+                        self.quiet_ra(&i);
+                    }
                 }
             }
         }
@@ -542,6 +651,10 @@ impl<S: System> Executor<S> {
             plan.sysctls.iter().map(|s| (s.key.clone(), s.value.clone())).collect();
         if plan.ipv6_forwarding {
             for (ifname, v) in self.sys.accept_ra() {
+                // never ours: our interfaces take no router advertisements
+                if is_own_ifname(&ifname) {
+                    continue;
+                }
                 let key = format!("net/ipv6/conf/{ifname}/accept_ra");
                 if v.trim() == "1" || self.journal.sysctls.contains_key(&key) {
                     want_sysctl.insert(key, "2".into());
@@ -564,8 +677,13 @@ impl<S: System> Executor<S> {
         keys.sort_by_key(|k| k.as_str() == V6_ALL_FORWARDING);
         for k in keys {
             let v = &want_sysctl[k];
-            let old_v = self.sys.sysctl(k, v)?;
-            self.journal.sysctls.entry(k.clone()).or_insert(old_v);
+            // the old value is in the journal before the new one is written
+            if !self.journal.sysctls.contains_key(k) {
+                let old_v = self.sys.sysctl_get(k)?;
+                self.journal.sysctls.insert(k.clone(), old_v);
+                self.save_journal();
+            }
+            self.sys.sysctl(k, v)?;
         }
         self.save_journal();
         // 12. firewall: the plan's table plus the guards for interfaces that
@@ -583,7 +701,7 @@ impl<S: System> Executor<S> {
             plan.ipv6_forwarding && self.journal.sysctls.get(V6_ALL_FORWARDING).is_some_and(|v| v.trim() == "0");
         let mut ruleset = plan.nft.clone();
         if let Some(a) = ruleset.get_mut("nftables").and_then(|v| v.as_array_mut()) {
-            a.extend(firewall::guard_rules(&v4_guard, v6_guard, &ours));
+            a.extend(firewall::guard_rules(&v4_guard, v6_guard, &ours, &plan.host_bridges));
         }
         if self.applied_nft.as_ref() != Some(&ruleset) || !self.journal.nft {
             if !firewall::only_our_table(&ruleset) {
@@ -600,6 +718,7 @@ impl<S: System> Executor<S> {
                 self.journal.nft_bridge = false;
             }
             self.applied_nft = Some(ruleset);
+            self.uplink_nets = (Vec::new(), Vec::new());
             self.save_journal();
             self.note("firewall table inet axross_wifi applied");
         }
@@ -654,7 +773,10 @@ impl<S: System> Executor<S> {
                 Gateway::OnLink => None,
                 Gateway::FromMain | Gateway::FromLease => {
                     let found = if r.op.gateway == Gateway::FromLease {
-                        self.sys.lease_gateway(&r.op.dev)
+                        if self.refused_uplinks.contains_key(&r.op.dev) {
+                            continue;
+                        }
+                        self.sys.lease(&r.op.dev).map(|l| l.and_then(|l| l.router).map(IpAddr::V4))
                     } else {
                         self.sys.gateway_of(&r.op.dev, r.op.v6)
                     };
@@ -739,6 +861,9 @@ impl<S: System> Executor<S> {
         let start = self.sys.now_ms();
         let pid = self.units.get(&u.id).and_then(|s| s.pid).unwrap_or(0);
         loop {
+            if self.abort.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(format!("{}: stopping (the helper is asked to end)", u.id));
+            }
             if let Some(code) = self.sys.exited(pid) {
                 return Err(format!("{} exited at start (status {code}); see the log", u.id));
             }
@@ -831,13 +956,14 @@ impl<S: System> Executor<S> {
             }
         }
         for (b, port) in std::mem::take(&mut self.journal.bridges) {
-            if let Some(p) = port.filter(|p| valid_ifname(p)) {
-                let _ = self.sys.set_master(&p, None);
+            if let Some(p) = port.filter(|p| axross_wifi_core::net::valid_system_ifname(p)) {
+                self.release_port(&p, &b);
             }
             if b.starts_with("axwbr") {
                 let _ = self.sys.del_bridge(&b);
             }
         }
+        self.journal.ports.clear();
         let mut reload_networkd = false;
         for p in std::mem::take(&mut self.journal.runtime_files) {
             reload_networkd |= p.starts_with("/run/systemd/network/");
@@ -939,6 +1065,133 @@ impl<S: System> Executor<S> {
             self.routes_checked_ms = now;
             self.install_routes();
         }
+        if now.saturating_sub(self.uplinks_checked_ms()) >= 2000 {
+            self.watch_uplinks();
+        }
+    }
+
+    fn uplinks_checked_ms(&self) -> u64 {
+        self.uplinks_checked
+    }
+
+    /// Our interfaces take no router advertisements and no redirects: a
+    /// Wi-Fi client (or an untrusted upstream) must never become the host's
+    /// router. They go with the interface, so nothing to journal.
+    fn quiet_ra(&mut self, name: &str) {
+        for k in
+            ["net/ipv6/conf/{}/accept_ra", "net/ipv6/conf/{}/accept_redirects", "net/ipv4/conf/{}/accept_redirects"]
+        {
+            let key = k.replace("{}", name);
+            if let Err(e) = self.sys.sysctl(&key, "0") {
+                // (no IPv6 on this host: nothing to switch off)
+                self.note(format!("{key}: {e}"));
+            }
+        }
+    }
+
+    /// A wired port out of our bridge, only if it is still in it, and back
+    /// to its old link state.
+    fn release_port(&mut self, port: &str, bridge: &str) {
+        if self.sys.master_of(port).as_deref() == Some(bridge) {
+            let _ = self.sys.set_master(port, None);
+        }
+        if let Some(i) = self.journal.ports.iter().position(|(p, _)| p == port) {
+            let (_, was_up) = self.journal.ports.remove(i);
+            if !was_up {
+                let _ = self.sys.set_link(port, false);
+            }
+        }
+    }
+
+    /// Every 2 s: the Wi-Fi uplinks' leases (a hostile one takes the uplink
+    /// down) and the uplinks' own networks in the firewall's sets.
+    fn watch_uplinks(&mut self) {
+        self.uplinks_checked = self.sys.now_ms();
+        let Some(plan) = self.plan.clone() else { return };
+        for dev in &plan.dhcp_uplinks {
+            if self.refused_uplinks.contains_key(dev) {
+                continue;
+            }
+            if let Ok(Some(l)) = self.sys.lease(dev)
+                && let Some(why) = axross_wifi_core::host::lease_problem(&l, &plan.lease_avoid, &plan.tunnel_endpoints)
+            {
+                self.refuse_uplink(&plan, dev, &why);
+            }
+        }
+        let Some(applied) = &self.applied_nft else { return };
+        let (has4, has6) = firewall::has_uplink_sets(applied);
+        if !has4 {
+            return;
+        }
+        let mut v4 = Vec::new();
+        let mut v6 = Vec::new();
+        for dev in &plan.internet_uplinks {
+            if self.refused_uplinks.contains_key(dev) {
+                continue;
+            }
+            for a in self.sys.addrs_of(dev) {
+                match a {
+                    IfAddr::V4 { addr, len } if !addr.is_loopback() => {
+                        v4.push(axross_wifi_core::net::V4Net::containing(addr, len))
+                    }
+                    IfAddr::V6 { addr, len } if (addr.segments()[0] & 0xffc0) != 0xfe80 => {
+                        v6.push(axross_wifi_core::net::V6Net::containing(addr, len))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        v4 = firewall::merge_v4(v4);
+        v6 = firewall::merge_v6(v6);
+        if (v4.clone(), v6.clone()) != self.uplink_nets {
+            let upd = firewall::uplink_sets_update(&v4, &v6, has6);
+            if firewall::only_our_table(&upd) && self.sys.nft(&upd, false).is_ok() {
+                self.note(format!(
+                    "internet only: the uplinks' own networks are {}",
+                    v4.iter()
+                        .map(|n| n.to_string())
+                        .chain(v6.iter().map(|n| n.to_string()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                self.uplink_nets = (v4, v6);
+            }
+        }
+    }
+
+    /// A Wi-Fi uplink with a hostile lease: its DHCP client stops, its
+    /// addresses (and so the routes they made) go; it stays down until the
+    /// next apply.
+    fn refuse_uplink(&mut self, plan: &Plan, dev: &str, why: &str) {
+        self.note(format!("uplink {dev} taken down: {why}"));
+        self.refused_uplinks.insert(dev.to_string(), why.to_string());
+        let ids: Vec<String> = plan
+            .units
+            .iter()
+            .filter(|u| u.kind == UnitKind::Dhcpcd && u.ifaces.iter().any(|i| i == dev))
+            .map(|u| u.id.clone())
+            .collect();
+        for id in ids {
+            self.stop_unit(&id);
+        }
+        let file = format!("/run/systemd/network/00-axross-wifi-{dev}.network");
+        if self.journal.runtime_files.contains(&file) {
+            let _ = self.sys.remove_file(&file);
+            self.journal.runtime_files.retain(|p| *p != file);
+            let _ = self.sys.reload_networkd();
+            self.save_journal();
+        }
+        if is_own_ifname(dev) {
+            for a in self.sys.addrs_of(dev) {
+                if matches!(a, IfAddr::V4 { .. }) {
+                    let _ = self.sys.del_addr(dev, &a);
+                }
+            }
+        }
+        for r in self.routes.iter_mut().filter(|r| r.op.dev == dev && r.installed) {
+            let _ = self.sys.del_route(&r.op, r.gw);
+            r.installed = false;
+        }
     }
 
     /// After a crash: remove what a journal lists and everything of ours
@@ -948,22 +1201,16 @@ impl<S: System> Executor<S> {
         let leftovers: Vec<String> =
             self.sys.own_links().into_iter().filter(|n| is_own_ifname(n) && !n.starts_with("axwbr")).collect();
         let text = match self.sys.read_file(JOURNAL) {
-            Ok(Some(t)) => t,
-            _ => {
-                for n in leftovers {
-                    let _ = self.sys.del_interface(&n);
-                }
-                let _ = self.sys.flush_ours();
-                return;
-            }
+            Ok(Some(t)) => Some(t),
+            _ => None,
         };
-        let Ok(mut j) = serde_json::from_str::<Journal>(&text) else {
-            self.note("the journal does not parse: removing what can be found");
-            for n in leftovers {
-                let _ = self.sys.del_interface(&n);
+        let Some(mut j) = text.as_deref().and_then(|t| serde_json::from_str::<Journal>(t).ok()) else {
+            // no journal (or a broken one): remove whatever of ours can be
+            // found by its name
+            if text.is_some() {
+                self.note("the journal does not parse: removing what can be found");
             }
-            let _ = self.sys.flush_ours();
-            let _ = self.sys.nft(&firewall::remove(), false);
+            self.remove_by_name(leftovers);
             let _ = self.sys.remove_file(JOURNAL);
             return;
         };
@@ -990,6 +1237,45 @@ impl<S: System> Executor<S> {
         self.stop_all();
     }
 
+    /// Everything of ours found by name: interfaces, bridges (their ports
+    /// come free with them), routes and rules, both nft tables, our runtime
+    /// files, iwd's drop-in (iwd restarted).
+    fn remove_by_name(&mut self, leftovers: Vec<String>) {
+        for n in leftovers {
+            let _ = self.sys.del_interface(&n);
+        }
+        for b in self.sys.own_links().into_iter().filter(|n| n.starts_with("axwbr")) {
+            let _ = self.sys.del_bridge(&b);
+        }
+        let _ = self.sys.flush_ours();
+        let _ = self.sys.nft(&firewall::remove(), false);
+        let _ = self.sys.nft(&firewall::remove_bridge(), false);
+        let mut reload_networkd = false;
+        let mut reload_udev = false;
+        for dir in ["/run/systemd/network", "/run/udev/rules.d"] {
+            for p in self.sys.list_dir(dir) {
+                let name = p.rsplit('/').next().unwrap_or("");
+                if name.starts_with("00-axross-wifi") && crate::real::path_allowed(&p) {
+                    let _ = self.sys.remove_file(&p);
+                    reload_networkd |= dir.contains("network");
+                    reload_udev |= dir.contains("udev");
+                }
+            }
+        }
+        if reload_udev {
+            let _ = self.sys.reload_udev();
+        }
+        if reload_networkd {
+            let _ = self.sys.reload_networkd();
+        }
+        if self.sys.read_file(crate::managers::IWD_DROPIN).ok().flatten().is_some() {
+            let t = Takeover { ifname: String::new(), manager: axross_wifi_core::host::Manager::Iwd, phy: None };
+            if let Err(e) = self.sys.hand_back(&t) {
+                self.note(format!("iwd's drop-in: {e}"));
+            }
+        }
+    }
+
     /// The JSON status (no secrets).
     pub fn status_value(&mut self) -> serde_json::Value {
         let pending = self.pending();
@@ -1004,7 +1290,12 @@ impl<S: System> Executor<S> {
             "networks": plan.map(|p| p.networks.clone()).unwrap_or_default(),
             "zones": plan.map(|p| p.zones.clone()).unwrap_or_default(),
             "bridges": plan.map(|p| p.bridges.clone()).unwrap_or_default(),
-            "pending_confirmation": pending.map(|(id, s)| serde_json::json!({"id": id, "seconds_left": s})),
+            "pending_confirmation": pending.map(|(id, s)| serde_json::json!({
+                "id": id,
+                "seconds_left": s,
+                "session_risk": self.pending.as_ref().map(|p| p.risk.clone()).unwrap_or_default(),
+            })),
+            "refused_uplinks": self.refused_uplinks,
             "taken_over": self.journal.taken,
             "routes_waiting": self.routes.iter().filter(|r| !r.installed).map(|r| r.op.dev.clone()).collect::<Vec<_>>(),
             "firewall": self.applied_nft,
@@ -1046,7 +1337,14 @@ mod tests {
         let mut fake = FakeSystem { caps: fixtures::caps3(), host: fixtures::host(), ..FakeSystem::default() };
         fake.links.insert("wlan1".into(), true);
         fake.links.insert("wlan2".into(), true);
-        fake.leases.insert("axw1s0".into(), "192.168.50.1".parse().unwrap());
+        fake.leases.insert(
+            "axw1s0".into(),
+            axross_wifi_core::host::Lease {
+                addr: "192.168.50.9".parse().unwrap(),
+                len: 24,
+                router: Some("192.168.50.1".parse().unwrap()),
+            },
+        );
         Executor::new(fake, Arc::new(Mutex::new(Log::new(false))))
     }
 
@@ -1304,7 +1602,12 @@ mod tests {
         assert!(ex.sys.nft_table.as_ref().unwrap().to_string().contains("IPv6 forwarding was off"));
         ex.stop_all();
         let back_fw = ex.sys.ops.iter().rposition(|o| o == "sysctl net/ipv6/conf/all/forwarding=0").unwrap();
-        let back_ra = ex.sys.ops.iter().rposition(|o| o == "sysctl net/ipv6/conf/eth0/accept_ra=0").unwrap();
+        let back_ra = ex
+            .sys
+            .ops
+            .iter()
+            .rposition(|o| o == "sysctl net/ipv6/conf/eth0/accept_ra=1")
+            .expect("back to its old value");
         assert!(back_fw < back_ra, "forwarding off first");
     }
 

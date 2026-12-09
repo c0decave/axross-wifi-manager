@@ -30,7 +30,7 @@ const ALLOWED: [&str; 5] = [
     "/var/lib/axross-wifi/",
     "/run/udev/rules.d/00-axross-wifi",
     "/run/systemd/network/00-axross-wifi-",
-    "/run/systemd/system/iwd.service.d/50-axross-wifi",
+    "/run/systemd/system/iwd.service.d/zz-axross-wifi",
 ];
 
 pub fn path_allowed(p: &str) -> bool {
@@ -54,6 +54,8 @@ pub fn sysctl_allowed(key: &str, value: &str) -> bool {
         ["net", "ipv6", "conf", "all", "forwarding"] => true,
         ["net", "ipv4", "conf", ifname, "forwarding"] => valid_ifname(ifname) && !is_reserved_ifname(ifname),
         ["net", "ipv6", "conf", ifname, "accept_ra"] => valid_ifname(ifname) && !is_reserved_ifname(ifname),
+        // only on our own interfaces, and only off
+        ["net", "ipv4" | "ipv6", "conf", ifname, "accept_redirects"] => is_own_ifname(ifname) && value == "0",
         _ => false,
     };
     ok && ["0", "1", "2"].contains(&value)
@@ -199,13 +201,29 @@ impl Programs {
     }
 }
 
+/// No core dumps of the helper: secrets pass through its memory
+/// (`PR_SET_DUMPABLE` 0).
+#[allow(unsafe_code)]
+pub fn no_core_dumps() {
+    // SAFETY: prctl(2) with an integer option and value; no memory involved.
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
+}
+
 /// The two system calls std has no safe form for.
 mod sys {
     /// Send a signal to a process.
     #[allow(unsafe_code)]
     pub fn signal(pid: u32, sig: i32) -> bool {
+        // never 0 (the process group), never a negative number (a group
+        // or every process)
+        let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+        if pid <= 0 {
+            return false;
+        }
         // SAFETY: kill(2) with a pid and a signal number; no memory involved.
-        unsafe { libc::kill(pid as libc::pid_t, sig) == 0 }
+        unsafe { libc::kill(pid, sig) == 0 }
     }
 }
 
@@ -263,11 +281,20 @@ pub fn run(program: &str, args: &[&str], budget: Duration) -> Result<String, Str
 /// or by a last rule that drops or rejects everything (firewalld ends its
 /// chains so), from `nft -j list ruleset`.
 pub fn foreign_forward_drop(ruleset: &serde_json::Value) -> Vec<String> {
+    foreign_drop(ruleset, "forward")
+}
+
+/// The same for the input hook: they drop DHCP and DNS from our clients.
+pub fn foreign_input_drop(ruleset: &serde_json::Value) -> Vec<String> {
+    foreign_drop(ruleset, "input")
+}
+
+fn foreign_drop(ruleset: &serde_json::Value, hook: &str) -> Vec<String> {
     let items = ruleset["nftables"].as_array().cloned().unwrap_or_default();
     let mut out = Vec::new();
     for item in &items {
         let c = &item["chain"];
-        if c.is_null() || c["hook"] != "forward" || c["table"] == axross_wifi_core::firewall::TABLE {
+        if c.is_null() || c["hook"] != hook || c["table"] == axross_wifi_core::firewall::TABLE {
             continue;
         }
         let (fam, table, name) =
@@ -282,25 +309,69 @@ pub fn foreign_forward_drop(ruleset: &serde_json::Value) -> Vec<String> {
                 && e.iter().any(|x| x.get("drop").is_some() || x.get("reject").is_some())
         });
         if c["policy"] == "drop" || terminal {
-            out.push(format!("{fam} {table} {name}"));
+            // ufw (iptables-nft) keeps its rules in chains named ufw-*
+            let ufw = items.iter().filter_map(|i| i.get("chain")).any(|x| {
+                x["family"] == fam && x["table"] == table && x["name"].as_str().is_some_and(|n| n.starts_with("ufw"))
+            });
+            out.push(format!("{fam} {table} {name}{}", if ufw { " (ufw)" } else { "" }));
         }
     }
     out
 }
 
-/// The router of a dhcpcd lease dump (`dhcpcd -U IFNAME`: `routers='a b'`).
-pub fn lease_router(dump: &str) -> Option<std::net::IpAddr> {
+fn kv<'a>(dump: &'a str, key: &str) -> Option<&'a str> {
     dump.lines()
-        .find_map(|l| l.strip_prefix("routers="))
-        .map(|v| v.trim_matches(|c| c == '\'' || c == '"'))
+        .find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
+        .map(|v| v.trim().trim_matches(|c| c == '\'' || c == '"'))
         .and_then(|v| v.split_whitespace().next())
-        .and_then(|v| v.parse().ok())
+}
+
+fn mask_len(m: std::net::Ipv4Addr) -> Option<u8> {
+    let n = u32::from(m);
+    (n.leading_ones() + n.trailing_zeros() == 32).then_some(n.leading_ones() as u8)
+}
+
+/// A dhcpcd lease dump (`dhcpcd -U -4 IFNAME`: `ip_address=`,
+/// `subnet_cidr=` or `subnet_mask=`, `routers='a b'`).
+pub fn lease_from_dhcpcd(dump: &str) -> Option<axross_wifi_core::host::Lease> {
+    let addr = kv(dump, "ip_address")?.parse().ok()?;
+    let len = match kv(dump, "subnet_cidr").and_then(|v| v.parse().ok()) {
+        Some(l) => l,
+        None => mask_len(kv(dump, "subnet_mask")?.parse().ok()?)?,
+    };
+    let router = kv(dump, "routers").and_then(|v| v.parse().ok());
+    Some(axross_wifi_core::host::Lease { addr, len, router })
+}
+
+/// A networkd lease file (`/run/systemd/netif/leases/IFINDEX`: `ADDRESS=`,
+/// `NETMASK=`, `ROUTER=`).
+pub fn lease_from_networkd(text: &str) -> Option<axross_wifi_core::host::Lease> {
+    let addr = kv(text, "ADDRESS")?.parse().ok()?;
+    let len = mask_len(kv(text, "NETMASK")?.parse().ok()?)?;
+    let router = kv(text, "ROUTER").and_then(|v| v.parse().ok());
+    Some(axross_wifi_core::host::Lease { addr, len, router })
+}
+
+/// The interface a scan uses: one of the card's that is up, else a
+/// temporary `axwscanN` (true: to be made), but only on a card of ours.
+pub fn scan_interface(
+    existing: Option<String>,
+    may_create: bool,
+    phy: u32,
+    name: &str,
+) -> Result<(String, bool), String> {
+    match existing {
+        Some(n) => Ok((n, false)),
+        None if may_create => Ok((format!("axwscan{phy}"), true)),
+        None => Err(format!(
+            "{name} has no interface up to scan with, and it is not in use by axross-wifi: nothing is created on a card that is not ours"
+        )),
+    }
 }
 
 pub struct RealSystem {
     genl: Socket,
     route: Socket,
-    nl: Option<Nl80211>,
     programs: Programs,
     children: BTreeMap<Pid, Child>,
     log: Arc<Mutex<Log>>,
@@ -320,7 +391,6 @@ impl RealSystem {
         Ok(RealSystem {
             genl,
             route,
-            nl: None,
             programs: Programs::find(),
             children: BTreeMap::new(),
             log,
@@ -330,13 +400,10 @@ impl RealSystem {
         })
     }
 
+    /// nl80211's family id, asked each time (one small request): after
+    /// cfg80211 is reloaded the id is another one.
     fn nl(&mut self) -> Result<Nl80211, String> {
-        if let Some(n) = self.nl {
-            return Ok(n);
-        }
-        let n = Nl80211::resolve(&mut self.genl).map_err(|e| e.to_string())?;
-        self.nl = Some(n);
-        Ok(n)
+        Nl80211::resolve(&mut self.genl).map_err(|e| e.to_string())
     }
 
     fn ifindex(&self, name: &str) -> Result<u32, String> {
@@ -404,6 +471,7 @@ impl System for RealSystem {
             && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
         {
             h.foreign_forward_drop = foreign_forward_drop(&v);
+            h.foreign_input_drop = foreign_input_drop(&v);
         }
         h.dhcpcd_manager = processes().iter().any(|(_, argv)| {
             argv.first().is_some_and(|a| a.rsplit('/').next() == Some("dhcpcd"))
@@ -411,11 +479,12 @@ impl System for RealSystem {
                     valid_ifname(a) && !a.starts_with('-') && Path::new(&format!("/sys/class/net/{a}")).exists()
                 })
         });
-        h.session_ifaces = axross_wifi_core::host::session_ifaces(
-            &fs::read_to_string("/proc/net/tcp").unwrap_or_default(),
-            &fs::read_to_string("/proc/net/tcp6").unwrap_or_default(),
-            &h.addrs,
-        );
+        let peers = axross_wifi_netlink::tunnels::session_peers(&h);
+        if let Err(e) =
+            axross_wifi_netlink::tunnels::sessions_and_tunnels(&mut self.route, Some(&mut self.genl), &mut h, &peers)
+        {
+            h.notes.push(format!("sessions: {e}"));
+        }
         h.br_netfilter =
             fs::read_to_string("/proc/sys/net/bridge/bridge-nf-call-iptables").is_ok_and(|v| v.trim() == "1");
         h.missing_programs = self.programs.missing();
@@ -457,6 +526,15 @@ impl System for RealSystem {
     }
 
     fn set_master(&mut self, name: &str, bridge: Option<&str>) -> Result<(), String> {
+        // into a bridge of ours, or out of one of ours (also a wired port)
+        let ours = |b: &str| b.starts_with("axwbr") && is_own_ifname(b);
+        let allowed = match bridge {
+            Some(b) => ours(b) || is_own_ifname(name),
+            None => is_own_ifname(name) || self.master_of(name).is_some_and(|m| ours(&m)),
+        };
+        if !allowed || is_reserved_ifname(name) {
+            return Err(format!("refusing to change the bridge of {name}"));
+        }
         let i = self.ifindex(name)?;
         let m = match bridge {
             Some(b) => self.ifindex(b)?,
@@ -478,12 +556,20 @@ impl System for RealSystem {
     }
 
     fn set_mac(&mut self, name: &str, mac: &str) -> Result<(), String> {
+        if !is_own_ifname(name) {
+            return Err(format!("refusing to change the address of {name}"));
+        }
         let m: Mac = mac.parse()?;
         let i = self.ifindex(name)?;
         rtnl::set_mac(&mut self.route, i, &m.0).map_err(|e| format!("{name} address: {e}"))
     }
 
     fn set_link(&mut self, name: &str, up: bool) -> Result<(), String> {
+        // ours, or a system interface the plan parks or bridges (named by
+        // the validated plan); never all/default/lo
+        if is_reserved_ifname(name) {
+            return Err(format!("refusing to set {name} up or down"));
+        }
         let i = self.ifindex(name)?;
         rtnl::set_link(&mut self.route, i, up).map_err(|e| format!("{name} {}: {e}", if up { "up" } else { "down" }))
     }
@@ -503,6 +589,9 @@ impl System for RealSystem {
     }
 
     fn del_addr(&mut self, name: &str, a: &IfAddr) -> Result<(), String> {
+        if !is_own_ifname(name) {
+            return Err(format!("refusing to remove an address of {name}"));
+        }
         let Ok(i) = self.ifindex(name) else { return Ok(()) };
         rtnl::del_addr(&mut self.route, i, a).map_err(|e| format!("{name} {a}: {e}"))
     }
@@ -517,12 +606,18 @@ impl System for RealSystem {
         center: u32,
         bi: Option<u32>,
     ) -> Result<(), String> {
+        if !is_own_ifname(name) {
+            return Err(format!("refusing to join with {name}"));
+        }
         let i = self.ifindex(name)?;
         let nl = self.nl()?;
         nl.join(&mut self.genl, mesh, i, id, freq, width, center, bi).map_err(|e| format!("{name} join: {e}"))
     }
 
     fn leave(&mut self, mesh: bool, name: &str) -> Result<(), String> {
+        if !is_own_ifname(name) {
+            return Err(format!("refusing to leave with {name}"));
+        }
         let Ok(i) = self.ifindex(name) else { return Ok(()) };
         let nl = self.nl()?;
         nl.leave(&mut self.genl, mesh, i).map_err(|e| e.to_string())
@@ -540,12 +635,35 @@ impl System for RealSystem {
             .and_then(|r| r.gateway))
     }
 
-    fn lease_gateway(&mut self, dev: &str) -> Result<Option<std::net::IpAddr>, String> {
+    fn lease(&mut self, dev: &str) -> Result<Option<axross_wifi_core::host::Lease>, String> {
         if !is_own_ifname(dev) {
             return Ok(None);
         }
-        let d = self.programs.get("dhcpcd")?.to_string();
-        Ok(run(&d, &["-U", "-4", dev], Duration::from_secs(5)).ok().and_then(|o| lease_router(&o)))
+        if let Ok(d) = self.programs.get("dhcpcd").map(str::to_string)
+            && let Some(l) =
+                run(&d, &["-U", "-4", dev], Duration::from_secs(5)).ok().and_then(|o| lease_from_dhcpcd(&o))
+        {
+            return Ok(Some(l));
+        }
+        // networkd's lease, by interface index
+        let Ok(i) = self.ifindex(dev) else { return Ok(None) };
+        Ok(fs::read_to_string(format!("/run/systemd/netif/leases/{i}")).ok().and_then(|t| lease_from_networkd(&t)))
+    }
+
+    fn addrs_of(&mut self, dev: &str) -> Vec<IfAddr> {
+        let Ok(i) = self.ifindex(dev) else { return Vec::new() };
+        rtnl::addrs(&mut self.route)
+            .map(|v| v.into_iter().filter(|(x, _)| *x == i).map(|(_, a)| a).collect())
+            .unwrap_or_default()
+    }
+
+    fn master_of(&mut self, name: &str) -> Option<String> {
+        if !valid_ifname(name) {
+            return None;
+        }
+        fs::read_link(format!("/sys/class/net/{name}/master"))
+            .ok()
+            .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
     }
 
     fn add_route(&mut self, r: &RouteOp, gw: Option<std::net::IpAddr>) -> Result<(), String> {
@@ -603,6 +721,13 @@ impl System for RealSystem {
         Ok(old)
     }
 
+    fn sysctl_get(&mut self, key: &str) -> Result<String, String> {
+        if !sysctl_allowed(key, "0") {
+            return Err(format!("refusing to read {key}"));
+        }
+        fs::read_to_string(format!("/proc/sys/{key}")).map(|v| v.trim().to_string()).map_err(|e| format!("{key}: {e}"))
+    }
+
     fn accept_ra(&mut self) -> Vec<(String, String)> {
         fs::read_dir("/proc/sys/net/ipv6/conf")
             .map(|rd| {
@@ -634,6 +759,17 @@ impl System for RealSystem {
 
     fn write_file(&mut self, path: &str, content: &str, mode: u32) -> Result<(), String> {
         write_allowed(path, content, mode)
+    }
+
+    fn list_dir(&mut self, dir: &str) -> Vec<String> {
+        fs::read_dir(dir)
+            .map(|rd| {
+                rd.flatten()
+                    .filter_map(|e| e.file_name().to_str().map(|n| format!("{}/{n}", dir.trim_end_matches('/'))))
+                    .filter(|p| path_allowed(p))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn remove_file(&mut self, path: &str) -> Result<(), String> {
@@ -813,24 +949,18 @@ impl System for RealSystem {
                 break;
             }
         }
-        let (name, temp) = match existing {
-            Some(n) => (n, false),
-            None if may_create => {
-                let n = format!("axwscan{phy}");
-                self.new_interface(phy, &n, IfType::Station, false)?;
-                if let Err(e) = self.set_link(&n, true) {
-                    let _ = self.del_interface(&n);
-                    return Err(e);
-                }
-                (n, true)
+        let (name, temp) = scan_interface(existing, may_create, phy, &p.name)?;
+        if temp {
+            self.new_interface(phy, &name, IfType::Station, false)?;
+            // ours: no router advertisements, no redirects
+            for k in ["net/ipv6/conf/{}/accept_ra", "net/ipv6/conf/{}/accept_redirects"] {
+                let _ = self.sysctl(&k.replace("{}", &name), "0");
             }
-            None => {
-                return Err(format!(
-                    "{} has no interface up to scan with, and it is not in use by axross-wifi: nothing is created on a card that is not ours",
-                    p.name
-                ));
+            if let Err(e) = self.set_link(&name, true) {
+                let _ = self.del_interface(&name);
+                return Err(e);
             }
-        };
+        }
         let idx = self.ifindex(&name);
         let result = idx.and_then(|idx| {
             nl.trigger_scan(&mut self.genl, idx).map_err(|e| format!("scan: {e}"))?;
@@ -896,7 +1026,8 @@ mod tests {
         assert!(path_allowed("/run/udev/rules.d/00-axross-wifi.rules"));
         assert!(path_allowed("/run/systemd/network/00-axross-wifi-axw0a0.network"));
         assert!(path_allowed("/var/lib/axross-wifi/autostart.toml"));
-        assert!(path_allowed("/run/systemd/system/iwd.service.d/50-axross-wifi.conf"));
+        assert!(path_allowed(crate::managers::IWD_DROPIN));
+        assert!(!path_allowed("/run/systemd/system/iwd.service.d/override.conf"));
         assert!(!path_allowed("/etc/passwd"));
         assert!(!path_allowed("/run/axross-wifi/../../etc/shadow"));
         assert!(!path_allowed("/run/udev/rules.d/99-other.rules"));
@@ -913,6 +1044,13 @@ mod tests {
         assert!(!remove_dir_allowed("/run/axross-wifi/../etc"));
         assert!(!remove_dir_allowed("/run/axross-wifi/a/b"));
         assert!(!remove_dir_allowed("/etc"));
+    }
+
+    #[test]
+    fn scans_make_interfaces_only_on_our_cards() {
+        assert_eq!(scan_interface(Some("wlan0".into()), false, 0, "phy0"), Ok(("wlan0".into(), false)));
+        assert_eq!(scan_interface(None, true, 2, "phy2"), Ok(("axwscan2".into(), true)));
+        assert!(scan_interface(None, false, 0, "phy0").unwrap_err().contains("not ours"));
     }
 
     #[test]
@@ -934,6 +1072,11 @@ mod tests {
             assert!(!sysctl_allowed(bad, "1"), "{bad}");
         }
         assert!(!sysctl_allowed("net/ipv4/conf/eth0/forwarding", "7"));
+        // redirects: only switched off, only on ours
+        assert!(sysctl_allowed("net/ipv6/conf/axw0a0/accept_redirects", "0"));
+        assert!(sysctl_allowed("net/ipv4/conf/axw0a0/accept_redirects", "0"));
+        assert!(!sysctl_allowed("net/ipv6/conf/axw0a0/accept_redirects", "1"));
+        assert!(!sysctl_allowed("net/ipv6/conf/eth0/accept_redirects", "0"));
     }
 
     #[test]
@@ -975,10 +1118,24 @@ mod tests {
         ]});
         assert_eq!(foreign_forward_drop(&v), vec!["inet firewalld filter_FORWARD", "ip filter FORWARD"]);
         assert_eq!(
-            lease_router("ip_address='192.168.77.51'\nrouters='192.168.77.1 192.168.77.2'\n"),
+            lease_from_dhcpcd("ip_address='192.168.77.51'\nsubnet_cidr='24'\nrouters='192.168.77.1 192.168.77.2'\n")
+                .and_then(|l| l.router)
+                .map(std::net::IpAddr::V4),
             Some("192.168.77.1".parse().unwrap())
         );
-        assert_eq!(lease_router("ip_address='1.2.3.4'\n"), None);
+        assert_eq!(lease_from_dhcpcd("routers='1.2.3.4'\n"), None);
+        // the hostile mask 128.0.0.0 is read as what it is (/1)
+        let l = lease_from_dhcpcd("ip_address=1.2.3.4\nsubnet_mask=128.0.0.0\nrouters=1.2.3.1\n").unwrap();
+        assert_eq!((l.len, l.router), (1, Some("1.2.3.1".parse().unwrap())));
+        assert_eq!(lease_from_dhcpcd("ip_address=1.2.3.4\nsubnet_mask=255.0.255.0\n"), None, "not a mask");
+        let n = lease_from_networkd(
+            "# This is private data.\nADDRESS=192.168.5.9\nNETMASK=255.255.255.0\nROUTER=192.168.5.1\n",
+        )
+        .unwrap();
+        assert_eq!(
+            (n.addr.to_string(), n.len, n.router.map(|r| r.to_string())),
+            ("192.168.5.9".into(), 24, Some("192.168.5.1".into()))
+        );
     }
 
     #[test]

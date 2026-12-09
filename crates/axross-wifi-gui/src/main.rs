@@ -7,7 +7,7 @@
 //! axross-wifi-manager --demo          three simulated radios and an example profile
 //! axross-wifi-manager --replay FILE   radios from a recording (axross-wifi caps --record)
 //! ```
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod app;
 mod canvas;
@@ -20,7 +20,18 @@ mod worker;
 use axross_wifi_client::store::Store;
 use eframe::egui;
 
+/// No core dumps of the window: passphrases typed into it pass through its
+/// memory (`PR_SET_DUMPABLE` 0).
+#[allow(unsafe_code)]
+fn no_core_dumps() {
+    // SAFETY: prctl(2) with an integer option and value; no memory involved.
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    no_core_dumps();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut source = worker::Source::Kernel;
     let mut demo = false;
@@ -60,7 +71,8 @@ fn main() -> eframe::Result<()> {
         }
         i += 1;
     }
-    let store = match Store::user() {
+    // (the demo touches no files and asks no keyring)
+    let store = match if demo { Ok(Store::at(&std::env::temp_dir().join("axross-wifi-demo"))) } else { Store::user() } {
         Ok(s) => s,
         Err(e) => {
             eprintln!("axross-wifi-manager: {e}");

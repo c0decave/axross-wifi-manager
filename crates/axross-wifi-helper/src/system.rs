@@ -66,8 +66,12 @@ pub trait System: Send {
     fn leave(&mut self, mesh: bool, name: &str) -> Result<(), String>;
     /// The gateway of the main table's default route on `dev`.
     fn gateway_of(&mut self, dev: &str, v6: bool) -> Result<Option<std::net::IpAddr>, String>;
-    /// The router of dhcpcd's lease on `dev`.
-    fn lease_gateway(&mut self, dev: &str) -> Result<Option<std::net::IpAddr>, String>;
+    /// The DHCP lease on a Wi-Fi uplink of ours (dhcpcd's, or networkd's).
+    fn lease(&mut self, dev: &str) -> Result<Option<axross_wifi_core::host::Lease>, String>;
+    /// The addresses on an interface right now.
+    fn addrs_of(&mut self, dev: &str) -> Vec<IfAddr>;
+    /// The bridge (or bond) an interface is a port of.
+    fn master_of(&mut self, name: &str) -> Option<String>;
     fn add_route(&mut self, r: &RouteOp, gw: Option<std::net::IpAddr>) -> Result<(), String>;
     fn del_route(&mut self, r: &RouteOp, gw: Option<std::net::IpAddr>) -> Result<(), String>;
     fn add_rule(&mut self, r: &RuleOp) -> Result<(), String>;
@@ -78,6 +82,8 @@ pub trait System: Send {
 
     /// Write a sysctl below /proc/sys; returns the old value.
     fn sysctl(&mut self, key: &str, value: &str) -> Result<String, String>;
+    /// Read a sysctl the helper may write.
+    fn sysctl_get(&mut self, key: &str) -> Result<String, String>;
     /// `net.ipv6.conf.IF.accept_ra` of every interface (not all/default).
     fn accept_ra(&mut self) -> Vec<(String, String)>;
 
@@ -89,6 +95,9 @@ pub trait System: Send {
     fn read_file(&mut self, path: &str) -> Result<Option<String>, String>;
     fn make_dir(&mut self, path: &str) -> Result<(), String>;
     fn remove_dir(&mut self, path: &str) -> Result<(), String>;
+    /// The files in a directory the helper may write to (full paths of
+    /// those it may remove).
+    fn list_dir(&mut self, dir: &str) -> Vec<String>;
 
     /// Start a unit's program (its files are written already) in `dir`.
     fn spawn(&mut self, unit: &Unit, dir: &str) -> Result<Pid, String>;

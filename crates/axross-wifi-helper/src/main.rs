@@ -19,6 +19,8 @@ mod fake;
 mod log;
 mod managers;
 mod real;
+#[cfg(test)]
+mod review2;
 mod service;
 mod system;
 mod worker;
@@ -38,7 +40,7 @@ use crate::worker::{Cmd, Shared};
 const IDLE_EXIT: Duration = Duration::from_secs(300);
 
 /// SIGTERM, SIGINT: tear down cleanly (SIGHUP is not a reason to stop).
-fn on_signals(tx: Sender<Cmd>) {
+fn on_signals(tx: Sender<Cmd>, abort: Arc<std::sync::atomic::AtomicBool>) {
     let signals = async_signal::Signals::new([async_signal::Signal::Term, async_signal::Signal::Int]);
     match signals {
         Ok(mut s) => {
@@ -46,6 +48,8 @@ fn on_signals(tx: Sender<Cmd>) {
                 futures_lite::future::block_on(async {
                     use futures_lite::StreamExt;
                     if s.next().await.is_some() {
+                        // a long apply (hostapd's radar check) stops waiting
+                        abort.store(true, std::sync::atomic::Ordering::Relaxed);
                         let _ = tx.send(Cmd::Shutdown);
                     }
                 });
@@ -71,7 +75,7 @@ fn service() -> Result<(), String> {
     let (shared, queues) = Shared::new(log.clone());
     let shared = Arc::new(shared);
     if let Some(tx) = shared.urgent_sender() {
-        on_signals(tx);
+        on_signals(tx, ex.abort.clone());
     }
     // scans on a thread and netlink sockets of their own
     let (scan_tx, scan_rx) = std::sync::mpsc::sync_channel(worker::SCAN_QUEUE);
@@ -127,7 +131,7 @@ fn run_profile(args: &[String]) -> Result<(), String> {
     let mut ex = Executor::new(sys, log.clone());
     ex.cleanup_from_journal();
     let (tx, rx) = std::sync::mpsc::channel();
-    on_signals(tx);
+    on_signals(tx, ex.abort.clone());
     let plan = worker::make_plan(&mut ex, &profile, &secrets)?;
     for d in &plan.diags {
         eprintln!("plan {:?} {}: {}", d.level, d.subject, d.message);
@@ -157,6 +161,7 @@ fn run_profile(args: &[String]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    real::no_core_dumps();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("--version") => {

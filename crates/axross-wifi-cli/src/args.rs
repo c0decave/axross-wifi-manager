@@ -215,6 +215,9 @@ fn caps(args: &[String]) -> Result<ExitCode, String> {
                 .mode(0o600)
                 .open(path)
                 .map_err(|e| format!("{path}: {e}"))?;
+            // (an existing file keeps its mode with open(): set it)
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| format!("{path}: {e}"))?;
             f.write_all((text + "\n").as_bytes()).map_err(|e| format!("{path}: {e}"))?;
         }
         eprintln!(
@@ -906,18 +909,44 @@ fn up(a: &mut Args) -> Result<ExitCode, String> {
         if plan.has_errors() {
             return Ok(ExitCode::from(1));
         }
+        if yes && !plan.session_risk.is_empty() {
+            return Err(format!(
+                "{name} takes {} (the uplink or a remote session): --yes cannot keep such a change, because it would be kept before anyone can tell whether the connection survived. Run `axross-wifi up {name}` and answer the question once you see it still works",
+                plan.session_risk.join(", ")
+            ));
+        }
     }
     let h = helper()?;
     let job = h.wait(h.apply(&p, &secrets, confirm)?, Duration::from_secs(timeout))?;
     finish(&job)?;
     out(&format!("{name} is up\n"));
     if let Some(id) = job.confirm_id {
+        let st = h.status().ok();
+        let risk: Vec<String> = st
+            .as_ref()
+            .and_then(|s| s["pending_confirmation"]["session_risk"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect();
+        // a change that takes the uplink or a session's card is never kept
+        // at once: the question has to come through that very session
+        if !risk.is_empty() {
+            if yes {
+                eprintln!("axross-wifi: --yes does not keep a change that takes {}: asking instead", risk.join(", "));
+            }
+            eprintln!(
+                "axross-wifi: {} taken; if your connection went with it, nothing needs doing: it comes back by itself",
+                risk.join(", ")
+            );
+            std::thread::sleep(Duration::from_millis(axross_wifi_client::helper::RISK_CONFIRM_AFTER_MS));
+        }
         let secs = h
             .status()
             .ok()
             .and_then(|s| s["pending_confirmation"]["seconds_left"].as_u64())
             .unwrap_or(p.settings.confirm_seconds.clamp(10, 300) as u64);
-        let keep = yes
+        let keep = (yes && risk.is_empty())
             || term::ask(&format!(
                 "Keep these changes? Everything goes back to the last confirmed state in {secs} s otherwise [y/N] "
             ));
@@ -1110,8 +1139,13 @@ fn secret(a: &mut Args) -> Result<ExitCode, String> {
                     other => return Err(format!("secret set: unknown option {other:?}")),
                 }
             }
+            // one line (a passphrase): its final newline is not part of
+            // it; many lines (a PEM file): kept as they are
+            let one_line = |v: String| {
+                if v.matches('\n').count() <= 1 { v.trim_end_matches(['\n', '\r']).to_string() } else { v }
+            };
             let value = match file {
-                Some(f) => read_capped(std::fs::File::open(&f).map_err(|e| format!("{f}: {e}"))?, &f)?,
+                Some(f) => one_line(read_capped(std::fs::File::open(&f).map_err(|e| format!("{f}: {e}"))?, &f)?),
                 None if term::is_tty() => {
                     let v = term::read_hidden(&format!("{name}: "))?;
                     let again = term::read_hidden("again: ")?;
@@ -1122,10 +1156,7 @@ fn secret(a: &mut Args) -> Result<ExitCode, String> {
                 }
                 // all of stdin (a PEM file has many lines); one final newline
                 // is not part of a passphrase
-                None => {
-                    let v = read_capped(std::io::stdin().lock(), "stdin")?;
-                    if v.matches('\n').count() <= 1 { v.trim_end_matches(['\n', '\r']).to_string() } else { v }
-                }
+                None => one_line(read_capped(std::io::stdin().lock(), "stdin")?),
             };
             if value.is_empty() {
                 return Err("empty secret".into());

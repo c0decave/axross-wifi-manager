@@ -7,6 +7,7 @@ mod args;
 mod term;
 
 fn main() -> ExitCode {
+    term::no_core_dumps();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     match args::run(&argv) {
         Ok(code) => code,

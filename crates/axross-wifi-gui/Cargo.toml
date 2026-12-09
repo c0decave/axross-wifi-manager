@@ -19,6 +19,7 @@ axross-wifi-core.workspace = true
 axross-wifi-client.workspace = true
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 egui = "0.37.0"
+libc.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

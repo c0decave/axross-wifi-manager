@@ -93,6 +93,19 @@ pub struct HostState {
     /// br_netfilter is loaded and bridged IPv4 goes through the IP hooks.
     #[serde(default)]
     pub br_netfilter: bool,
+    /// Base chains of other tables that drop or reject on the input hook
+    /// (firewalld's `filter_INPUT`, ufw's `INPUT` policy): they also drop
+    /// DHCP and DNS from our clients.
+    #[serde(default)]
+    pub foreign_input_drop: Vec<String>,
+    /// Tunnels and the interface their packets really leave through
+    /// (WireGuard's peers, ipip/gre/vxlan remotes, routed): taking the
+    /// underlay cuts the tunnel.
+    #[serde(default)]
+    pub tunnel_underlays: Vec<(String, String)>,
+    /// The tunnels' remote endpoints (a DHCP lease must never cover one).
+    #[serde(default)]
+    pub tunnel_endpoints: Vec<IpAddr>,
     /// Programs the helper needs that are not installed (only the helper
     /// fills this).
     #[serde(default)]
@@ -147,6 +160,31 @@ impl HostState {
         v
     }
 
+    /// An interface with the interfaces its tunnels ride on (transitively).
+    pub fn with_underlays(&self, names: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = names.to_vec();
+        let mut i = 0;
+        while i < out.len() {
+            for (t, u) in &self.tunnel_underlays {
+                if *t == out[i] && !out.contains(u) {
+                    out.push(u.clone());
+                }
+            }
+            i += 1;
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The interfaces the host's internet connection depends on: those of
+    /// the main table's default routes, and the underlays of tunnels among
+    /// them (a VPN's default route rides on the Wi-Fi card).
+    pub fn uplink_ifaces(&self) -> Vec<String> {
+        let devs: Vec<String> = self.default_uplinks().iter().filter_map(|r| r.dev.clone()).collect();
+        self.with_underlays(&devs)
+    }
+
     /// The interfaces carrying a default route in the main table, best
     /// (lowest metric) first.
     pub fn default_uplinks(&self) -> Vec<&HostRoute> {
@@ -175,6 +213,167 @@ impl HostState {
     pub fn manager_of(&self, ifname: &str) -> Vec<&Manager> {
         self.managed.iter().filter(|m| m.ifname == ifname).map(|m| &m.manager).collect()
     }
+}
+
+fn proc_v4(hex: &str) -> Option<IpAddr> {
+    // the kernel prints the address in host byte order (little endian)
+    let n = u32::from_str_radix(hex, 16).ok()?;
+    Some(IpAddr::V4(std::net::Ipv4Addr::from(n.swap_bytes())))
+}
+
+fn proc_v6(hex: &str) -> Option<IpAddr> {
+    if hex.len() != 32 {
+        return None;
+    }
+    let mut b = [0u8; 16];
+    for w in 0..4 {
+        let n = u32::from_str_radix(&hex[w * 8..w * 8 + 8], 16).ok()?;
+        b[w * 4..w * 4 + 4].copy_from_slice(&n.to_le_bytes());
+    }
+    let a = std::net::Ipv6Addr::from(b);
+    Some(match a.to_ipv4_mapped() {
+        Some(m) => IpAddr::V4(m),
+        None => IpAddr::V6(a),
+    })
+}
+
+/// The peers of this host's live connections: established TCP sockets and
+/// connected UDP sockets (QUIC, a VPN client's socket, DNS-over-UDP to a
+/// fixed server), from `/proc/net/{tcp,tcp6,udp,udp6}`; (local, remote),
+/// without loopback and without the host's own addresses as peers.
+pub fn connection_peers(tables: &[&str], own: &[IpAddr]) -> Vec<(IpAddr, IpAddr)> {
+    let mut out = Vec::new();
+    for text in tables {
+        for line in text.lines().skip(1) {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            // st 01: TCP_ESTABLISHED (for UDP: connected)
+            if f.len() < 4 || f[3] != "01" {
+                continue;
+            }
+            let (Some((la, _)), Some((ra, _))) = (f[1].split_once(':'), f[2].split_once(':')) else { continue };
+            let parse = if la.len() == 32 { proc_v6 } else { proc_v4 };
+            let (Some(local), Some(remote)) = (parse(la), parse(ra)) else { continue };
+            if remote.is_loopback() || remote.is_unspecified() || local.is_loopback() || own.contains(&remote) {
+                continue;
+            }
+            if !out.contains(&(local, remote)) {
+                out.push((local, remote));
+            }
+        }
+    }
+    out
+}
+
+/// The remote addresses of the logins in a utmp file (`/run/utmp`): sshd
+/// and mosh-server write them (mosh's UDP socket is not connected, so the
+/// socket tables do not show it). glibc's x86-64/aarch64 layout: 384 bytes
+/// per record, `ut_type` at 0 (7 = USER_PROCESS), `ut_host` at 76 (256
+/// bytes, "1.2.3.4" or "1.2.3.4 via mosh [123]"), `ut_addr_v6` at 348.
+pub fn utmp_peers(data: &[u8]) -> Vec<IpAddr> {
+    const REC: usize = 384;
+    let mut out = Vec::new();
+    for r in data.as_chunks::<REC>().0 {
+        if i32::from_ne_bytes([r[0], r[1], r[2], r[3]]) != 7 {
+            continue;
+        }
+        let host = &r[76..76 + 256];
+        let host =
+            String::from_utf8_lossy(&host[..host.iter().position(|b| *b == 0).unwrap_or(host.len())]).to_string();
+        let first = host.split_whitespace().next().unwrap_or("");
+        let ip = first.parse::<IpAddr>().ok().or_else(|| {
+            let a = &r[348..364];
+            if a.iter().all(|b| *b == 0) {
+                None
+            } else if a[4..].iter().all(|b| *b == 0) {
+                Some(IpAddr::V4(std::net::Ipv4Addr::new(a[0], a[1], a[2], a[3])))
+            } else {
+                let b: [u8; 16] = a.try_into().ok()?;
+                Some(IpAddr::V6(std::net::Ipv6Addr::from(b)))
+            }
+        });
+        if let Some(ip) = ip
+            && !ip.is_loopback()
+            && !out.contains(&ip)
+        {
+            out.push(ip);
+        }
+    }
+    out
+}
+
+/// The interfaces that carry a session: for every peer, the interface the
+/// route to it leaves through (`route`: the kernel's answer, `RTM_GETROUTE`),
+/// else the interface of the local address; then the underlays of tunnels
+/// among them.
+pub fn session_ifaces_routed(
+    peers: &[(Option<IpAddr>, IpAddr)],
+    addrs: &[HostAddr],
+    mut route: impl FnMut(IpAddr) -> Option<String>,
+    host: &HostState,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (local, remote) in peers {
+        let by_route = route(*remote);
+        let by_local = local.and_then(|l| {
+            addrs
+                .iter()
+                .find(|a| match a.addr {
+                    IfAddr::V4 { addr, .. } => IpAddr::V4(addr) == l,
+                    IfAddr::V6 { addr, .. } => IpAddr::V6(addr) == l,
+                })
+                .map(|a| a.ifname.clone())
+        });
+        for n in [by_route, by_local].into_iter().flatten() {
+            if n != "lo" && !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    }
+    host.with_underlays(&out)
+}
+
+/// A DHCP lease of a Wi-Fi uplink, as its client reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lease {
+    pub addr: std::net::Ipv4Addr,
+    pub len: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub router: Option<std::net::Ipv4Addr>,
+}
+
+impl Lease {
+    pub fn net(&self) -> V4Net {
+        V4Net::containing(self.addr, self.len)
+    }
+}
+
+/// What makes a lease from an untrusted network dangerous: its subnet
+/// becomes a route in the main table, so a wide mask (LocalNet/TunnelCrack:
+/// `128.0.0.0` gives 0.0.0.0/1) or a subnet over the host's other networks,
+/// ours, or a VPN's endpoint would steer the host's traffic to the hotspot.
+/// `avoid`: the host's other networks and ours; `endpoints`: tunnel
+/// endpoints.
+pub fn lease_problem(l: &Lease, avoid: &[V4Net], endpoints: &[IpAddr]) -> Option<String> {
+    let net = l.net();
+    if !(16..=30).contains(&l.len) {
+        return Some(format!(
+            "the lease's subnet {net} is wider than /16 (or a /31-/32): it would take over other routes"
+        ));
+    }
+    if let Some(r) = l.router
+        && !net.contains(r)
+    {
+        return Some(format!("the lease's router {r} is outside its subnet {net}"));
+    }
+    if let Some(o) = avoid.iter().find(|o| o.overlaps(&net)) {
+        return Some(format!("the lease's subnet {net} overlaps {o}, which is in use on this host"));
+    }
+    if let Some(e) = endpoints.iter().find(|e| matches!(e, IpAddr::V4(a) if net.contains(*a))) {
+        return Some(format!(
+            "the lease's subnet {net} covers the tunnel endpoint {e}: the VPN would leak to this network"
+        ));
+    }
+    None
 }
 
 /// The interfaces that carry a TCP connection from another machine to this

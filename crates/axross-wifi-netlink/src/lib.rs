@@ -16,6 +16,7 @@ pub mod nl80211_ops;
 pub mod rtnl;
 pub mod sysfs;
 pub mod transport;
+pub mod tunnels;
 
 use std::path::Path;
 

@@ -123,6 +123,9 @@ pub fn host() -> HostState {
         dhcpcd_manager: false,
         session_ifaces: vec![],
         br_netfilter: false,
+        foreign_input_drop: vec![],
+        tunnel_underlays: vec![],
+        tunnel_endpoints: vec![],
         missing_programs: vec![],
         notes: vec![],
     }

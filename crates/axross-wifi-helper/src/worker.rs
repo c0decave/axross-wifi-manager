@@ -104,6 +104,8 @@ pub struct Snapshot {
     pub last_scan: BTreeMap<u32, Instant>,
     /// The phys the running plan owns (a scan may make an interface there).
     pub owned_phys: Vec<u32>,
+    /// Phys running an AP, mesh or IBSS of ours: not scanned.
+    pub beaconing_phys: Vec<u32>,
 }
 
 pub struct Shared {
@@ -338,7 +340,9 @@ fn handle<S: System>(
                 let profile = Profile::from_toml(&p)?;
                 let secrets = Secrets::from_toml(&s)?;
                 let plan = make_plan(ex, &profile, &secrets)?;
-                ex.apply(plan, 0, false)
+                // at boot nobody can confirm: the stored profile takes what
+                // it explicitly allows (docs/DESIGN.md § 7.3)
+                ex.apply_unattended(plan)
             })();
             match r {
                 Ok(_) => set_job(shared, job, "done", "autostart profile applied", None),
@@ -413,10 +417,26 @@ pub fn run<S: System>(
 fn update<S: System>(ex: &mut Executor<S>, shared: &Shared) {
     let v = ex.status_value();
     let phys = ex.owned_phys();
+    let beaconing = ex.beaconing_phys();
     if let Ok(mut s) = shared.snapshot.lock() {
         s.status = v;
         s.owned_phys = phys;
+        s.beaconing_phys = beaconing;
     }
+}
+
+/// Whether a scan may run on a radio, and whether it may make a temporary
+/// interface there: never on a radio that runs an access point, mesh or
+/// IBSS of ours (a scan takes it off its channel for seconds, and anyone
+/// in an active session may scan); a temporary interface only on a radio
+/// of ours.
+pub fn scan_access(phy: u32, name: &str, owned: &[u32], beaconing: &[u32]) -> Result<bool, String> {
+    if beaconing.contains(&phy) {
+        return Err(format!(
+            "{name} runs an access point (or mesh, IBSS) of the running profile: a scan would take it off its channel; scan another radio, or stop the profile first"
+        ));
+    }
+    Ok(owned.contains(&phy))
 }
 
 /// The scan thread: its own system (own netlink sockets), one scan at a
@@ -424,10 +444,12 @@ fn update<S: System>(ex: &mut Executor<S>, shared: &Shared) {
 pub fn scanner<S: System>(mut sys: S, shared: Arc<Shared>, rx: Receiver<ScanCmd>) {
     while let Ok(c) = rx.recv() {
         set_job(&shared, c.job, "running", "", None);
-        let owned = shared.snapshot.lock().map(|s| s.owned_phys.clone()).unwrap_or_default();
+        let (owned, beaconing) =
+            shared.snapshot.lock().map(|s| (s.owned_phys.clone(), s.beaconing_phys.clone())).unwrap_or_default();
         let r = sys.caps().and_then(|caps| {
             let p = caps.phys.iter().find(|p| p.name == c.phy).ok_or_else(|| format!("no radio {}", c.phy))?;
-            let s = sys.survey(p.index, c.show, owned.contains(&p.index))?;
+            let may_create = scan_access(p.index, &p.name, &owned, &beaconing)?;
+            let s = sys.survey(p.index, c.show, may_create)?;
             let rec: Vec<(String, u32)> = s.recommend(p).into_iter().map(|(b, n)| (b.label().to_string(), n)).collect();
             Ok(serde_json::json!({"survey": s, "recommended": rec}))
         });
@@ -490,7 +512,15 @@ mod tests {
         let job = wait_job(&shared, j);
         assert_eq!(job.state, "done", "{}", job.message);
         let id = job.confirm_id.expect("a confirmation id");
-        let status: serde_json::Value = serde_json::from_str(&shared.status_json()).unwrap();
+        // (the job is marked done before the status snapshot follows)
+        let mut status: serde_json::Value = serde_json::Value::Null;
+        for _ in 0..200 {
+            status = serde_json::from_str(&shared.status_json()).unwrap();
+            if status["profile"] == "lab" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert_eq!(status["profile"], "lab");
         assert_eq!(status["pending_confirmation"]["id"], id.as_str());
         assert!(status["confirmed"].is_null(), "not confirmed yet");
@@ -532,6 +562,44 @@ mod tests {
         // a confirmation still gets in, and is read first
         shared.queue("confirm", |job| Cmd::Confirm { job, id: "x".into(), uid: 1 }).unwrap();
         assert!(matches!(q.urgent.try_recv(), Ok(Cmd::Confirm { .. })));
+    }
+
+    /// Mutation (review 2): run() reads the urgent queue first, also when
+    /// work is waiting.
+    #[test]
+    fn run_takes_urgent_commands_first() {
+        let (shared, q, ex) = setup();
+        let mut secrets = fixtures::secrets();
+        secrets.0.insert("lab-sae".into(), "lab sae password".into());
+        let profile = Profile::from_toml(fixtures::PROFILE).unwrap();
+        let a = shared
+            .queue("apply", |job| Cmd::Apply { job, profile: Box::new(profile), secrets, uid: 1000, confirm: false })
+            .unwrap();
+        let s = shared.queue("stop", |job| Cmd::Stop { job }).unwrap();
+        let s2 = shared.clone();
+        let t = std::thread::spawn(move || run(ex, s2, q, None, &|_| Ok(())));
+        assert_eq!(wait_job(&shared, s).state, "done");
+        assert_eq!(wait_job(&shared, a).state, "done");
+        let mut status: serde_json::Value = serde_json::Value::Null;
+        for _ in 0..200 {
+            status = serde_json::from_str(&shared.status_json()).unwrap();
+            if !status["profile"].is_null() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(status["profile"], "lab", "the stop came first, the apply after it");
+        shared.queue("shutdown", |_| Cmd::Shutdown).unwrap();
+        t.join().unwrap();
+    }
+
+    /// L-d (review 2): no scan on a radio that runs our access point; a
+    /// temporary interface only on our radios.
+    #[test]
+    fn scans_keep_off_our_access_points() {
+        assert!(scan_access(1, "phy1", &[1, 2], &[1]).unwrap_err().contains("access point"));
+        assert_eq!(scan_access(2, "phy2", &[1, 2], &[1]), Ok(true));
+        assert_eq!(scan_access(0, "phy0", &[1, 2], &[1]), Ok(false), "not ours: no temporary interface");
     }
 
     #[test]

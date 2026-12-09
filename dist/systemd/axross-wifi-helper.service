@@ -13,7 +13,9 @@ ExecStart=/usr/libexec/axross-wifi-helper
 # what a crashed run left behind is removed on the next start; a stop
 # (SIGTERM) tears down and hands the cards back
 KillMode=control-group
-TimeoutStopSec=60
+# (a stop during an apply ends its waits at once; the tear-down itself
+# stops every program with a 5 s grace and hands the cards back)
+TimeoutStopSec=180
 Restart=on-failure
 RestartSec=5
 

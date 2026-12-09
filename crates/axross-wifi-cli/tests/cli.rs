@@ -14,7 +14,13 @@ fn fixture() -> String {
 
 fn run(home: &Path, args: &[&str], stdin: Option<&str>) -> (i32, String, String) {
     let mut c = Command::new(bin());
-    c.args(args).env("XDG_CONFIG_HOME", home).env("HOME", home).env("AXW_SECRETS", "file");
+    // no system bus, whatever the host has (CI runners have one): the
+    // helper is never reached from these tests
+    c.args(args)
+        .env("XDG_CONFIG_HOME", home)
+        .env("HOME", home)
+        .env("AXW_SECRETS", "file")
+        .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent/axross-wifi-test-bus");
     c.stdin(if stdin.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() });
     c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = c.spawn().unwrap();
@@ -203,5 +209,32 @@ fn a_bridged_network_from_the_command_line() {
     assert!(!std::fs::read_to_string(home.join("axross-wifi/profiles/b.toml")).unwrap().contains("bridge ="));
     let (c, _, e) = run(&home, &["net", "set", "b", "home", "--server-domain", "radius.example"], None);
     assert_ne!(c, 0, "no EAP settings: {e}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Review 2 (L-k): a passphrase file's final newline is not part of it; a
+/// recording over an existing file becomes 0600.
+#[test]
+fn secret_files_and_recordings() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = std::env::temp_dir().join(format!("axw-cli-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let f = home.join("pass.txt");
+    std::fs::write(&f, "correct horse battery\n").unwrap();
+    let (c, _, e) = run(&home, &["secret", "set", "p", "--file", f.to_str().unwrap()], None);
+    assert_eq!(c, 0, "{e}");
+    let s = std::fs::read_to_string(home.join("axross-wifi/secrets.toml")).unwrap();
+    assert!(s.contains("\"correct horse battery\""), "{s}");
+    let rec = home.join("rec.json");
+    std::fs::write(&rec, "old").unwrap();
+    std::fs::set_permissions(&rec, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let (c, _, e) = run(&home, &["caps", "--record", rec.to_str().unwrap()], None);
+    if c == 0 {
+        assert_eq!(std::fs::metadata(&rec).unwrap().permissions().mode() & 0o777, 0o600);
+    } else {
+        // no netlink here: nothing recorded, nothing loosened
+        assert!(e.contains("netlink") || e.contains("kernel") || e.contains("socket"), "{e}");
+    }
     let _ = std::fs::remove_dir_all(&home);
 }

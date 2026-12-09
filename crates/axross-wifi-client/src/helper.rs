@@ -5,6 +5,11 @@
 //! `call_with_flags`), so each call runs on a short-lived thread and is
 //! given up when its budget runs out (review 1, H4). Reads get a few
 //! seconds; calls that may ask polkit for a password get minutes.
+//!
+//! A `Helper` is one bus connection, shared by its clones, and at most one
+//! read of it is on its way at a time: while the helper hangs, further
+//! reads answer "busy" at once instead of leaving a thread (and, before,
+//! a connection) behind each (review 2, N10).
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -22,6 +27,11 @@ pub const NOT_RUNNING: &str = "the helper is not running";
 pub const BUS_NAME: &str = "io.github.c0decave.AxrossWifi1";
 pub const OBJECT_PATH: &str = "/io/github/c0decave/AxrossWifi1";
 pub const INTERFACE: &str = "io.github.c0decave.AxrossWifi1.Manager";
+
+/// How long after the apply the helper accepts keeping a change that
+/// takes the uplink or a remote session's card (the helper's
+/// `RISK_CONFIRM_AFTER_MS`, plus a margin).
+pub const RISK_CONFIRM_AFTER_MS: u64 = 5_500;
 
 /// A read: the helper answers from memory.
 pub const READ_BUDGET: Duration = Duration::from_secs(5);
@@ -47,7 +57,12 @@ impl Job {
 #[derive(Clone)]
 pub struct Helper {
     conn: Connection,
+    /// A read is on its way (its thread clears this when it returns).
+    reading: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
+
+/// What a read says while the last one has not come back.
+pub const BUSY: &str = "the helper has not answered the last question yet";
 
 fn err(e: zbus::Error) -> String {
     match e {
@@ -84,6 +99,27 @@ pub fn timed<R: Send + 'static>(
     }
 }
 
+/// [`timed`], but only one at a time per `flag`: while an earlier call has
+/// not returned (it may hang longer than its budget), the next one is
+/// refused at once with [`BUSY`] instead of starting another thread.
+pub fn one_at_a_time<R: Send + 'static>(
+    flag: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    budget: Duration,
+    what: &str,
+    f: impl FnOnce() -> Result<R, String> + Send + 'static,
+) -> Result<R, String> {
+    use std::sync::atomic::Ordering;
+    if flag.swap(true, Ordering::AcqRel) {
+        return Err(BUSY.into());
+    }
+    let done = flag.clone();
+    timed(budget, what, move || {
+        let r = f();
+        done.store(false, Ordering::Release);
+        r
+    })
+}
+
 impl Helper {
     pub fn connect() -> Result<Helper, String> {
         let conn = timed(READ_BUDGET, "the system bus", || {
@@ -92,7 +128,7 @@ impl Helper {
                 .and_then(|b| b.build())
                 .map_err(|e| format!("system bus: {e}"))
         })?;
-        Ok(Helper { conn })
+        Ok(Helper { conn, reading: Default::default() })
     }
 
     /// A call that may start the helper and may ask polkit.
@@ -116,7 +152,7 @@ impl Helper {
         R: DeserializeOwned + zbus::zvariant::Type + Send + 'static,
     {
         let conn = self.conn.clone();
-        timed(READ_BUDGET, method, move || {
+        one_at_a_time(&self.reading, READ_BUDGET, method, move || {
             let p = Proxy::new(&conn, BUS_NAME, OBJECT_PATH, INTERFACE).map_err(err)?;
             let r: zbus::Result<Option<R>> = p.call_with_flags(method, MethodFlags::NoAutoStart.into(), &body);
             match r {
@@ -202,6 +238,39 @@ pub fn job_of(status: &serde_json::Value, id: u64) -> Option<Job> {
 
 #[cfg(test)]
 mod tests {
+    /// Review 2 (N10): a hung read holds one thread, not one per poll.
+    #[test]
+    fn one_read_at_a_time() {
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let started = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let s = started.clone();
+        let r: Result<(), String> = super::one_at_a_time(&flag, Duration::from_millis(50), "Status", move || {
+            s.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = rx.recv();
+            Ok(())
+        });
+        assert!(r.unwrap_err().contains("did not answer"));
+        for _ in 0..5 {
+            let s = started.clone();
+            let r: Result<(), String> = super::one_at_a_time(&flag, Duration::from_millis(50), "Status", move || {
+                s.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            });
+            assert_eq!(r.unwrap_err(), super::BUSY);
+        }
+        assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 1, "no new thread while one hangs");
+        tx.send(()).unwrap();
+        for _ in 0..100 {
+            if !flag.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let r: Result<u8, String> = super::one_at_a_time(&flag, Duration::from_secs(1), "Status", || Ok(7));
+        assert_eq!(r, Ok(7), "free again once the hung call came back");
+    }
+
     use super::*;
 
     #[test]
