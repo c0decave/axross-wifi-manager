@@ -59,6 +59,9 @@ pub struct Helper {
     conn: Connection,
     /// A read is on its way (its thread clears this when it returns).
     reading: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The same for the reads of a job wait: apart from the window's own
+    /// polls, so that one never makes the other fail with "busy".
+    waiting: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// What a read says while the last one has not come back.
@@ -128,7 +131,7 @@ impl Helper {
                 .and_then(|b| b.build())
                 .map_err(|e| format!("system bus: {e}"))
         })?;
-        Ok(Helper { conn, reading: Default::default() })
+        Ok(Helper { conn, reading: Default::default(), waiting: Default::default() })
     }
 
     /// A call that may start the helper and may ask polkit.
@@ -151,8 +154,21 @@ impl Helper {
         B: serde::Serialize + zbus::zvariant::DynamicType + Send + 'static,
         R: DeserializeOwned + zbus::zvariant::Type + Send + 'static,
     {
+        self.read_with(&self.reading, method, body)
+    }
+
+    fn read_with<B, R>(
+        &self,
+        flag: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+        method: &'static str,
+        body: B,
+    ) -> Result<R, String>
+    where
+        B: serde::Serialize + zbus::zvariant::DynamicType + Send + 'static,
+        R: DeserializeOwned + zbus::zvariant::Type + Send + 'static,
+    {
         let conn = self.conn.clone();
-        one_at_a_time(&self.reading, READ_BUDGET, method, move || {
+        one_at_a_time(flag, READ_BUDGET, method, move || {
             let p = Proxy::new(&conn, BUS_NAME, OBJECT_PATH, INTERFACE).map_err(err)?;
             let r: zbus::Result<Option<R>> = p.call_with_flags(method, MethodFlags::NoAutoStart.into(), &body);
             match r {
@@ -199,8 +215,20 @@ impl Helper {
 
     /// A finished scan's result (once).
     pub fn scan_result(&self, job: u64) -> Result<serde_json::Value, String> {
-        let s: String = self.read("ScanResult", (job,))?;
+        let s: String = self.retry_busy(|h| h.read_with(&h.waiting, "ScanResult", (job,)))?;
         serde_json::from_str(&s).map_err(|e| format!("scan: {e}"))
+    }
+
+    /// A read of a job's own, tried again while an earlier one of it is
+    /// still out (a few seconds at most), never failed for "busy".
+    fn retry_busy<R>(&self, f: impl Fn(&Helper) -> Result<R, String>) -> Result<R, String> {
+        for _ in 0..50 {
+            match f(self) {
+                Err(e) if e == BUSY => std::thread::sleep(Duration::from_millis(200)),
+                r => return r,
+            }
+        }
+        f(self)
     }
 
     pub fn autostart(&self, profile: Option<(&Profile, &Secrets)>) -> Result<u64, String> {
@@ -214,7 +242,8 @@ impl Helper {
     pub fn wait(&self, job: u64, budget: Duration) -> Result<Job, String> {
         let start = Instant::now();
         loop {
-            let st = self.status()?;
+            let s: String = self.retry_busy(|h| h.read_with(&h.waiting, "Status", ()))?;
+            let st: serde_json::Value = serde_json::from_str(&s).map_err(|e| format!("status: {e}"))?;
             if let Some(j) = job_of(&st, job)
                 && j.finished()
             {

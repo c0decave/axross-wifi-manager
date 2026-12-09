@@ -98,14 +98,16 @@ fn n3b_hostile_leases() {
         len,
         router: r.map(|r| r.parse().unwrap()),
     };
-    assert_eq!(lease_problem(&l("192.168.77.50", 24, Some("192.168.77.1")), &avoid, &ep), None);
-    assert_eq!(lease_problem(&l("172.20.4.9", 16, Some("172.20.0.1")), &avoid, &ep), None);
-    let p = lease_problem(&l("1.2.3.4", 1, Some("1.2.3.1")), &avoid, &ep).expect("mask 128.0.0.0");
+    assert_eq!(lease_problem(&l("192.168.77.50", 24, Some("192.168.77.1")), &avoid, &ep, &[]), None);
+    assert_eq!(lease_problem(&l("172.20.4.9", 16, Some("172.20.0.1")), &avoid, &ep, &[]), None);
+    let p = lease_problem(&l("1.2.3.4", 1, Some("1.2.3.1")), &avoid, &ep, &[]).expect("mask 128.0.0.0");
     assert!(p.contains("wider than /16"), "{p}");
-    assert!(lease_problem(&l("172.16.0.9", 12, None), &avoid, &ep).is_some());
-    assert!(lease_problem(&l("192.168.77.50", 24, Some("192.168.78.1")), &avoid, &ep).unwrap().contains("outside"));
-    assert!(lease_problem(&l("10.42.1.77", 24, None), &avoid, &ep).unwrap().contains("overlaps"));
-    assert!(lease_problem(&l("198.51.100.20", 24, None), &avoid, &ep).unwrap().contains("tunnel endpoint"));
+    assert!(lease_problem(&l("172.16.0.9", 12, None), &avoid, &ep, &[]).is_some());
+    assert!(
+        lease_problem(&l("192.168.77.50", 24, Some("192.168.78.1")), &avoid, &ep, &[]).unwrap().contains("outside")
+    );
+    assert!(lease_problem(&l("10.42.1.77", 24, None), &avoid, &ep, &[]).unwrap().contains("overlaps"));
+    assert!(lease_problem(&l("198.51.100.20", 24, None), &avoid, &ep, &[]).unwrap().contains("tunnel endpoint"));
     // the plan lists what to avoid: the host's eth0 LAN and our subnets,
     // not the uplink's own (a re-plan with a lease in must not refuse it)
     let mut h = host();

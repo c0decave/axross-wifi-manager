@@ -43,6 +43,17 @@ impl Store {
             Some(x) => PathBuf::from(x),
             None => PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?).join(".config"),
         };
+        // as root with another user's folder (`sudo -E`): files would be
+        // written for them by root, through whatever links they hold
+        if own_uid() == 0
+            && let Ok(m) = fs::metadata(&base)
+            && m.uid() != 0
+        {
+            return Err(format!(
+                "{} belongs to another user: run axross-wifi as that user, not as root with their HOME",
+                base.display()
+            ));
+        }
         let choice = match std::env::var("AXW_SECRETS").as_deref() {
             Ok("file") => Choice::File,
             Ok("keyring") => Choice::Keyring,

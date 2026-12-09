@@ -53,6 +53,27 @@ pub struct Socket {
 
 impl Socket {
     pub fn open(proto: Protocol) -> Result<Socket, Error> {
+        Socket::open_with_groups(proto, 0)
+    }
+
+    /// A socket that also receives the kernel's notifications of these
+    /// multicast groups (e.g. `RTMGRP_LINK` = 1: links appearing).
+    pub fn open_events(proto: Protocol, groups: u32) -> Result<Socket, Error> {
+        Socket::open_with_groups(proto, groups)
+    }
+
+    /// The next notification datagram's messages (`Error::Timeout` after
+    /// `wait`).
+    pub fn next_events(&self, wait: Duration) -> Result<Vec<RawMsg>, Error> {
+        self.set_timeout(wait)?;
+        let buf = self.recv()?;
+        if buf.is_empty() {
+            return Ok(Vec::new());
+        }
+        crate::msg::parse(&buf)
+    }
+
+    fn open_with_groups(proto: Protocol, groups: u32) -> Result<Socket, Error> {
         // SAFETY: plain socket(2); the result is checked before use.
         let fd = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, proto.number()) };
         if fd < 0 {
@@ -63,6 +84,7 @@ impl Socket {
         // SAFETY: sockaddr_nl zeroed is a valid value; family set below.
         let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
         addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+        addr.nl_groups = groups;
         // SAFETY: addr is a valid sockaddr_nl of the given size.
         let r = unsafe {
             libc::bind(
@@ -182,7 +204,7 @@ impl Transport for Socket {
             return Err(Error::Malformed("request shorter than a netlink header".into()));
         }
         if self.poisoned {
-            let fresh = Socket::open(self.proto)?;
+            let fresh = Socket::open_with_groups(self.proto, 0)?;
             self.fd = fresh.fd;
             self.poisoned = false;
         }

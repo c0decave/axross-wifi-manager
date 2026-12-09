@@ -246,7 +246,7 @@ impl System for FakeSystem {
         Ok(())
     }
     fn write_file(&mut self, path: &str, content: &str, mode: u32) -> Result<(), String> {
-        if path != crate::exec::JOURNAL {
+        if path != crate::exec::JOURNAL && path != crate::exec::CARDS {
             self.op(format!("write {path} {mode:o}"))?;
         } else {
             self.journal_at.push((self.ops.len(), content.to_string()));
@@ -255,7 +255,7 @@ impl System for FakeSystem {
         Ok(())
     }
     fn remove_file(&mut self, path: &str) -> Result<(), String> {
-        if path != crate::exec::JOURNAL {
+        if path != crate::exec::JOURNAL && path != crate::exec::CARDS {
             self.op(format!("remove {path}"))?;
         }
         self.files.remove(path);

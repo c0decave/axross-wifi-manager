@@ -106,6 +106,8 @@ pub struct Snapshot {
     pub owned_phys: Vec<u32>,
     /// Phys running an AP, mesh or IBSS of ours: not scanned.
     pub beaconing_phys: Vec<u32>,
+    /// Phys an apply is taking right now: not scanned either.
+    pub applying_phys: Vec<u32>,
 }
 
 pub struct Shared {
@@ -293,7 +295,18 @@ fn handle<S: System>(
     match cmd {
         Cmd::Apply { job, profile, secrets, uid, confirm } => {
             set_job(shared, job, "running", "", None);
-            let r = make_plan(ex, &profile, &secrets).and_then(|p| ex.apply(p, uid, confirm));
+            // the radios this apply takes are off limits for scans while it
+            // runs (a scan could take one off its channel mid-apply)
+            let r = make_plan(ex, &profile, &secrets).and_then(|p| {
+                if let Ok(mut s) = shared.snapshot.lock() {
+                    s.applying_phys = p.radios.iter().map(|r| r.phy).collect();
+                }
+                let r = ex.apply(p, uid, confirm);
+                if let Ok(mut s) = shared.snapshot.lock() {
+                    s.applying_phys.clear();
+                }
+                r
+            });
             match r {
                 Ok(c) => set_job(shared, job, "done", "applied", c),
                 Err(e) => set_job(shared, job, "failed", &e, None),
@@ -444,8 +457,13 @@ pub fn scan_access(phy: u32, name: &str, owned: &[u32], beaconing: &[u32]) -> Re
 pub fn scanner<S: System>(mut sys: S, shared: Arc<Shared>, rx: Receiver<ScanCmd>) {
     while let Ok(c) = rx.recv() {
         set_job(&shared, c.job, "running", "", None);
-        let (owned, beaconing) =
-            shared.snapshot.lock().map(|s| (s.owned_phys.clone(), s.beaconing_phys.clone())).unwrap_or_default();
+        let (owned, beaconing) = shared
+            .snapshot
+            .lock()
+            .map(|s| {
+                (s.owned_phys.clone(), s.beaconing_phys.iter().chain(&s.applying_phys).copied().collect::<Vec<u32>>())
+            })
+            .unwrap_or_default();
         let r = sys.caps().and_then(|caps| {
             let p = caps.phys.iter().find(|p| p.name == c.phy).ok_or_else(|| format!("no radio {}", c.phy))?;
             let may_create = scan_access(p.index, &p.name, &owned, &beaconing)?;

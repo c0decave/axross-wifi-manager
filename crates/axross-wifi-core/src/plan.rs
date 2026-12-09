@@ -322,6 +322,9 @@ pub struct Plan {
     /// Tunnel endpoints a lease must not cover.
     #[serde(default)]
     pub tunnel_endpoints: Vec<IpAddr>,
+    /// The host's DNS servers: a lease must not cover them either.
+    #[serde(default)]
+    pub dns_servers: Vec<IpAddr>,
     /// Interfaces internet-only edges leave through: the helper keeps
     /// their networks in the uplink sets (a Wi-Fi uplink's LAN is known
     /// only once its lease is in).
@@ -1019,6 +1022,7 @@ pub fn plan(
     avoid.dedup();
     plan.lease_avoid = avoid;
     plan.tunnel_endpoints = host.tunnel_endpoints.clone();
+    plan.dns_servers = host.dns_servers.clone();
     plan.internet_uplinks = {
         let mut v: Vec<String> = profile
             .policies
@@ -1049,11 +1053,25 @@ pub fn plan(
             cx.err("host", format!("{prog} is not installed: install the package {}", crate::host::package_hint(prog)));
         }
     }
-    if host.dhcpcd_manager && plan.interfaces.iter().any(|i| i.iftype != IfType::Station) {
-        cx.warn(
-            "host",
-            "a system dhcpcd runs in manager mode and will also try DHCP on our interfaces: add `denyinterfaces axw*` to /etc/dhcpcd.conf",
-        );
+    // a system dhcpcd manager starts DHCP on every new interface, ours too
+    // (it receives DHCP before nft sees it: a Wi-Fi guest could become the
+    // host's DHCP server, DNS and router), and our own dhcpcd would only
+    // hand its interface over to it (dhcpcd's paths are compiled in)
+    if host.dhcpcd_manager && !plan.interfaces.is_empty() {
+        if !host.dhcpcd_denies_axw {
+            cx.err(
+                "host",
+                "dhcpcd runs as the system's manager and would also run DHCP on our interfaces (a Wi-Fi client could become this host's DHCP server, DNS and router): add `denyinterfaces axw*` to /etc/dhcpcd.conf and run `systemctl restart dhcpcd`",
+            );
+        }
+        for n in
+            profile.networks.iter().filter(|n| n.enabled && n.role == Role::Station && n.client == ClientMode::Dhcpcd)
+        {
+            cx.err(
+                format!("network:{}", n.id),
+                "dhcpcd runs as the system's manager: our hardened dhcpcd would hand this uplink over to it (and its hooks, routes and gateway); use client = \"networkd\" or \"static\"",
+            );
+        }
     }
     let Ctx { diags, .. } = cx;
     plan.diags = diags;
@@ -1356,7 +1374,16 @@ fn plan_bridges(cx: &mut Ctx<'_>, plan: &mut Plan) {
                     cx.err(&s, format!("{target} is already in the bridge {m}: name that bridge"));
                     continue;
                 }
-                if cx.host.addrs.iter().any(|a| a.ifname == target) || cx.host.session_ifaces.contains(&target) {
+                // (link-local addresses do not count: an up port always has
+                // fe80::/64, and nothing routes through it)
+                let addressed = cx.host.addrs.iter().any(|a| {
+                    a.ifname == target
+                        && match a.addr {
+                            crate::net::IfAddr::V4 { addr, .. } => !addr.is_link_local(),
+                            crate::net::IfAddr::V6 { addr, .. } => (addr.segments()[0] & 0xffc0) != 0xfe80,
+                        }
+                });
+                if addressed || cx.host.session_ifaces.contains(&target) {
                     cx.err(
                         &s,
                         format!(

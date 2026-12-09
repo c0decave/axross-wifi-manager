@@ -24,6 +24,8 @@ RestartSec=5
 # CAP_SETUID/SETGID; dnsmasq drops to its own user)
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_KILL CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_SYS_CHROOT
 NoNewPrivileges=yes
+# no core dumps of the helper or its children (they hold the secrets)
+LimitCORE=0
 ProtectSystem=strict
 # our files; the runtime udev/networkd/iwd drop-ins; dhcpcd's own state
 ReadWritePaths=/run/axross-wifi /var/lib/axross-wifi -/run/udev/rules.d -/run/systemd/network -/run/systemd/system/iwd.service.d -/run/dhcpcd -/var/lib/dhcpcd

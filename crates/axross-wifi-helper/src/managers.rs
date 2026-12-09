@@ -224,18 +224,19 @@ impl Managers {
             let _: () = p.call("Reload", &()).map_err(|e| format!("systemd: {e}"))?;
         }
         if !phys.is_empty() {
-            let argv = self.iwd_effective_argv(&p)?;
+            // the admin's own -P (cards iwd must never touch) stays: one -P
+            // with theirs and ours
+            let (argv, merged) = merge_nophys(&self.iwd_effective_argv(&p)?, phys)?;
             let exec = systemd_command(&argv).ok_or("iwd's command line cannot be repeated safely")?;
             let dropin = format!(
-                "# axross-wifi-manager: iwd keeps away from these cards while they are in use (runtime only)\n[Service]\nExecStart=\nExecStart={exec} -P {}\n",
-                phys.join(",")
+                "# axross-wifi-manager: iwd keeps away from these cards while they are in use (runtime only)\n[Service]\nExecStart=\nExecStart={exec} -P {merged}\n"
             );
             std::fs::create_dir_all("/run/systemd/system/iwd.service.d").map_err(|e| e.to_string())?;
             crate::real::write_allowed(IWD_DROPIN, &dropin, 0o644)?;
             let _: () = p.call("Reload", &()).map_err(|e| format!("systemd: {e}"))?;
             // an admin's drop-in that sorts after ours would win: check
             let now = self.iwd_effective_argv(&p)?;
-            let want = phys.join(",");
+            let want = merged.clone();
             if !now.windows(2).any(|w| w[0] == "-P" && w[1] == want) {
                 let _ = std::fs::remove_file(IWD_DROPIN);
                 let _: () = p.call("Reload", &()).map_err(|e| format!("systemd: {e}"))?;
@@ -295,6 +296,62 @@ pub fn valid_phys(phys: &[String]) -> bool {
         .all(|p| p.starts_with("phy") && p.len() > 3 && p.len() <= 15 && p[3..].bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// iwd's argv without its `-P`/`--nophys` options, and one list of every
+/// phy they named plus ours (iwd keeps only the last `-P` it is given). A
+/// `-p`/`--phys` whitelist that names one of ours is refused: iwd would
+/// take only those cards anyway, and ours would conflict.
+pub fn merge_nophys(argv: &[String], ours: &[String]) -> Result<(Vec<String>, String), String> {
+    let mut out = Vec::new();
+    let mut theirs: Vec<String> = Vec::new();
+    let mut whitelist: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < argv.len() {
+        let a = &argv[i];
+        let take =
+            |v: &str, into: &mut Vec<String>| into.extend(v.split(',').filter(|x| !x.is_empty()).map(str::to_string));
+        if i > 0 && (a == "-P" || a == "--nophys") {
+            if let Some(v) = argv.get(i + 1) {
+                take(v, &mut theirs);
+            }
+            i += 2;
+            continue;
+        }
+        if i > 0
+            && let Some(v) = a.strip_prefix("--nophys=").or_else(|| a.strip_prefix("-P").filter(|v| !v.is_empty()))
+        {
+            take(v, &mut theirs);
+            i += 1;
+            continue;
+        }
+        if i > 0 && (a == "-p" || a == "--phys") {
+            if let Some(v) = argv.get(i + 1) {
+                take(v, &mut whitelist);
+            }
+        } else if i > 0
+            && let Some(v) = a.strip_prefix("--phys=").or_else(|| a.strip_prefix("-p").filter(|v| !v.is_empty()))
+        {
+            take(v, &mut whitelist);
+        }
+        out.push(a.clone());
+        i += 1;
+    }
+    if let Some(p) = ours.iter().find(|p| whitelist.contains(p)) {
+        return Err(format!(
+            "iwd is told to use only {} (-p): it names {p}; take it out of that list yourself",
+            whitelist.join(",")
+        ));
+    }
+    for p in ours {
+        if !theirs.contains(p) {
+            theirs.push(p.clone());
+        }
+    }
+    if !valid_phys(&theirs) && theirs.iter().any(|p| p.chars().any(|c| c.is_control() || c == ' ')) {
+        return Err("iwd's -P list cannot be repeated safely".into());
+    }
+    Ok((out, theirs.join(",")))
+}
+
 /// An argv as a systemd command line: every word double-quoted (`\` and `"`
 /// escaped, `$` and `%` doubled), nothing with control characters; the
 /// program must be an absolute path.
@@ -330,6 +387,27 @@ fn networkd_file(ifname: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Review 3 (F7): an admin's own -P stays, merged with ours.
+    #[test]
+    fn iwd_keeps_the_admins_nophys() {
+        let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let (argv, m) = super::merge_nophys(&v(&["/usr/libexec/iwd", "-P", "phy3", "-d"]), &v(&["phy1"])).unwrap();
+        assert_eq!(argv, v(&["/usr/libexec/iwd", "-d"]));
+        assert_eq!(m, "phy3,phy1");
+        let (_, m) =
+            super::merge_nophys(&v(&["/usr/libexec/iwd", "--nophys=phy2,phy3", "-Pphy4"]), &v(&["phy3", "phy1"]))
+                .unwrap();
+        assert_eq!(m, "phy2,phy3,phy4,phy1");
+        let (argv, m) = super::merge_nophys(&v(&["/usr/libexec/iwd"]), &v(&["phy1"])).unwrap();
+        assert_eq!((argv.len(), m.as_str()), (1, "phy1"));
+        assert!(
+            super::merge_nophys(&v(&["/usr/libexec/iwd", "-p", "phy1,phy2"]), &v(&["phy1"]))
+                .unwrap_err()
+                .contains("-p")
+        );
+        assert!(super::merge_nophys(&v(&["/usr/libexec/iwd", "-p", "phy2"]), &v(&["phy1"])).is_ok());
+    }
+
     #[test]
     fn iwd_phys_and_command_lines() {
         assert!(super::valid_phys(&["phy0".into(), "phy12".into()]));

@@ -21,6 +21,8 @@ mod managers;
 mod real;
 #[cfg(test)]
 mod review2;
+#[cfg(test)]
+mod review3;
 mod service;
 mod system;
 mod worker;
@@ -71,7 +73,9 @@ fn service() -> Result<(), String> {
     let log = Arc::new(Mutex::new(Log::new(true)));
     let sys = RealSystem::new(log.clone())?;
     let mut ex = Executor::new(sys, log.clone());
+    real::start_ra_guard();
     ex.cleanup_from_journal();
+    real::RealSystem::remove_stale_leases(None);
     let (shared, queues) = Shared::new(log.clone());
     let shared = Arc::new(shared);
     if let Some(tx) = shared.urgent_sender() {
@@ -103,6 +107,7 @@ fn cleanup() -> Result<(), String> {
     let sys = RealSystem::new(log.clone())?;
     let mut ex = Executor::new(sys, log);
     ex.cleanup_from_journal();
+    real::RealSystem::remove_stale_leases(None);
     Ok(())
 }
 
@@ -129,7 +134,9 @@ fn run_profile(args: &[String]) -> Result<(), String> {
     let log = Arc::new(Mutex::new(Log::new(true)));
     let sys = RealSystem::new(log.clone())?;
     let mut ex = Executor::new(sys, log.clone());
+    real::start_ra_guard();
     ex.cleanup_from_journal();
+    real::RealSystem::remove_stale_leases(None);
     let (tx, rx) = std::sync::mpsc::channel();
     on_signals(tx, ex.abort.clone());
     let plan = worker::make_plan(&mut ex, &profile, &secrets)?;

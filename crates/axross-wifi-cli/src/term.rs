@@ -6,18 +6,35 @@ pub fn is_tty() -> bool {
     std::io::stdin().is_terminal()
 }
 
-/// A yes/no question (no answer, or not a terminal: no).
-pub fn ask(q: &str) -> bool {
-    if !is_tty() {
-        return false;
+/// Throw away what was typed before the question (a `y` typed ahead
+/// while a card was taken must not answer it).
+#[allow(unsafe_code)]
+fn flush_typed_ahead() {
+    // SAFETY: tcflush(2) on stdin's descriptor; no memory involved.
+    unsafe {
+        libc::tcflush(0, libc::TCIFLUSH);
     }
+}
+
+/// A yes/no question (no answer, or not a terminal: no). Input typed
+/// before the question is thrown away: only a fresh line answers.
+pub fn ask(q: &str) -> bool {
+    answer(q).is_some_and(|a| matches!(a.as_str(), "y" | "Y" | "yes" | "j" | "ja"))
+}
+
+/// A fresh line typed after the question (`None` without a terminal).
+pub fn answer(q: &str) -> Option<String> {
+    if !is_tty() {
+        return None;
+    }
+    flush_typed_ahead();
     eprint!("{q}");
     let _ = std::io::stderr().flush();
     let mut line = String::new();
     if std::io::stdin().lock().read_line(&mut line).is_err() {
-        return false;
+        return None;
     }
-    matches!(line.trim(), "y" | "Y" | "yes" | "j" | "ja")
+    Some(line.trim().to_string())
 }
 
 /// Echo off while a secret is typed (termios, the one place with
@@ -59,7 +76,10 @@ mod echo {
                 let old = t;
                 *std::ptr::addr_of_mut!(SAVED) = Some(old);
                 SAVED_SET.store(true, Ordering::SeqCst);
-                libc::signal(libc::SIGINT, on_interrupt as *const () as libc::sighandler_t);
+                // echo back on whatever ends us while it is off
+                for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT] {
+                    libc::signal(sig, on_interrupt as *const () as libc::sighandler_t);
+                }
                 t.c_lflag &= !libc::ECHO;
                 t.c_lflag |= libc::ECHONL;
                 if libc::tcsetattr(0, libc::TCSANOW, &t) != 0 {

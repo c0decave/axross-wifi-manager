@@ -20,9 +20,12 @@ pub struct HostLink {
     /// A Linux bridge (`/sys/class/net/NAME/bridge` exists).
     #[serde(default)]
     pub bridge: bool,
-    /// The bridge this interface is a port of.
+    /// The bridge (or bond) this interface is a port of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master: Option<String>,
+    /// The device a VLAN, macvlan or ipvlan rides on (`IFLA_LINK`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lower: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +109,15 @@ pub struct HostState {
     /// The tunnels' remote endpoints (a DHCP lease must never cover one).
     #[serde(default)]
     pub tunnel_endpoints: Vec<IpAddr>,
+    /// The host's DNS servers (resolv.conf, systemd-resolved's upstream
+    /// list): a lease must never cover one either.
+    #[serde(default)]
+    pub dns_servers: Vec<IpAddr>,
+    /// A system dhcpcd manager is told to leave `axw*` alone
+    /// (`denyinterfaces axw*`, or an `allowinterfaces` without them, in
+    /// /etc/dhcpcd.conf).
+    #[serde(default)]
+    pub dhcpcd_denies_axw: bool,
     /// Programs the helper needs that are not installed (only the helper
     /// fills this).
     #[serde(default)]
@@ -160,14 +172,21 @@ impl HostState {
         v
     }
 
-    /// An interface with the interfaces its tunnels ride on (transitively).
+    /// Interfaces with everything they ride on (transitively): a tunnel's
+    /// underlay, a bond's or bridge's ports, a VLAN's (macvlan's, ipvlan's)
+    /// lower device. Taking any of those cuts the interface.
     pub fn with_underlays(&self, names: &[String]) -> Vec<String> {
         let mut out: Vec<String> = names.to_vec();
         let mut i = 0;
         while i < out.len() {
-            for (t, u) in &self.tunnel_underlays {
-                if *t == out[i] && !out.contains(u) {
-                    out.push(u.clone());
+            let n = out[i].clone();
+            let mut more: Vec<String> =
+                self.tunnel_underlays.iter().filter(|(t, _)| *t == n).map(|(_, u)| u.clone()).collect();
+            more.extend(self.links.iter().filter(|l| l.master.as_deref() == Some(n.as_str())).map(|l| l.name.clone()));
+            more.extend(self.links.iter().filter(|l| l.name == n).filter_map(|l| l.lower.clone()));
+            for u in more {
+                if !out.contains(&u) {
+                    out.push(u);
                 }
             }
             i += 1;
@@ -183,6 +202,20 @@ impl HostState {
     pub fn uplink_ifaces(&self) -> Vec<String> {
         let devs: Vec<String> = self.default_uplinks().iter().filter_map(|r| r.dev.clone()).collect();
         self.with_underlays(&devs)
+    }
+
+    /// When the sessions cannot be read: every addressed interface of the
+    /// host's (not ours, not lo) counts as carrying one (fail closed).
+    pub fn all_addressed(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .addrs
+            .iter()
+            .map(|a| a.ifname.clone())
+            .filter(|n| n != "lo" && !crate::net::is_own_ifname(n))
+            .collect();
+        v.sort();
+        v.dedup();
+        self.with_underlays(&v)
     }
 
     /// The interfaces carrying a default route in the main table, best
@@ -273,7 +306,8 @@ pub fn utmp_peers(data: &[u8]) -> Vec<IpAddr> {
     const REC: usize = 384;
     let mut out = Vec::new();
     for r in data.as_chunks::<REC>().0 {
-        if i32::from_ne_bytes([r[0], r[1], r[2], r[3]]) != 7 {
+        // ut_type is a short
+        if i16::from_ne_bytes([r[0], r[1]]) != 7 {
             continue;
         }
         let host = &r[76..76 + 256];
@@ -353,11 +387,22 @@ impl Lease {
 /// ours, or a VPN's endpoint would steer the host's traffic to the hotspot.
 /// `avoid`: the host's other networks and ours; `endpoints`: tunnel
 /// endpoints.
-pub fn lease_problem(l: &Lease, avoid: &[V4Net], endpoints: &[IpAddr]) -> Option<String> {
+/// The rule: no lease may steer traffic for addresses that are not on its
+/// own link. A private (or CGNAT) subnet may be up to a /16, public space
+/// only up to a /24 (a hotspot handing out `8.8.4.200/16` would pull
+/// 8.8.0.0/16, a DNS service, past a VPN); never over the host's other
+/// networks or ours, a tunnel endpoint or a DNS server the host uses.
+pub fn lease_problem(l: &Lease, avoid: &[V4Net], endpoints: &[IpAddr], dns: &[IpAddr]) -> Option<String> {
     let net = l.net();
     if !(16..=30).contains(&l.len) {
         return Some(format!(
             "the lease's subnet {net} is wider than /16 (or a /31-/32): it would take over other routes"
+        ));
+    }
+    let private = crate::net::PRIVATE_V4.iter().any(|p| p.len <= net.len && p.contains(net.addr));
+    if !private && net.len < 24 {
+        return Some(format!(
+            "the lease's subnet {net} is public address space wider than /24: it would pull other people's addresses onto this network"
         ));
     }
     if let Some(r) = l.router
@@ -373,7 +418,92 @@ pub fn lease_problem(l: &Lease, avoid: &[V4Net], endpoints: &[IpAddr]) -> Option
             "the lease's subnet {net} covers the tunnel endpoint {e}: the VPN would leak to this network"
         ));
     }
+    if let Some(d) = dns.iter().find(|e| matches!(e, IpAddr::V4(a) if net.contains(*a))) {
+        return Some(format!(
+            "the lease's subnet {net} covers the DNS server {d}: name lookups would go to this network"
+        ));
+    }
     None
+}
+
+/// The name servers of a resolv.conf (not the local stubs).
+pub fn resolv_conf_servers(text: &str) -> Vec<IpAddr> {
+    let mut v: Vec<IpAddr> = text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("nameserver"))
+        .filter_map(|r| r.split_whitespace().next())
+        .filter_map(|a| a.split('%').next().and_then(|a| a.parse().ok()))
+        .filter(|a: &IpAddr| !a.is_loopback() && !a.is_unspecified())
+        .collect();
+    v.dedup();
+    v
+}
+
+/// A dhcpcd process, known by its program (`/proc/PID/exe`, `comm`) as
+/// much as by its title: dhcpcd 9+ rewrites the title (`dhcpcd: [manager]
+/// [ip4] [ip6]`, `dhcpcd: [privileged proxy]`, `dhcpcd: wlan0 [ip4]`), an
+/// older one keeps its argv (then a manager has no interface argument).
+/// `None` for another program; else the interfaces it runs on, empty for a
+/// manager of all of them.
+pub fn dhcpcd_process(exe: &str, comm: &str, argv: &[String], interfaces: &[String]) -> Option<Vec<String>> {
+    let base = |a: &str| a.rsplit('/').next().unwrap_or("").to_string();
+    let title = argv.first().is_some_and(|a| a.starts_with("dhcpcd:"));
+    let is_dhcpcd = base(exe) == "dhcpcd"
+        || comm.trim() == "dhcpcd"
+        || title
+        || argv.first().is_some_and(|a| base(a.split_whitespace().next().unwrap_or("")) == "dhcpcd");
+    if !is_dhcpcd {
+        return None;
+    }
+    let words: Vec<String> = argv.iter().flat_map(|a| a.split_whitespace().map(str::to_string)).collect();
+    if words.iter().any(|w| ["[manager]", "[master]", "-M", "--manager", "--master"].contains(&w.as_str())) {
+        return Some(Vec::new());
+    }
+    let ifs: Vec<String> = words.iter().filter(|w| interfaces.contains(w)).cloned().collect();
+    // a privilege-separation helper ("[privileged proxy]", "[network
+    // proxy]", "[control proxy]") of some dhcpcd: not a manager by itself
+    if title
+        && words.iter().any(|w| w.starts_with("proxy]") || w == "[privileged" || w == "[network" || w == "[control")
+    {
+        return Some(if ifs.is_empty() { vec!["-".into()] } else { ifs });
+    }
+    // an old-style dhcpcd without an interface argument manages all of them
+    Some(ifs)
+}
+
+/// Whether a dhcpcd.conf keeps dhcpcd off our interfaces: a
+/// `denyinterfaces` pattern that matches every `axw*` name we make, or an
+/// `allowinterfaces` list none of whose patterns matches them.
+pub fn dhcpcd_conf_denies_axw(text: &str) -> bool {
+    // dhcpcd uses fnmatch(3); *, ? and plain characters suffice here
+    fn glob(p: &[char], s: &[char]) -> bool {
+        match p.first() {
+            None => s.is_empty(),
+            Some('*') => (0..=s.len()).any(|i| glob(&p[1..], &s[i..])),
+            Some('?') => !s.is_empty() && glob(&p[1..], &s[1..]),
+            Some(c) => s.first() == Some(c) && glob(&p[1..], &s[1..]),
+        }
+    }
+    let m = |p: &str, s: &str| glob(&p.chars().collect::<Vec<_>>(), &s.chars().collect::<Vec<_>>());
+    let ours = ["axw0a0", "axw1s0", "axw0m0", "axw0i0", "axwbr0", "axwscan0"];
+    let mut allow: Option<Vec<String>> = None;
+    for line in text.lines() {
+        let l = line.split('#').next().unwrap_or("").trim();
+        let mut w = l.split_whitespace();
+        match w.next() {
+            Some("denyinterfaces") => {
+                let pats: Vec<&str> = w.flat_map(|x| x.split(',')).filter(|x| !x.is_empty()).collect();
+                if ours.iter().all(|o| pats.iter().any(|p| m(p, o))) {
+                    return true;
+                }
+            }
+            Some("allowinterfaces") => {
+                allow.get_or_insert_with(Vec::new).extend(w.flat_map(|x| x.split(',')).map(str::to_string));
+            }
+            _ => {}
+        }
+    }
+    allow.is_some_and(|a| ours.iter().all(|o| !a.iter().any(|p| m(p, o))))
 }
 
 /// The interfaces that carry a TCP connection from another machine to this

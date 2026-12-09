@@ -78,7 +78,9 @@ pub struct Route {
 fn tunnel_remote(kind: &str, data: &crate::attr::Attr<'_>) -> Option<IpAddr> {
     let want: &[u16] = match kind {
         // IFLA_IPTUN_REMOTE
-        "ipip" | "sit" | "ip6tnl" | "vti" | "vti6" => &[3],
+        "ipip" | "sit" | "ip6tnl" => &[3],
+        // IFLA_VTI_REMOTE
+        "vti" | "vti6" => &[5],
         // IFLA_GRE_REMOTE
         "gre" | "gretap" | "ip6gre" | "ip6gretap" | "erspan" | "ip6erspan" => &[7],
         // IFLA_VXLAN_GROUP, IFLA_VXLAN_GROUP6
@@ -359,6 +361,21 @@ pub fn new_bridge(t: &mut dyn Transport, name: &str) -> Result<(), Error> {
     }
 }
 
+/// The name of a link a notification (`RTM_NEWLINK`) is about.
+pub fn new_link_name(m: &crate::msg::RawMsg) -> Option<String> {
+    if m.ty != libc::RTM_NEWLINK {
+        return None;
+    }
+    let (_, attrs) = m.after(IFINFOMSG_LEN).ok()?;
+    for a in attrs {
+        let a = a.ok()?;
+        if a.kind == libc::IFLA_IFNAME {
+            return Some(a.string());
+        }
+    }
+    None
+}
+
 /// The interface the kernel would send a packet to `dst` through (`ip
 /// route get`), with `mark` as the packet's firewall mark (a WireGuard
 /// device's own packets carry its fwmark). `None` for no route.
@@ -612,6 +629,11 @@ pub fn host_state(t: &mut dyn Transport, wireless: &[(String, u32)]) -> Result<H
             phy: wireless.iter().find(|(n, _)| *n == l.name).map(|(_, p)| *p),
             bridge: l.kind.as_deref() == Some("bridge"),
             master: l.master.and_then(name_of),
+            // the device a VLAN/macvlan/ipvlan rides on
+            lower: l
+                .link
+                .filter(|_| matches!(l.kind.as_deref(), Some("vlan" | "macvlan" | "macvtap" | "ipvlan" | "ipvtap")))
+                .and_then(name_of),
         });
     }
     for (i, a) in addrs(t)? {
@@ -715,6 +737,20 @@ mod tests {
         });
         p.extend_from_slice(w.as_slice());
         to_hex(&build(libc::RTM_NEWLINK, NLM_F_MULTI, 0, 0, &p))
+    }
+
+    /// Review 3 (B-M3): a VTI's remote is IFLA_VTI_REMOTE (5), not its okey
+    /// (3); a link notification names its link.
+    #[test]
+    fn vti_remote_and_link_notifications() {
+        let mut w = AttrWriter::new();
+        w.nested(libc::IFLA_INFO_DATA, |d| {
+            d.bytes(3, &[0, 0, 0, 42]).bytes(4, &[10, 0, 0, 1]).bytes(5, &[198, 51, 100, 9]);
+        });
+        let data = crate::attr::Attrs::new(w.as_slice()).next().unwrap().unwrap();
+        assert_eq!(tunnel_remote("vti", &data), Some(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9))));
+        let m = crate::msg::parse(&crate::msg::from_hex(&link_msg(7, "axw0a1", true)).unwrap()).unwrap();
+        assert_eq!(new_link_name(&m[0]).as_deref(), Some("axw0a1"));
     }
 
     /// Review 2 (N6): a tunnel's remote and bound device, a route lookup,

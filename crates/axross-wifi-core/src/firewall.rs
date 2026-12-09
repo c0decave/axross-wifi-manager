@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
+use crate::caps::IfType;
 use crate::host::HostState;
 use crate::net::{PRIVATE_V4, PRIVATE_V6, V4Net, V6Net, is_own_ifname};
 use crate::plan::Plan;
@@ -193,6 +194,18 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
     let zone_ifs = |z: &str| plan.zones.get(z).cloned().unwrap_or_default();
 
     // ---- input: what our networks may ask of the host
+    // never a router advertisement or a redirect, also not one that
+    // conntrack counts as RELATED to a flow (an ICMP redirect quoting it)
+    cmds.push(rule(
+        "input",
+        vec![ifmatch("iifname", &ours), icmp_type("icmpv6", &["nd-router-advert", "nd-redirect"]), verdict("drop")],
+        "no router advertisements, no redirects",
+    ));
+    cmds.push(rule(
+        "input",
+        vec![ifmatch("iifname", &ours), icmp_type("icmp", &["redirect"]), verdict("drop")],
+        "no redirects",
+    ));
     cmds.push(rule(
         "input",
         vec![ifmatch("iifname", &ours), ct_state(&["established", "related"]), verdict("accept")],
@@ -389,7 +402,12 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
             }
             Action::Internet => {
                 // never to private space, nor to the uplinks' own networks
-                let set4: Vec<Value> = merge_v4(PRIVATE_V4.to_vec()).iter().map(|n| prefix(n.addr, n.len)).collect();
+                let mut ex4 = PRIVATE_V4.to_vec();
+                // DS-Lite's B4/AFTR and the benchmarking range (RFC 6333,
+                // RFC 2544): not the internet either
+                ex4.push(V4Net { addr: std::net::Ipv4Addr::new(192, 0, 0, 0), len: 24 });
+                ex4.push(V4Net { addr: std::net::Ipv4Addr::new(198, 18, 0, 0), len: 15 });
+                let set4: Vec<Value> = merge_v4(ex4).iter().map(|n| prefix(n.addr, n.len)).collect();
                 cmds.push(rule(
                     "forward",
                     vec![
@@ -444,7 +462,14 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
 ///   (hostapd's ap_isolate covers one BSS only).
 fn bridge_table(profile: &Profile, plan: &Plan) -> Vec<Value> {
     let mut rules = Vec::new();
-    let ports: Vec<String> = plan.bridges.iter().flat_map(|b| b.members.iter().cloned()).collect();
+    // only the access points' ports: a bridged station (a client bridge) is
+    // the LAN's upstream, where its real router and DHCP server answer
+    let ports: Vec<String> = plan
+        .bridges
+        .iter()
+        .flat_map(|b| b.members.iter().cloned())
+        .filter(|m| plan.interfaces.iter().any(|i| i.name == *m && i.iftype != IfType::Station))
+        .collect();
     if !ports.is_empty() {
         for chain in ["forward", "input"] {
             let r = |expr: Vec<Value>, comment: &str| json!({"add": {"rule": {"family": "bridge", "table": TABLE, "chain": chain, "expr": expr, "comment": comment}}});
@@ -721,7 +746,7 @@ mod tests {
         assert!(!text.contains("eth0 drop"));
         // guest -> wan: internet only, the private ranges and eth0's subnet excluded
         assert!(
-            text.contains("ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 }"),
+            text.contains("ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15 }"),
             "{text}"
         );
         assert!(text.contains("iifname axw0a0 oifname eth0 nfproto ipv4 masquerade"), "{text}");

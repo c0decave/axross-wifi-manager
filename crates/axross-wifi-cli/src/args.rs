@@ -946,10 +946,18 @@ fn up(a: &mut Args) -> Result<ExitCode, String> {
             .ok()
             .and_then(|s| s["pending_confirmation"]["seconds_left"].as_u64())
             .unwrap_or(p.settings.confirm_seconds.clamp(10, 300) as u64);
-        let keep = (yes && risk.is_empty())
-            || term::ask(&format!(
+        // a change that takes your session's card: a word from the question,
+        // not a key that could have been pressed before
+        let keep = if risk.is_empty() {
+            yes || term::ask(&format!(
                 "Keep these changes? Everything goes back to the last confirmed state in {secs} s otherwise [y/N] "
-            ));
+            ))
+        } else {
+            term::answer(&format!(
+                "Keep these changes? Type keep and Enter; everything goes back to the last confirmed state in {secs} s otherwise: "
+            ))
+            .is_some_and(|a| a == "keep")
+        };
         if keep {
             let j = h.wait(h.confirm(&id)?, Duration::from_secs(30))?;
             finish(&j)?;

@@ -26,6 +26,8 @@ use crate::log::Log;
 use crate::system::{Pid, RouteOp, RuleOp, System};
 
 pub const JOURNAL: &str = "/run/axross-wifi/state.json";
+/// The cards taken over and parked, kept apart from the journal.
+pub const CARDS: &str = "/run/axross-wifi/cards.json";
 const RESTART_DELAYS_MS: [u64; 5] = [1000, 2000, 4000, 8000, 16000];
 const RESTART_WINDOW_MS: u64 = 120_000;
 const STOP_GRACE: Duration = Duration::from_secs(5);
@@ -48,6 +50,10 @@ pub struct Journal {
     #[serde(default)]
     pub nft_bridge: bool,
     pub runtime_files: Vec<String>,
+    /// What each runtime file holds as we wrote it (a hash): a failed
+    /// apply's rewrite is put back by comparing with this, not with a plan.
+    #[serde(default)]
+    pub runtime_hashes: BTreeMap<String, u64>,
     /// Bridges we made, and the wired port we put into each.
     #[serde(default)]
     pub bridges: Vec<(String, Option<String>)>,
@@ -125,6 +131,12 @@ pub struct Executor<S: System> {
     /// Set from a signal: give up waiting (a long apply ends early, so
     /// that a stop does not end in SIGKILL).
     pub abort: Arc<std::sync::atomic::AtomicBool>,
+}
+
+fn content_hash(s: &str) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
 }
 
 fn unit_hash(u: &Unit) -> u64 {
@@ -257,6 +269,10 @@ impl<S: System> Executor<S> {
         if let Err(e) = self.sys.write_file(JOURNAL, &text, 0o600) {
             self.note(format!("could not write the journal: {e}"));
         }
+        // a second, small journal of the cards: they come back also when the
+        // main one cannot be read
+        let cards = serde_json::json!({"taken": self.journal.taken, "parked": self.journal.parked}).to_string();
+        let _ = self.sys.write_file(CARDS, &cards, 0o600);
     }
 
     /// Bring the machine to `plan`. With `confirm`, the change must be
@@ -502,9 +518,8 @@ impl<S: System> Executor<S> {
             .unwrap_or_default();
         let mut files_changed = false;
         for f in &plan.runtime_files {
-            if !old_files.iter().any(|(p, c)| *p == f.path && *c == f.content)
-                || !self.journal.runtime_files.contains(&f.path)
-            {
+            let h = content_hash(&f.content);
+            if self.journal.runtime_hashes.get(&f.path) != Some(&h) || !self.journal.runtime_files.contains(&f.path) {
                 let dir = f.path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
                 self.sys.make_dir(&dir)?;
                 if !self.journal.runtime_files.contains(&f.path) {
@@ -512,6 +527,8 @@ impl<S: System> Executor<S> {
                     self.save_journal();
                 }
                 self.sys.write_file(&f.path, &f.content, 0o644)?;
+                self.journal.runtime_hashes.insert(f.path.clone(), h);
+                self.save_journal();
                 files_changed = true;
             }
         }
@@ -519,6 +536,7 @@ impl<S: System> Executor<S> {
             if !want_files.contains(&p) {
                 let _ = self.sys.remove_file(&p);
                 self.journal.runtime_files.retain(|x| *x != p);
+                self.journal.runtime_hashes.remove(&p);
                 files_changed = true;
             }
         }
@@ -549,6 +567,80 @@ impl<S: System> Executor<S> {
                 self.save_journal();
                 self.sys.set_link(&n, false)?;
             }
+        }
+        // 6b. sysctls (decided and journaled now, written at step 11): the
+        // plan's, and for IPv6 forwarding the global switch
+        // with router advertisements kept on every interface that took them
+        let mut want_sysctl: BTreeMap<String, String> =
+            plan.sysctls.iter().map(|s| (s.key.clone(), s.value.clone())).collect();
+        if plan.ipv6_forwarding {
+            for (ifname, v) in self.sys.accept_ra() {
+                // never ours: our interfaces take no router advertisements
+                if is_own_ifname(&ifname) {
+                    continue;
+                }
+                let key = format!("net/ipv6/conf/{ifname}/accept_ra");
+                if v.trim() == "1" || self.journal.sysctls.contains_key(&key) {
+                    want_sysctl.insert(key, "2".into());
+                }
+            }
+            want_sysctl.insert(V6_ALL_FORWARDING.into(), "1".into());
+        }
+        // (the global switch goes back first, then what it protected)
+        let mut back_keys: Vec<String> =
+            self.journal.sysctls.keys().filter(|k| !want_sysctl.contains_key(*k)).cloned().collect();
+        back_keys.sort_by_key(|k| *k != V6_ALL_FORWARDING);
+        for k in back_keys {
+            if let Some(v) = self.journal.sysctls.get(&k).cloned() {
+                let _ = self.sys.sysctl(&k, &v);
+                self.journal.sysctls.remove(&k);
+            }
+        }
+        for k in want_sysctl.keys() {
+            // the old value is in the journal before anything changes
+            if !self.journal.sysctls.contains_key(k) {
+                let old_v = self.sys.sysctl_get(k)?;
+                self.journal.sysctls.insert(k.clone(), old_v);
+            }
+        }
+        self.save_journal();
+        // 6c. firewall, before any interface of ours comes up (its input chain
+        // drops router advertisements and redirects from them from the
+        // first frame): the plan's table plus the guards for interfaces that
+        // were not routers before us
+        let ours = firewall::ours(plan);
+        let v4_guard: Vec<String> = self
+            .journal
+            .sysctls
+            .iter()
+            .filter(|(k, old)| old.trim() == "0" && k.starts_with("net/ipv4/conf/") && k.ends_with("/forwarding"))
+            .filter_map(|(k, _)| k.split('/').nth(3).map(str::to_string))
+            .filter(|i| !is_own_ifname(i) && valid_ifname(i))
+            .collect();
+        let v6_guard =
+            plan.ipv6_forwarding && self.journal.sysctls.get(V6_ALL_FORWARDING).is_some_and(|v| v.trim() == "0");
+        let mut ruleset = plan.nft.clone();
+        if let Some(a) = ruleset.get_mut("nftables").and_then(|v| v.as_array_mut()) {
+            a.extend(firewall::guard_rules(&v4_guard, v6_guard, &ours, &plan.host_bridges));
+        }
+        if self.applied_nft.as_ref() != Some(&ruleset) || !self.journal.nft {
+            if !firewall::only_our_table(&ruleset) {
+                return Err("internal: the ruleset touches more than our tables".into());
+            }
+            self.sys.nft(&ruleset, true)?;
+            self.journal.nft = true;
+            let bridge = firewall::has_bridge_table(&ruleset);
+            self.journal.nft_bridge |= bridge;
+            self.save_journal();
+            self.sys.nft(&ruleset, false)?;
+            if !bridge && self.journal.nft_bridge {
+                let _ = self.sys.nft(&firewall::remove_bridge(), false);
+                self.journal.nft_bridge = false;
+            }
+            self.applied_nft = Some(ruleset);
+            self.uplink_nets = (Vec::new(), Vec::new());
+            self.save_journal();
+            self.note("firewall table inet axross_wifi applied");
         }
         // 7. bridges of ours, then interfaces
         for (b, port) in &want_bridges {
@@ -606,17 +698,7 @@ impl<S: System> Executor<S> {
                     self.start_unit(u)?;
                     self.wait_ready(u, plan)?;
                     // the further BSS interfaces hostapd made itself
-                    let phys: Vec<u32> =
-                        plan.interfaces.iter().filter(|i| u.ifaces.contains(&i.name)).map(|i| i.phy).collect();
-                    let bss: Vec<String> = plan
-                        .interfaces
-                        .iter()
-                        .filter(|i| i.created_by == CreatedBy::Hostapd && phys.contains(&i.phy))
-                        .map(|i| i.name.clone())
-                        .collect();
-                    for i in bss {
-                        self.quiet_ra(&i);
-                    }
+                    self.quiet_bss(u, plan);
                 }
             }
         }
@@ -645,83 +727,16 @@ impl<S: System> Executor<S> {
                 self.addrs.push((i.clone(), *a));
             }
         }
-        // 11. sysctls: the plan's, and for IPv6 forwarding the global switch
-        // with router advertisements kept on every interface that took them
-        let mut want_sysctl: BTreeMap<String, String> =
-            plan.sysctls.iter().map(|s| (s.key.clone(), s.value.clone())).collect();
-        if plan.ipv6_forwarding {
-            for (ifname, v) in self.sys.accept_ra() {
-                // never ours: our interfaces take no router advertisements
-                if is_own_ifname(&ifname) {
-                    continue;
-                }
-                let key = format!("net/ipv6/conf/{ifname}/accept_ra");
-                if v.trim() == "1" || self.journal.sysctls.contains_key(&key) {
-                    want_sysctl.insert(key, "2".into());
-                }
-            }
-            want_sysctl.insert(V6_ALL_FORWARDING.into(), "1".into());
-        }
-        // (the global switch goes back first, then what it protected)
-        let mut back_keys: Vec<String> =
-            self.journal.sysctls.keys().filter(|k| !want_sysctl.contains_key(*k)).cloned().collect();
-        back_keys.sort_by_key(|k| *k != V6_ALL_FORWARDING);
-        for k in back_keys {
-            if let Some(v) = self.journal.sysctls.get(&k).cloned() {
-                let _ = self.sys.sysctl(&k, &v);
-                self.journal.sysctls.remove(&k);
-            }
-        }
+        // 11. the sysctls decided at step 6b (accept_ra before the forwarding
+        // switch)
         let mut keys: Vec<&String> = want_sysctl.keys().collect();
         // accept_ra before the forwarding switch
         keys.sort_by_key(|k| k.as_str() == V6_ALL_FORWARDING);
         for k in keys {
             let v = &want_sysctl[k];
-            // the old value is in the journal before the new one is written
-            if !self.journal.sysctls.contains_key(k) {
-                let old_v = self.sys.sysctl_get(k)?;
-                self.journal.sysctls.insert(k.clone(), old_v);
-                self.save_journal();
-            }
             self.sys.sysctl(k, v)?;
         }
         self.save_journal();
-        // 12. firewall: the plan's table plus the guards for interfaces that
-        // were not routers before us
-        let ours = firewall::ours(plan);
-        let v4_guard: Vec<String> = self
-            .journal
-            .sysctls
-            .iter()
-            .filter(|(k, old)| old.trim() == "0" && k.starts_with("net/ipv4/conf/") && k.ends_with("/forwarding"))
-            .filter_map(|(k, _)| k.split('/').nth(3).map(str::to_string))
-            .filter(|i| !is_own_ifname(i) && valid_ifname(i))
-            .collect();
-        let v6_guard =
-            plan.ipv6_forwarding && self.journal.sysctls.get(V6_ALL_FORWARDING).is_some_and(|v| v.trim() == "0");
-        let mut ruleset = plan.nft.clone();
-        if let Some(a) = ruleset.get_mut("nftables").and_then(|v| v.as_array_mut()) {
-            a.extend(firewall::guard_rules(&v4_guard, v6_guard, &ours, &plan.host_bridges));
-        }
-        if self.applied_nft.as_ref() != Some(&ruleset) || !self.journal.nft {
-            if !firewall::only_our_table(&ruleset) {
-                return Err("internal: the ruleset touches more than our tables".into());
-            }
-            self.sys.nft(&ruleset, true)?;
-            self.journal.nft = true;
-            let bridge = firewall::has_bridge_table(&ruleset);
-            self.journal.nft_bridge |= bridge;
-            self.save_journal();
-            self.sys.nft(&ruleset, false)?;
-            if !bridge && self.journal.nft_bridge {
-                let _ = self.sys.nft(&firewall::remove_bridge(), false);
-                self.journal.nft_bridge = false;
-            }
-            self.applied_nft = Some(ruleset);
-            self.uplink_nets = (Vec::new(), Vec::new());
-            self.save_journal();
-            self.note("firewall table inet axross_wifi applied");
-        }
         // 13. routes and rules
         let want_routes: Vec<RouteOp> = plan.routes.iter().map(route_op).collect();
         let want_rules: Vec<RuleOp> = plan.rules.iter().map(rule_op).collect();
@@ -861,6 +876,11 @@ impl<S: System> Executor<S> {
         let start = self.sys.now_ms();
         let pid = self.units.get(&u.id).and_then(|s| s.pid).unwrap_or(0);
         loop {
+            // the running uplinks' leases are watched also while an apply
+            // waits (hostapd's radar check can take minutes)
+            if self.sys.now_ms().saturating_sub(self.uplinks_checked) >= 2000 {
+                self.watch_uplinks();
+            }
             if self.abort.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(format!("{}: stopping (the helper is asked to end)", u.id));
             }
@@ -965,6 +985,7 @@ impl<S: System> Executor<S> {
         }
         self.journal.ports.clear();
         let mut reload_networkd = false;
+        self.journal.runtime_hashes.clear();
         for p in std::mem::take(&mut self.journal.runtime_files) {
             reload_networkd |= p.starts_with("/run/systemd/network/");
             let _ = self.sys.remove_file(&p);
@@ -990,6 +1011,7 @@ impl<S: System> Executor<S> {
             self.note("stopped: everything removed, cards handed back");
         }
         let _ = self.sys.remove_file(JOURNAL);
+        let _ = self.sys.remove_file(CARDS);
     }
 
     /// Supervision and timers; call a few times a second.
@@ -1044,6 +1066,13 @@ impl<S: System> Executor<S> {
                             s.next_start_ms = None;
                         }
                         self.note(format!("restarted {id} (pid {pid})"));
+                        // hostapd makes its further BSS interfaces anew,
+                        // with the kernel's defaults
+                        if def.kind == UnitKind::Hostapd
+                            && let Some(plan) = self.plan.clone()
+                        {
+                            self.quiet_bss(&def, &plan);
+                        }
                         self.save_journal();
                     }
                     Err(e) => {
@@ -1089,6 +1118,22 @@ impl<S: System> Executor<S> {
         }
     }
 
+    /// The further BSS interfaces a hostapd unit made itself: no RAs, no
+    /// redirects (after its every start; the RA guard thread does it at
+    /// once in the real helper, this is the executor's own step).
+    fn quiet_bss(&mut self, u: &Unit, plan: &Plan) {
+        let phys: Vec<u32> = plan.interfaces.iter().filter(|i| u.ifaces.contains(&i.name)).map(|i| i.phy).collect();
+        let bss: Vec<String> = plan
+            .interfaces
+            .iter()
+            .filter(|i| i.created_by == CreatedBy::Hostapd && phys.contains(&i.phy))
+            .map(|i| i.name.clone())
+            .collect();
+        for i in bss {
+            self.quiet_ra(&i);
+        }
+    }
+
     /// A wired port out of our bridge, only if it is still in it, and back
     /// to its old link state.
     fn release_port(&mut self, port: &str, bridge: &str) {
@@ -1113,7 +1158,12 @@ impl<S: System> Executor<S> {
                 continue;
             }
             if let Ok(Some(l)) = self.sys.lease(dev)
-                && let Some(why) = axross_wifi_core::host::lease_problem(&l, &plan.lease_avoid, &plan.tunnel_endpoints)
+                && let Some(why) = axross_wifi_core::host::lease_problem(
+                    &l,
+                    &plan.lease_avoid,
+                    &plan.tunnel_endpoints,
+                    &plan.dns_servers,
+                )
             {
                 self.refuse_uplink(&plan, dev, &why);
             }
@@ -1178,6 +1228,7 @@ impl<S: System> Executor<S> {
         if self.journal.runtime_files.contains(&file) {
             let _ = self.sys.remove_file(&file);
             self.journal.runtime_files.retain(|p| *p != file);
+            self.journal.runtime_hashes.remove(&file);
             let _ = self.sys.reload_networkd();
             self.save_journal();
         }
@@ -1211,6 +1262,7 @@ impl<S: System> Executor<S> {
                 self.note("the journal does not parse: removing what can be found");
             }
             self.remove_by_name(leftovers);
+            self.cards_back();
             let _ = self.sys.remove_file(JOURNAL);
             return;
         };
@@ -1235,6 +1287,29 @@ impl<S: System> Executor<S> {
         self.journal = j;
         self.journal.nft = true;
         self.stop_all();
+    }
+
+    /// Without a readable journal: the cards of the small cards journal are
+    /// handed back and set up again.
+    fn cards_back(&mut self) {
+        let Some(v) =
+            self.sys.read_file(CARDS).ok().flatten().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        else {
+            return;
+        };
+        let taken: Vec<Takeover> = serde_json::from_value(v["taken"].clone()).unwrap_or_default();
+        let parked: Vec<(String, bool)> = serde_json::from_value(v["parked"].clone()).unwrap_or_default();
+        for (n, was_up) in parked {
+            if was_up && axross_wifi_core::net::valid_system_ifname(&n) {
+                let _ = self.sys.set_link(&n, true);
+            }
+        }
+        for t in taken.into_iter().filter(|t| axross_wifi_core::net::valid_system_ifname(&t.ifname)) {
+            if let Err(e) = self.sys.hand_back(&t) {
+                self.note(format!("handing {} back to {}: {e}", t.ifname, t.manager.label()));
+            }
+        }
+        let _ = self.sys.remove_file(CARDS);
     }
 
     /// Everything of ours found by name: interfaces, bridges (their ports

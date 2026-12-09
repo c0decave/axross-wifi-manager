@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixDatagram;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use axross_wifi_core::caps::{IfType, SystemCaps};
 use axross_wifi_core::host::{HostState, Managed};
 use axross_wifi_core::net::{IfAddr, Mac, is_own_ifname, is_reserved_ifname, valid_ifname};
-use axross_wifi_core::plan::{Arg, RTPROT_AXW, RUN_DIR, TABLE_BASE, TABLE_LAST, Takeover, Unit};
+use axross_wifi_core::plan::{Arg, RTPROT_AXW, RUN_DIR, TABLE_BASE, TABLE_LAST, Takeover, Unit, UnitKind};
 use axross_wifi_netlink::nl80211::Nl80211;
 use axross_wifi_netlink::rtnl::{self, RouteSpec, Rule};
 use axross_wifi_netlink::{Protocol, Socket};
@@ -25,8 +25,11 @@ use crate::managers::Managers;
 use crate::system::{Pid, RouteOp, RuleOp, System};
 
 /// Where files may be written (and removed).
-const ALLOWED: [&str; 5] = [
+const ALLOWED: [&str; 6] = [
     "/run/axross-wifi/",
+    // dhcpcd's leases of our uplinks (removed so that a stale one is never
+    // read as the current one)
+    "/var/lib/dhcpcd/axw",
     "/var/lib/axross-wifi/",
     "/run/udev/rules.d/00-axross-wifi",
     "/run/systemd/network/00-axross-wifi-",
@@ -137,11 +140,61 @@ pub fn start_time(pid: Pid) -> Option<u64> {
 /// Whether `pid` still is the `program` we started (a pid from an old
 /// journal may have been reused, even by the same program).
 pub fn pid_is(pid: Pid, program: &str, started: u64) -> bool {
-    let name_ok = fs::read(format!("/proc/{pid}/cmdline"))
+    // the program itself (/proc/PID/exe): dhcpcd and others rewrite their
+    // titles, so argv[0] alone is not enough
+    let exe_ok = fs::read_link(format!("/proc/{pid}/exe"))
         .ok()
-        .and_then(|raw| raw.split(|b| *b == 0).next().map(|a| String::from_utf8_lossy(a).into_owned()))
-        .is_some_and(|argv0| argv0.rsplit('/').next() == Some(program));
+        .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(|n| n.trim_end_matches(" (deleted)") == program));
+    let name_ok = exe_ok.unwrap_or_else(|| {
+        fs::read(format!("/proc/{pid}/cmdline"))
+            .ok()
+            .and_then(|raw| raw.split(|b| *b == 0).next().map(|a| String::from_utf8_lossy(a).into_owned()))
+            .is_some_and(|argv0| argv0.rsplit('/').next() == Some(program))
+    });
     name_ok && started != 0 && start_time(pid) == Some(started)
+}
+
+/// Whether a process descends from one of these (our own children's
+/// helpers: dhcpcd forks its privilege-separation processes).
+pub fn is_child_of(pid: u32, ancestors: &[u32]) -> bool {
+    let mut p = pid;
+    for _ in 0..16 {
+        let Ok(stat) = fs::read_to_string(format!("/proc/{p}/stat")) else { return false };
+        // field 4, after the ")" that ends the name
+        let Some(ppid) =
+            stat.rsplit_once(')').and_then(|(_, r)| r.split_whitespace().nth(1)).and_then(|x| x.parse().ok())
+        else {
+            return false;
+        };
+        if ancestors.contains(&ppid) {
+            return true;
+        }
+        if ppid <= 1 {
+            return false;
+        }
+        p = ppid;
+    }
+    false
+}
+
+/// A process's program (`/proc/PID/exe`, readable by root) and `comm`.
+pub fn exe_and_comm(pid: u32) -> (String, String) {
+    let exe = fs::read_link(format!("/proc/{pid}/exe")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    (exe, comm.trim().to_string())
+}
+
+/// The system's dhcpcd processes: (pid, the interfaces each runs on;
+/// empty for a manager of all of them). Our own children are left out.
+pub fn dhcpcd_processes(interfaces: &[String], ours: &[u32]) -> Vec<(u32, Vec<String>)> {
+    processes()
+        .into_iter()
+        .filter(|(pid, _)| !ours.contains(pid))
+        .filter_map(|(pid, argv)| {
+            let (exe, comm) = exe_and_comm(pid);
+            axross_wifi_core::host::dhcpcd_process(&exe, &comm, &argv, interfaces).map(|ifs| (pid, ifs))
+        })
+        .collect()
 }
 
 /// The programs the helper may run, from fixed directories (or the
@@ -201,14 +254,78 @@ impl Programs {
     }
 }
 
-/// No core dumps of the helper: secrets pass through its memory
-/// (`PR_SET_DUMPABLE` 0).
+/// No core dumps of the helper, nor of its children: secrets pass through
+/// their memory, and hostapd and wpa_supplicant parse frames from anyone.
+/// `PR_SET_DUMPABLE` 0 does not survive `execve`; `RLIMIT_CORE` 0 does
+/// (and the unit says `LimitCORE=0` too).
 #[allow(unsafe_code)]
 pub fn no_core_dumps() {
-    // SAFETY: prctl(2) with an integer option and value; no memory involved.
+    let zero = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: prctl(2) with integer arguments; setrlimit(2) with a valid
+    // rlimit; no other memory involved.
     unsafe {
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+        libc::setrlimit(libc::RLIMIT_CORE, &zero);
     }
+}
+
+/// Switch off router advertisements and redirects on one of our
+/// interfaces (`axw*` only), straight in /proc/sys.
+pub fn quiet_ra_now(name: &str) {
+    if !is_own_ifname(name) {
+        return;
+    }
+    for k in ["ipv6/conf/{}/accept_ra", "ipv6/conf/{}/accept_redirects", "ipv4/conf/{}/accept_redirects"] {
+        let path = format!("/proc/sys/net/{}", k.replace("{}", name));
+        let _ = fs::write(path, "0");
+    }
+}
+
+/// The RA guard: a thread that hears every new link from the kernel
+/// (`RTM_NEWLINK`, the `RTMGRP_LINK` group) and switches router
+/// advertisements and redirects off on each `axw*` at once, also on the
+/// further BSS interfaces hostapd makes on every (re)start, before they
+/// can take an RA. The executor does the same through its own steps;
+/// this closes the gaps between them.
+pub fn start_ra_guard() {
+    const RTMGRP_LINK: u32 = 1;
+    let Ok(sock) = Socket::open_events(Protocol::Route, RTMGRP_LINK) else {
+        eprintln!("axross-wifi-helper: no link notifications: the RA guard relies on the executor's steps alone");
+        return;
+    };
+    let _ = std::thread::Builder::new().name("ra-guard".into()).spawn(move || {
+        // what is there already
+        if let Ok(rd) = fs::read_dir("/sys/class/net") {
+            for e in rd.flatten() {
+                if let Some(n) = e.file_name().to_str() {
+                    quiet_ra_now(n);
+                }
+            }
+        }
+        loop {
+            match sock.next_events(Duration::from_secs(60)) {
+                Ok(msgs) => {
+                    for m in &msgs {
+                        if let Some(n) = rtnl::new_link_name(m) {
+                            quiet_ra_now(&n);
+                        }
+                    }
+                }
+                Err(axross_wifi_netlink::Error::Timeout) => {}
+                // (ENOBUFS: notifications were lost: sweep again)
+                Err(_) => {
+                    if let Ok(rd) = fs::read_dir("/sys/class/net") {
+                        for e in rd.flatten() {
+                            if let Some(n) = e.file_name().to_str() {
+                                quiet_ra_now(n);
+                            }
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            }
+        }
+    });
 }
 
 /// The two system calls std has no safe form for.
@@ -369,6 +486,13 @@ pub fn scan_interface(
     }
 }
 
+/// The DHCP client of a Wi-Fi uplink of ours.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Client {
+    Dhcpcd,
+    Networkd,
+}
+
 pub struct RealSystem {
     genl: Socket,
     route: Socket,
@@ -378,6 +502,9 @@ pub struct RealSystem {
     managers: Managers,
     start: Instant,
     ctrl_n: u64,
+    /// Which DHCP client runs for an uplink of ours, and since when: only
+    /// its own lease counts (a stale lease from before is never read).
+    clients: BTreeMap<String, (Client, std::time::SystemTime)>,
 }
 
 impl RealSystem {
@@ -397,7 +524,49 @@ impl RealSystem {
             managers: Managers::new(),
             start: Instant::now(),
             ctrl_n: 0,
+            clients: BTreeMap::new(),
         })
+    }
+
+    /// Our children and ourselves (their descendants are ours too).
+    fn own_pids(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self.children.keys().copied().collect();
+        v.push(std::process::id());
+        v
+    }
+
+    /// dhcpcd's lease files of one of our interfaces (dhcpcd names them
+    /// `IF.lease` or, on Wi-Fi, `IF-SSID.lease`).
+    fn dhcpcd_lease_files(dev: &str) -> Vec<PathBuf> {
+        fs::read_dir("/var/lib/dhcpcd")
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                            (n.starts_with(&format!("{dev}.")) || n.starts_with(&format!("{dev}-")))
+                                && n.contains(".lease")
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Remove every stale dhcpcd lease of our interfaces.
+    pub fn remove_stale_leases(dev: Option<&str>) {
+        let Ok(rd) = fs::read_dir("/var/lib/dhcpcd") else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+            let mine = match dev {
+                Some(d) => name.starts_with(&format!("{d}.")) || name.starts_with(&format!("{d}-")),
+                None => is_own_ifname(name.split(['.', '-']).next().unwrap_or("")),
+            };
+            if mine && name.contains(".lease") && path_allowed(&p.to_string_lossy()) {
+                let _ = fs::remove_file(&p);
+            }
+        }
     }
 
     /// nl80211's family id, asked each time (one small request): after
@@ -473,17 +642,33 @@ impl System for RealSystem {
             h.foreign_forward_drop = foreign_forward_drop(&v);
             h.foreign_input_drop = foreign_input_drop(&v);
         }
-        h.dhcpcd_manager = processes().iter().any(|(_, argv)| {
-            argv.first().is_some_and(|a| a.rsplit('/').next() == Some("dhcpcd"))
-                && !argv.iter().skip(1).any(|a| {
-                    valid_ifname(a) && !a.starts_with('-') && Path::new(&format!("/sys/class/net/{a}")).exists()
-                })
-        });
+        // a system dhcpcd manager (titles rewritten by dhcpcd 9+: found by
+        // its program and "[manager]"; our own dhcpcds and their helpers,
+        // children of ours, are left out)
+        let names: Vec<String> = h.links.iter().map(|l| l.name.clone()).collect();
+        let ours = self.own_pids();
+        let system_dhcpcd: Vec<(u32, Vec<String>)> = dhcpcd_processes(&names, &ours)
+            .into_iter()
+            .filter(|(pid, ifs)| !ifs.iter().any(|i| is_own_ifname(i)) && !is_child_of(*pid, &ours))
+            .collect();
+        h.dhcpcd_manager = system_dhcpcd.iter().any(|(_, ifs)| ifs.is_empty());
+        h.dhcpcd_denies_axw =
+            fs::read_to_string("/etc/dhcpcd.conf").is_ok_and(|t| axross_wifi_core::host::dhcpcd_conf_denies_axw(&t));
+        // the DNS servers a lease must never cover
+        let mut dns = Vec::new();
+        for f in ["/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"] {
+            dns.extend(axross_wifi_core::host::resolv_conf_servers(&fs::read_to_string(f).unwrap_or_default()));
+        }
+        dns.sort();
+        dns.dedup();
+        h.dns_servers = dns;
         let peers = axross_wifi_netlink::tunnels::session_peers(&h);
         if let Err(e) =
             axross_wifi_netlink::tunnels::sessions_and_tunnels(&mut self.route, Some(&mut self.genl), &mut h, &peers)
         {
-            h.notes.push(format!("sessions: {e}"));
+            // fail closed: every addressed interface counts as a session card
+            h.notes.push(format!("sessions could not be read ({e}): every addressed interface counts as in use"));
+            h.session_ifaces = h.all_addressed();
         }
         h.br_netfilter =
             fs::read_to_string("/proc/sys/net/bridge/bridge-nf-call-iptables").is_ok_and(|v| v.trim() == "1");
@@ -639,15 +824,26 @@ impl System for RealSystem {
         if !is_own_ifname(dev) {
             return Ok(None);
         }
-        if let Ok(d) = self.programs.get("dhcpcd").map(str::to_string)
-            && let Some(l) =
-                run(&d, &["-U", "-4", dev], Duration::from_secs(5)).ok().and_then(|o| lease_from_dhcpcd(&o))
-        {
-            return Ok(Some(l));
+        // only the lease of the client that runs for this uplink now
+        let Some((kind, since)) = self.clients.get(dev).cloned() else { return Ok(None) };
+        let fresh = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t >= since);
+        match kind {
+            Client::Dhcpcd => {
+                if !Self::dhcpcd_lease_files(dev).iter().any(|p| fresh(p)) {
+                    return Ok(None);
+                }
+                let d = self.programs.get("dhcpcd")?.to_string();
+                Ok(run(&d, &["-U", "-4", dev], Duration::from_secs(5)).ok().and_then(|o| lease_from_dhcpcd(&o)))
+            }
+            Client::Networkd => {
+                let Ok(i) = self.ifindex(dev) else { return Ok(None) };
+                let p = PathBuf::from(format!("/run/systemd/netif/leases/{i}"));
+                if !fresh(&p) {
+                    return Ok(None);
+                }
+                Ok(fs::read_to_string(&p).ok().and_then(|t| lease_from_networkd(&t)))
+            }
         }
-        // networkd's lease, by interface index
-        let Ok(i) = self.ifindex(dev) else { return Ok(None) };
-        Ok(fs::read_to_string(format!("/run/systemd/netif/leases/{i}")).ok().and_then(|t| lease_from_networkd(&t)))
     }
 
     fn addrs_of(&mut self, dev: &str) -> Vec<IfAddr> {
@@ -758,6 +954,14 @@ impl System for RealSystem {
     }
 
     fn write_file(&mut self, path: &str, content: &str, mode: u32) -> Result<(), String> {
+        // a networkd uplink's file: its client (and lease) start now
+        if let Some(dev) =
+            path.strip_prefix("/run/systemd/network/00-axross-wifi-").and_then(|r| r.strip_suffix(".network"))
+            && is_own_ifname(dev)
+            && content.contains("DHCP=ipv4")
+        {
+            self.clients.insert(dev.to_string(), (Client::Networkd, std::time::SystemTime::now()));
+        }
         write_allowed(path, content, mode)
     }
 
@@ -823,6 +1027,13 @@ impl System for RealSystem {
 
     fn spawn(&mut self, unit: &Unit, dir: &str) -> Result<Pid, String> {
         let program = self.programs.get(unit.kind.program())?.to_string();
+        if unit.kind == UnitKind::Dhcpcd {
+            for dev in &unit.ifaces {
+                // a lease of an earlier run is never taken for this one
+                Self::remove_stale_leases(Some(dev));
+                self.clients.insert(dev.clone(), (Client::Dhcpcd, std::time::SystemTime::now()));
+            }
+        }
         let args: Vec<String> = unit
             .args
             .iter()
@@ -1117,6 +1328,13 @@ mod tests {
             {"rule": {"family": "inet", "table": "mine", "chain": "fwd", "expr": [{"match": {}}, {"drop": null}]}}
         ]});
         assert_eq!(foreign_forward_drop(&v), vec!["inet firewalld filter_FORWARD", "ip filter FORWARD"]);
+        // ufw (iptables-nft): its input policy, recognised by its chains
+        let ufw = serde_json::json!({"nftables": [
+            {"chain": {"family": "ip", "table": "filter", "name": "INPUT", "hook": "input", "policy": "drop"}},
+            {"chain": {"family": "ip", "table": "filter", "name": "ufw-before-input"}},
+            {"chain": {"family": "ip6", "table": "filter", "name": "INPUT", "hook": "input", "policy": "drop"}}
+        ]});
+        assert_eq!(foreign_input_drop(&ufw), vec!["ip filter INPUT (ufw)", "ip6 filter INPUT"]);
         assert_eq!(
             lease_from_dhcpcd("ip_address='192.168.77.51'\nsubnet_cidr='24'\nrouters='192.168.77.1 192.168.77.2'\n")
                 .and_then(|l| l.router)
