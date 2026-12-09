@@ -230,7 +230,7 @@ axross-wifi net add lab home --role ap --radio r1 --ssid Home --zone lan --secur
 
 - `--bridge br0`: into a bridge that exists already.
 - `--bridge eth1`: into a wired port **without addresses**; the helper makes a bridge `axwbr0` around it and takes it apart on stop. A port that has addresses (or carries your SSH session) is refused: make a bridge with it yourself and name the bridge.
-- A bridged network goes into an **uplink zone** (it is part of that LAN). There is no DHCP of ours and no zone policy: its traffic is switched, not routed.
+- A bridged network goes into an **uplink zone** (it is part of that LAN). There is no DHCP of ours and no zone policy: its traffic is switched, not routed. **Its clients are full members of that LAN**: they cannot announce themselves as its router or DHCP server (those packets are dropped), but they can reach everything on it.
 - `--isolate` keeps its clients apart from each other and from our other ports in the same bridge (an nftables `bridge` table).
 - A **station** can be bridged too (a client bridge, 4-address mode), but only into an access point that accepts 4-address frames (WDS); most home routers do not.
 - If the `br_netfilter` module is loaded, other firewalls' rules also see bridged traffic; the plan warns.
@@ -260,7 +260,10 @@ The firewall is one nftables table, `inet axross_wifi`:
 - **forwarding** is switched on only where needed: IPv4 per interface; where it was off on one of your interfaces before, a guard rule lets that interface forward only to and from our networks, so it does not become a router between your other networks. IPv6 forwarding has only a global switch; when it was off, a guard rule does the same for IPv6, and your interfaces keep their router advertisements (`accept_ra = 2`). Everything goes back on stop;
 - `axross-wifi fw show NAME` prints the ruleset for a profile, `axross-wifi fw show` the one that runs.
 
-If **another firewall** drops forwarded traffic (firewalld, ufw, Docker's FORWARD policy), our accept cannot override it. The plan says so and names the chain.
+- the host never takes a router advertisement or a redirect from our networks: a guest (or a café's network on a Wi-Fi uplink) cannot become this machine's router;
+- "internet only" also keeps out of a Wi-Fi uplink's own LAN, as soon as its lease is in.
+
+If **another firewall** drops forwarded traffic (firewalld, ufw, Docker's FORWARD policy), or drops what our clients send the host (firewalld's and ufw's input policy: no DHCP, no DNS), our accept cannot override it. The plan says so, names the chain and gives the exact command (`firewall-cmd …`, `ufw allow …`).
 
 ## Running a profile
 
@@ -278,7 +281,7 @@ axross-wifi down            # everything off, cards handed back
 
 "No" reverts at once; no answer reverts when the time is up. **Revert means the whole change**: networks, programs, cards taken from the system, sysctls, routes and the firewall go back exactly to the last state you kept, or, if you never kept one, everything is taken down and every card handed back. A second `up` while one is pending keeps the same way back. You can also answer later with `axross-wifi confirm ID` or `axross-wifi revert ID`; the GUI has **Keep** and **Revert now**. Answer at once with `--yes`. Scripts may skip the timer with `--no-confirm`. The time is the profile's `confirm_seconds` (default 30).
 
-**Your own connection.** A card that carries a connection from another machine right now (your SSH session) is never taken unless the radio says `force_session_takeover = true` (`radio add … --force-session`), and even then only with the keep-or-revert question: if taking it cuts your session and you cannot answer, the card is handed back when the time is up and you can log in again. The same holds for the card of the host's internet connection (`allow_uplink_takeover`, `--allow-uplink`).
+**Your own connection.** A card that carries a connection from another machine right now (your SSH or mosh session, also one through a VPN that rides on that card) is never taken unless the radio says `force_session_takeover = true` (`radio add … --force-session`), and even then only with the keep-or-revert question: if taking it cuts your session and you cannot answer, the card is handed back when the time is up and you can log in again. The same holds for the card of the host's internet connection, also when the default route goes through a VPN on that card (`allow_uplink_takeover`, `--allow-uplink`). `up --yes` refuses such a profile: the question must come through the session itself, and the change cannot be kept within its first 5 seconds. A second `up` while such a change is pending still needs the question. The autostart at boot takes what the profile allows (nobody is there to answer).
 
 The helper only changes what differs from what runs. One network can go up or down without the others noticing, unless they share a radio: that radio's hostapd restarts.
 
@@ -305,7 +308,7 @@ Each suggestion explains itself and says which profile change it makes. The sugg
 - **IPv6**: the networks get unique local addresses. To the internet they use IPv4, or NAT66 if you switch it on (`nat66 = true`).
 - **Another firewall in the way.**
 
-IPv4 subnets come from `10.42.0.0/16` (configurable, private address space only). Each network gets a /24 that does not overlap anything the host uses. The router is `.1` and DHCP hands out `.100`-`.199`. A Wi-Fi uplink's DHCP client never takes over the host's default route unless you set `default_route = true`, and it **ignores routes pushed by the upstream network** (DHCP options 121/249, the TunnelVision attack, CVE-2024-3661) and IPv6 router advertisements there: an untrusted hotspot cannot steer the host's other traffic, VPN included.
+IPv4 subnets come from `10.42.0.0/16` (configurable, private address space only). Each network gets a /24 that does not overlap anything the host uses. The router is `.1` and DHCP hands out `.100`-`.199`. A Wi-Fi uplink's DHCP client never takes over the host's default route unless you set `default_route = true`, and it **ignores routes pushed by the upstream network** (DHCP options 121/249, the TunnelVision attack, CVE-2024-3661) and IPv6 router advertisements there (dhcpcd and networkd alike; the interface itself takes no RAs). A **hostile lease** — a mask wider than /16, a router outside its subnet, a subnet over your other networks or your VPN's server — takes the uplink down within two seconds (`axross-wifi status` says why): an untrusted hotspot cannot steer the host's other traffic, VPN included.
 
 When a zone has no IPv6 way out, its router advertisements say "no default router", so clients keep using IPv4 for the internet.
 
@@ -318,7 +321,7 @@ axross-wifi scan phy1 --show-networks
 
 The survey lists per channel the number of networks seen, the strongest signal, the busy time and the noise floor, and recommends the least busy usable channel per band. `--show-networks` also lists the SSIDs seen, on screen only: the result goes only to you, once, and is never in the helper's status or log.
 
-A scan needs an interface of that radio that is up; the helper makes a temporary one only on a radio your running profile owns, never on a card of the system. Each user may scan one radio at a time, at most every 10 seconds; scans never delay an apply or a confirmation.
+A scan needs an interface of that radio that is up; the helper makes a temporary one only on a radio your running profile owns, never on a card of the system. A radio that runs one of your access points is not scanned (it would leave its channel for seconds). Each user may scan one radio at a time, at most every 10 seconds; scans never delay an apply or a confirmation.
 
 **No monitor interface is made and no frames are captured.** Channel planning does not need it.
 
@@ -368,7 +371,7 @@ When a change is pending, a dialog asks **"Keep these changes?"** with **Keep** 
 |---|---|
 | NetworkManager | released for the runtime (`SetManaged`), managed again on stop |
 | systemd-networkd | a runtime `Unmanaged=yes` file, removed on stop |
-| iwd | iwd cannot release a card while it runs. **With your permission** (`up` asks; or `release_from_iwd = true`, `radio add … --release-from-iwd`) the helper writes a runtime drop-in for `iwd.service` that adds `-P phyN` to iwd's own command line and restarts iwd (its other connections drop for a moment); on stop or revert the drop-in is removed and iwd restarted again. Without permission: refused |
+| iwd | iwd cannot release a card while it runs. **With your permission** (`up` asks; or `release_from_iwd = true`, `radio add … --release-from-iwd`) the helper writes a runtime drop-in for `iwd.service` that adds `-P phyN` to iwd's command line as systemd runs it (your own drop-ins kept) and restarts iwd (its other connections drop for a moment); it checks that iwd let go. On stop or revert the drop-in is removed and iwd restarted again. Without permission: refused |
 | a wpa_supplicant or dhcpcd of its own | refused, with the process named |
 
 **The interfaces we create** (`axw*`) are kept away from NetworkManager and networkd by a runtime udev rule.
@@ -394,7 +397,9 @@ When a change is pending, a dialog asks **"Keep these changes?"** with **Keep** 
 
 - **"iwd manages wlan1":** see [Other network managers](#other-network-managers).
 - **"dnsmasq is not installed (package dnsmasq-base …)":** install the package named; nothing is bundled.
-- **"wlan1 carries a connection from another machine right now":** that is probably your SSH session. Use another card, or see `--force-session`.
+- **"wlan1 carries a connection from another machine right now":** that is probably your SSH session (or a VPN on that card). Use another card, or see `--force-session`.
+- **"uplink axw1s0 taken down: …":** its network handed out a lease that would have taken over routes of this host. Use another network.
+- **Clients get no address on Fedora (firewalld) or with ufw:** the plan names the command that lets DHCP and DNS through.
 - **"channel 36 does not allow an AP here (no-IR …)":** set the radio's `country`. The world domain allows no AP on 5 GHz.
 - **"… cannot run these interfaces together":** the card's interface combination does not allow it. `axross-wifi caps` shows the limits.
 - **Clients connect but get nowhere:** check `axross-wifi profile check NAME` for a foreign firewall warning, and `axross-wifi routes suggest NAME`.

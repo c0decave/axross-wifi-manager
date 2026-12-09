@@ -73,10 +73,10 @@ Name: `io.github.c0decave.AxrossWifi1`. Object path: `/io/github/c0decave/Axross
 | Method | polkit action | What |
 |---|---|---|
 | `Version() → s` | none | protocol and program version |
-| `Status() → s` | none | JSON: running profile, the last confirmed profile, units, interfaces, bridges, networks, zones, the running nft ruleset, pending confirmation (id, user, seconds left), the last jobs; never secrets, never scan results |
+| `Status() → s` | none | JSON: running profile, the last confirmed profile, units, interfaces, bridges, networks, zones, the running nft ruleset, pending confirmation (id, seconds left, the uplink or session cards it takes), Wi-Fi uplinks refused for a hostile lease, the last jobs; never secrets, never scan results |
 | `Logs(t since) → (t, as)` | none | the helper's log ring after `since` (redacted; dnsmasq runs with `quiet-dhcp*`, so no client host names) and the number to ask for next |
 | `Apply(s profile_toml, s secrets_toml, b confirm) → t` | `…apply` | queue a reconcile to the profile; returns a job number. With `confirm` set, a change becomes *pending* (§ 5.4): its id is in the job's result in `Status` |
-| `Confirm(s id) → t` | `…apply` | keep the pending change; only the user who applied it (or root) may |
+| `Confirm(s id) → t` | `…apply` | keep the pending change; only the user who applied it (or root) may; a change that takes the uplink or a remote session's card not before 5 s after it was applied (§ 5.4) |
 | `Revert(s id) → t` | `…apply` | revert the pending change now: back to the last confirmed state (§ 5.4); same user rule as `Confirm` |
 | `Stop() → t` | `…apply` | tear everything down, hand the cards back |
 | `Scan(s phy, b show_networks) → t` | `…scan` | channel survey (§ 8.4), queued for the scanner thread: one per caller and radio, at most 4 at once, the same caller and radio at most every 10 s |
@@ -104,17 +104,18 @@ The helper asks `org.freedesktop.PolicyKit1.Authority.CheckAuthorization` with t
 3. **Addresses, routes and rules.**
    - It adds and removes addresses on `axw*` interfaces.
    - It adds and removes routes and rules carrying protocol 213 (§ 5.6), in tables 31000-31099.
-4. **Forwarding sysctls.** It writes `net.ipv4.conf.<if>.forwarding` per interface, the one global switch `net.ipv6.conf.all.forwarding` (IPv6 has no working per-interface switch, § 5.3) and `net.ipv6.conf.<if>.accept_ra` (1 → 2 on system interfaces before IPv6 forwarding goes on, so they keep their router advertisements). Old values are recorded and restored. `all`, `default`, `lo` and `bonding_masters` are never interface names here; it never writes `net.ipv4.ip_forward`.
+3a. **Our interfaces take no router advertisements and no redirects.** Every `axw*` interface (ours, hostapd's further BSSs, our bridges, a scan interface) gets `accept_ra = 0` and `accept_redirects = 0` as soon as it exists: a Wi-Fi client or an untrusted upstream never becomes the host's router (also not an upstream of a Wi-Fi uplink: IPv6 there is off, as dhcpcd's `ipv4only` says).
+4. **Forwarding sysctls.** It writes `net.ipv4.conf.<if>.forwarding` per interface, the one global switch `net.ipv6.conf.all.forwarding` (IPv6 has no working per-interface switch, § 5.3) and `net.ipv6.conf.<if>.accept_ra` (1 → 2 on the host's own interfaces, never ours, before IPv6 forwarding goes on, so they keep their router advertisements). Old values are recorded and restored. `all`, `default`, `lo` and `bonding_masters` are never interface names here; it never writes `net.ipv4.ip_forward`.
 5. **Programs.** It starts and stops `hostapd`, `wpa_supplicant`, `dnsmasq` and `dhcpcd` (and `iw`, `nft`, `networkctl`) from fixed absolute paths, with argument vectors it builds itself. Their configuration files are written by the helper from the validated plan. They are the host's: nothing is bundled. A missing one is an error of the plan that names the distribution package to install.
 6. **nftables.** It runs `nft -j -f FILE` (after `nft -c`) with a ruleset whose every command names the table `inet axross_wifi` (or, for bridged networks, `bridge axross_wifi`). The helper checks this on the JSON before running it, and reads `nft -j list ruleset` to find other firewalls in the way (a base forward chain with policy drop, or one that ends in an unconditional drop or reject, like firewalld's).
 7. **Takeover and handback** (§ 3.6):
    - NetworkManager `SetManaged`/`Managed` on the selected devices;
-   - iwd: a runtime drop-in `/run/systemd/system/iwd.service.d/50-axross-wifi.conf` that adds `-P <phys>` to iwd's own command line, `daemon-reload`, restart of iwd; only with the user's permission, removed on handback;
+   - iwd: a runtime drop-in `/run/systemd/system/iwd.service.d/zz-axross-wifi.conf` that adds `-P <phys>` to iwd's own command line, `daemon-reload`, restart of iwd; only with the user's permission, removed on handback;
    - a runtime udev rule for `axw*`;
    - runtime `.network` files `00-axross-wifi-*.network` for systemd-networkd, and `networkctl reload`.
 8. **Autostart.** It writes `/var/lib/axross-wifi/autostart.toml` (+ secrets, 0600) and enables or disables `axross-wifi-autostart.service` over systemd's D-Bus API.
 
-Files are written only below `/run/axross-wifi/`, `/var/lib/axross-wifi/`, `/run/udev/rules.d/00-axross-wifi*`, `/run/systemd/network/00-axross-wifi-*` and `/run/systemd/system/iwd.service.d/50-axross-wifi*` (atomically, never through a symlink, not even a symlinked directory); sysctls only `net.ipv4.conf.IF.forwarding`, `net.ipv6.conf.all.forwarding` and `net.ipv6.conf.IF.accept_ra` with the values 0, 1 or 2. Programs get an empty environment except `PATH`. The helper creates `/run/axross-wifi` 0700 at start, also outside systemd (`--run-profile`, `--cleanup`).
+Files are written only below `/run/axross-wifi/`, `/var/lib/axross-wifi/`, `/run/udev/rules.d/00-axross-wifi*`, `/run/systemd/network/00-axross-wifi-*` and `/run/systemd/system/iwd.service.d/zz-axross-wifi*` (atomically, never through a symlink, not even a symlinked directory); sysctls only `net.ipv4.conf.IF.forwarding`, `net.ipv6.conf.all.forwarding` and `net.ipv6.conf.IF.accept_ra` with the values 0, 1 or 2, and `net.ipv{4,6}.conf.IF.accept_redirects` = 0 on our own interfaces. Programs get an empty environment except `PATH`. The helper creates `/run/axross-wifi` 0700 at start, also outside systemd (`--run-profile`, `--cleanup`).
 
 The paths of the programs are fixed (searched in `/usr/sbin`, `/usr/bin`, `/sbin`, `/bin`, in that order). They can be changed only in the root-owned `/etc/axross-wifi/helper.toml`; an override is used only when the binary and its directory are owned by root and not writable by group or others.
 
@@ -128,8 +129,8 @@ The paths of the programs are fixed (searched in `/usr/sbin`, `/usr/bin`, `/sbin
 
 ### 1.4 State, crash safety, cleanup
 
-- The helper writes a **journal** (`/run/axross-wifi/state.json`, 0600) before each step: interfaces it created, cards it took over (with the manager and the old state), sysctls (old values), routes and rules, the nft tables, bridges, child processes (pid, program and start time from `/proc/PID/stat`).
-- **On start** (after a crash, a kill, a helper update) it reads the journal and tears down what it lists, then hands the cards back. A child is stopped only when pid, program and start time all still match (a reused pid of the system's own dnsmasq is left alone); names from the journal are checked again (`axw*` for ours, valid system names for taken cards). Any `axw*` interface still there (a temporary scan interface, too) is deleted. The autostart then brings the boot profile up again from a clean state.
+- The helper writes a **journal** (`/run/axross-wifi/state.json`, 0600) before each step (a sysctl's old value is in it before the new one is written): interfaces it created, cards it took over (with the manager and the old state), sysctls (old values), routes and rules, the nft tables, bridges, child processes (pid, program and start time from `/proc/PID/stat`).
+- **On start** (after a crash, a kill, a helper update) it reads the journal and tears down what it lists, then hands the cards back. A child is stopped only when pid, program and start time all still match (a reused pid of the system's own dnsmasq is left alone); names from the journal are checked again (`axw*` for ours, valid system names for taken cards). Any `axw*` interface still there (a temporary scan interface, too) is deleted. Without a (readable) journal everything of ours is found by name: `axw*` interfaces, `axwbr*` bridges (their ports come free with them), our routes and rules, both nft tables, our runtime files, iwd's drop-in (iwd restarted). Nothing is brought up again by itself: at boot the autostart unit does that from a clean state; after a crash of a running helper, the next `up` (or a restart of the autostart unit) does.
 - `/run` is a tmpfs: after a reboot there is nothing to clean. Our runtime udev rule and `.network` files there vanish with it.
 
 ## 2. Capability detection
@@ -260,6 +261,7 @@ So the generator:
 
 - The helper starts each program as its child, in the foreground (hostapd without `-B`, wpa_supplicant without `-B`, `dnsmasq --keep-in-foreground`, `dhcpcd -B`), with stdout and stderr piped into reader threads.
 - Lines go through the redactor into the log ring and the helper's journal (stderr → journald).
+- **Stopping during an apply:** SIGTERM/SIGINT end the waits of a running apply at once (hostapd's radar check can take 150 s), so a `systemctl stop` tears down and hands back instead of ending in SIGKILL (`TimeoutStopSec=180` covers the tear-down).
 - **Restart:** a unit that exits is restarted after 1, 2, 4, 8, 16 s: five restarts. The sixth exit within 2 minutes marks it *failed*, and the GUI and `status` show the last lines.
 - The systemd unit's `KillMode=control-group` ends all children with the helper. Stopping a unit sends SIGTERM, waits 5 s, then SIGKILL.
 - Readiness (what an apply waits for before the next step):
@@ -306,7 +308,7 @@ Per selected radio, before anything else:
 |---|---|---|---|
 | NetworkManager | D-Bus `GetDeviceByIpIface` for each netdev of the phy | `Device.SetManaged(0, RUNTIME)` (NM ≥ 1.58), else property `Managed=false` (NM ≥ 1.2; runtime only, needs `network-control`, which root has) | `SetManaged(1, RUNTIME)` / `Managed=true` |
 | systemd-networkd | `org.freedesktop.network1` link state (`AdministrativeState` ≠ `unmanaged`) | `/run/systemd/network/00-axross-wifi-<if>.network` with `[Match] Name=<if>`, `[Link] Unmanaged=yes`, then `networkctl reload` | delete the file, `networkctl reload` |
-| iwd | `net.connman.iwd` has an Adapter for this phy | **No runtime release exists** (iwd's D-Bus API has none; only the `-P/--nophys` command line option, applied at start). Only with the user's permission (`release_from_iwd = true`; the CLI and the GUI ask before `up`): a runtime drop-in `/run/systemd/system/iwd.service.d/50-axross-wifi.conf` that repeats iwd's own `ExecStart=` (read from the unit over systemd's D-Bus API) with `-P <phys>`, `daemon-reload`, restart of iwd. Without permission the takeover is refused with this explanation. | delete the drop-in, `daemon-reload`, restart iwd (also on revert and after a crash, from the journal) |
+| iwd | `net.connman.iwd` has an Adapter for this phy | **No runtime release exists** (iwd's D-Bus API has none; only the `-P/--nophys` command line option, applied at start). Only with the user's permission (`release_from_iwd = true`; the CLI and the GUI ask before `up`): a runtime drop-in `/run/systemd/system/iwd.service.d/zz-axross-wifi.conf` (it sorts after the usual admin drop-ins) that repeats iwd's **effective** command — systemd's `ExecStart` property of `iwd.service` with every drop-in applied, so an admin's `-i`/`-I` lists stay — with `-P <phys>` added, every word quoted; `daemon-reload`; then the effective command is read again and must carry our `-P` (else an admin drop-in sorts after ours: refused, with the fix); restart of iwd; then iwd must no longer list the card (else the takeover fails and is reverted). Restarting iwd drops its other connections for a moment (the plan warns). Without permission the takeover is refused with this explanation. | delete the drop-in, `daemon-reload`, restart iwd (also on revert and after a crash, from the journal) |
 | wpa_supplicant / dhcpcd started by hand or by another tool | a process with the interface in its command line (`/proc/*/cmdline`) | not touched: we refuse and name the process | |
 
 Our **own interfaces** (`axw*`) are kept away from NetworkManager and networkd by a runtime udev rule, `/run/udev/rules.d/00-axross-wifi.rules`:
@@ -319,7 +321,7 @@ SUBSYSTEM=="net", ENV{INTERFACE}=="axw*", ENV{NM_UNMANAGED}="1", ENV{ID_NET_MANA
 
 The **uplink card stays with the system**: a radio whose netdev carries the host's default route is refused unless the radio says `allow_uplink_takeover = true` (CLI `--allow-uplink`, a GUI switch, each with a warning).
 
-**The session card.** A radio whose netdev carries a connection from another machine right now (an established TCP connection to a non-loopback address, read from `/proc/net/tcp` and `tcp6`, matched to the interface by its local address: typically the admin's SSH session) is refused as well, unless the radio says `force_session_takeover = true` (CLI `--force-session`, a GUI switch). Even then the helper applies such a plan only with the keep-or-revert confirmation (§ 5.4): taking the card cuts the session, and if nobody keeps the change in time the card is handed back and the session can come back. The same holds for an allowed uplink takeover.
+**The session card.** A radio whose netdev carries a connection from another machine right now is refused as well. The connections are the established TCP sockets and connected UDP sockets of `/proc/net/{tcp,tcp6,udp,udp6}` (SSH, QUIC, a VPN client's socket) and the logins in utmp (sshd and mosh-server write the peer there: mosh's UDP socket is not connected); each peer is routed (`RTM_GETROUTE`) to the interface its packets leave through, and a tunnel counts with its **underlay**: the route to each WireGuard peer's endpoint (with the device's fwmark; the helper reads the peers over the `wireguard` generic netlink family), to an ipip/gre/vxlan/geneve remote, the device a tunnel is bound to. So an SSH session over a VPN that rides on `wlan0` protects `wlan0`. The same underlays count for the uplink: a default route through `wg0` makes `wg0`'s underlay the uplink card, and default routes through nexthop objects (`RTA_NH_ID`) resolve to their devices. Such a card is refused unless the radio says `force_session_takeover = true` (CLI `--force-session`, a GUI switch). Even then the helper applies such a plan only with the keep-or-revert confirmation (§ 5.4): taking the card cuts the session, and if nobody keeps the change in time the card is handed back and the session can come back. The same holds for an allowed uplink takeover. Such a change cannot be kept within its first 5 s (a script or `up --yes` would keep it before anyone can tell whether the session survived; the CLI refuses `--yes` for it and asks instead); while it is pending, a second apply that still takes the card needs the confirmation too (the card no longer shows the session once it is taken). The autostart at boot is the exception: nobody is there to confirm, so it takes what the stored profile explicitly allows.
 
 ## 4. Addresses, DHCP and DNS
 
@@ -346,7 +348,7 @@ The **uplink card stays with the system**: a radio whose netdev carries the host
 
 - **Default: dnsmasq**, one instance per network. Its options:
   - `--conf-file=` our file;
-  - `bind-interfaces` with `interface=` and `listen-address=` the router address, so several instances and a system resolver on 127.0.0.53 coexist;
+  - `bind-interfaces` with `interface=`, `except-interface=lo` and `listen-address=` the router address, so several instances and a system resolver on 127.0.0.53 coexist (dnsmasq adds `lo` to every `--interface` list otherwise, and the second instance could not bind `127.0.0.1:53`);
   - `dhcp-range`;
   - `dhcp-option=option:router` / `dns-server`;
   - `enable-ra` with `ra-*` ranges; when the zone has no IPv6 way out, `ra-param=<if>,60,0` (router lifetime 0), so clients do not take this host as their IPv6 default router;
@@ -364,10 +366,11 @@ The **uplink card stays with the system**: a radio whose netdev carries the host
   - `ipv4only`, `noipv6rs`, `noipv4ll`: no routes or addresses from IPv6 router advertisements of that network;
   - `nooption classless_static_routes ms_classless_static_routes static_routes` and no request for options 121/249/33: a hostile DHCP server cannot push routes into the main table (TunnelVision, CVE-2024-3661: `0.0.0.0/1` + `128.0.0.0/1` would steer every connection of the host, VPN included, past the VPN);
   - `nogateway` and `metric 3000` unless the profile says `default_route = true`; the router from the lease is read with `dhcpcd -U -4 <if>` (`routers=`) and goes into the uplink's own policy table (§ 5.6) instead;
-  - `nohook resolv.conf`, `nohook wpa_supplicant`, `nohook hostname`, `nohook ntp.conf`, `nohook timesyncd.conf`, `nohook ypbind`: its hook scripts, which run as root, never write the host's files.
+  - `script ""`: no hook script at all (a distribution's hooks with other names, such as timezone or chrony hooks, would run as root with the upstream's data), and the `nohook` lines as a second line of defence.
+- **Every lease is checked** (the helper reads dhcpcd's with `dhcpcd -U -4`, networkd's from `/run/systemd/netif/leases/`, every 2 s). The lease's subnet becomes a route in the main table, so a hostile one could steer the host's traffic (LocalNet/TunnelCrack: mask `128.0.0.0` gives `0.0.0.0/1`, which a VPN's `suppress_prefixlength 0` does not cover). The uplink is taken down — its DHCP client stopped, its addresses (and so their routes) removed, the reason in `status` and the log — when the mask is wider than /16 (or /31, /32), the router is outside the subnet, or the subnet overlaps one of the host's other networks, one of ours, or a tunnel's endpoint. It stays down until the next apply. (For the seconds before the check the route exists; with dhcpcd there is no way to install the address without its prefix route.)
 
   CI checks this against a dnsmasq that pushes the TunnelVision routes (option 121), with dhcpcd inside the shipped systemd unit.
-- **Alternatives:** systemd-networkd (when running), or static.
+- **Alternatives:** systemd-networkd (when running), hardened the same way: `DHCP=ipv4`, `IPv6AcceptRA=no`, `LinkLocalAddressing=no`, `[DHCPv4] UseRoutes=no UseGateway=no UseDNS=no UseNTP=no UseDomains=no UseMTU=no UseHostname=no UseTimezone=no` (`UseGateway=yes` only with `default_route = true`); the router comes from its lease into the uplink's policy table. Or static.
 
 ### 4.1 Bridged networks: into an existing LAN
 
@@ -377,8 +380,10 @@ A network may be **bridged** (`bridge = "br0"` or a wired port such as `eth1`) i
 - **Into a wired port** without addresses (`eth1`): the helper makes a bridge of its own (`axwbr0`, …) with that port and our interfaces, and takes it apart on stop. A port that has addresses or carries a session is refused (moving it into a bridge would move its network); the user makes such a bridge themselves and names it.
 - **AP**: hostapd's `bridge=` per BSS. **Station (client bridge)**: a 4-address interface (`NL80211_ATTR_4ADDR`) and wpa_supplicant `-b`; the plan warns that the access point must accept 4-address frames (WDS), which most home routers do not.
 - A bridged network belongs to an **uplink zone** (the LAN it joins). Zone policies do not apply to its frames: they are switched, not routed. Our `inet` table leaves bridged ports out of its catch-all rules.
-- **Client isolation** of a bridged network: hostapd's `ap_isolate` inside the BSS, plus a `bridge axross_wifi` table (nft bridge family, forward hook) that drops frames between that network's ports and our other ports in the bridge.
-- **br_netfilter**: when the module is loaded, bridged IPv4/IPv6 also passes the IP hooks of every table. Ours leaves bridged ports alone, but another firewall's drop rules may then block the bridged clients: the plan warns.
+- **Bridged clients are full members of that LAN**, with what that allows. The `bridge axross_wifi` table (nft bridge family, forward and input hooks) keeps them from acting as its router or DHCP server: router advertisements, redirects and DHCP/DHCPv6 server answers (`udp sport 67, 547`) from our bridged ports are dropped. ARP/ND spoofing inside the LAN is not filtered (that is the LAN's switch's business).
+- **Client isolation** of a bridged network: hostapd's `ap_isolate` inside the BSS, plus a rule in that table that drops frames between that network's ports and our other ports in the bridge.
+- **br_netfilter**: when the module is loaded, bridged IPv4/IPv6 also passes the IP hooks of every table, with the bridge as both in- and out-interface. Ours leaves bridged ports alone, and the forwarding guards (§ 5.3) let frames bridged inside one of the host's bridges pass (`iifname B oifname B accept` for each bridge the host has when the profile is applied), so VMs on `br0` keep working; another firewall's drop rules may still block the bridged clients: the plan warns.
+- **The wired port** is taken from NetworkManager or networkd like a card (handed back after), its link state recorded and restored, and it leaves the bridge only if it is still in ours.
 - Everything is reverted like the rest (bridges and port membership are in the journal).
 
 ## 5. Routing and firewall: "what goes where"
@@ -417,15 +422,15 @@ Further options:
 
 One table `inet axross_wifi`, created and replaced atomically, with these chains:
 
-- `input` (hook input, priority filter, **policy accept**): from our interfaces, allow established/related, ICMP/ICMPv6 (neighbour discovery, echo), DHCP (udp 67, 547), DNS (udp/tcp 53) **to the network's own router address** (per interface, IPv4 and IPv6), and the zone's host access. Then **drop what came in on our interfaces**. Everything else is not ours and falls through unchanged.
-- `forward` (hook forward, priority filter, **policy accept**): established/related accept for our interfaces. For a network with client isolation, a drop of traffic that comes back out of the interface it came in on (no hairpin through the router). Networks of one zone reach each other. Then per policy edge `iifname @zone_<from> oifname @zone_<to> [private-destination exception] accept`. Then **drop anything that enters or leaves through one of our interfaces**. Again, foreign traffic (Docker, VMs, other routers) is untouched.
+- `input` (hook input, priority filter, **policy accept**): from our interfaces, allow established/related, the ICMP types a network needs (ICMPv6: neighbour solicitation and advertisement, router solicitation for dnsmasq's RAs, echo, the error messages; ICMP: echo and errors) and nothing else — no router advertisement (134), no redirect (ICMPv6 137, ICMP 5) —, DHCP (udp 67, 547), DNS (udp/tcp 53) **to the network's own router address** (per interface, IPv4 and IPv6), and the zone's host access. Then **drop what came in on our interfaces**. Everything else is not ours and falls through unchanged.
+- `forward` (hook forward, priority filter, **policy accept**): established/related accept for our interfaces. For a network with client isolation, a drop of traffic that comes back out of the interface it came in on (no hairpin through the router). Networks of one zone reach each other. Then per policy edge `iifname @zone_<from> oifname @zone_<to> [private-destination exception] accept`. The private-destination exception of internet-only edges is private space plus the named sets `uplink_nets4`/`uplink_nets6`: the uplinks' own networks, which the helper refills (one `flush set` + `add element` transaction) whenever their addresses change — so a Wi-Fi uplink's LAN counts as soon as its lease is in, also a public one, and after any renumbering. Then **drop anything that enters or leaves through one of our interfaces**. Again, foreign traffic (Docker, VMs, other routers) is untouched.
 - **Guard rules** (same chain, before the catch-all). Forwarding is switched on only where needed: IPv4 per interface (`net.ipv4.conf.<if>.forwarding`) for our interfaces and the uplinks in use. A system uplink whose forwarding was off would otherwise become a router for traffic that is not ours (a LAN neighbour routing through this host into a VPN or a container network). So for every system interface whose IPv4 forwarding the helper switched on: `iifname <it> oifname != <ours> meta nfproto ipv4 drop`. IPv6 has no working per-interface forwarding switch (`net.ipv6.conf.<if>.forwarding` only changes the host/router behaviour of that interface, `all.forwarding` is what forwards), so the helper sets `net.ipv6.conf.all.forwarding = 1` only when a zone forwards IPv6, and when it was off before adds `iifname != <ours> oifname != <ours> meta nfproto ipv6 drop`. Before switching IPv6 forwarding on it sets `accept_ra = 2` on the system interfaces that had 1, so they keep their router advertisements (a router ignores RAs otherwise and would lose its IPv6 default route); all of it is put back on stop.
 - `postrouting` (type nat, hook postrouting, priority srcnat): `iifname @zone_<from> oifname @zone_<uplink> masquerade` per `allow+nat` edge.
 - named sets of interface names per zone (`zone_<id>`), so policies read as zones.
 
 A second table, `bridge axross_wifi`, exists only for isolated bridged networks (§ 4.1).
 
-**Other firewalls.** A base chain of *another* table with policy drop on the same hook still drops our forwarded traffic: nftables evaluates every base chain, and a drop anywhere is final. We **detect** it (`nft -j list ruleset`, read-only): a forward base chain with policy drop, or one whose last rule is an unconditional drop or reject (firewalld's `filter_FORWARD` has policy accept and ends with `reject with icmpx admin-prohibited`). The plan says which table it is (firewalld, ufw, docker's …). We do not touch it.
+**Other firewalls.** A base chain of *another* table with policy drop on the same hook still drops our forwarded traffic: nftables evaluates every base chain, and a drop anywhere is final. We **detect** it (`nft -j list ruleset`, read-only): a forward base chain with policy drop, or one whose last rule is an unconditional drop or reject (firewalld's `filter_FORWARD` has policy accept and ends with `reject with icmpx admin-prohibited`). The plan says which table it is (firewalld, ufw, docker's …). We do not touch it. The same holds for the **input** hook: firewalld's `filter_INPUT` (new interfaces fall into its default zone) and ufw's input policy drop our clients' DHCP and DNS. A drop in another base chain is final whatever our priority, so we cannot allow it from our table; the plan names the chain and the exact command (`firewall-cmd --zone=trusted --change-interface=axw0a0`, `ufw allow in on axw0a0 to any port 67,53 proto udp …`).
 
 ### 5.4 Apply, remove, confirm or revert
 
@@ -592,13 +597,13 @@ The parser rejects unknown keys and is versioned (`format`). The GUI and the CLI
 - the helper stores them as `/var/lib/axross-wifi/autostart.toml` and `/var/lib/axross-wifi/autostart.secrets.toml` (0600, root, directory 0700);
 - it enables `axross-wifi-autostart.service`: `Type=oneshot`, `After=dbus.service network-pre.target NetworkManager.service systemd-networkd.service iwd.service`, which calls the helper's `StartAutostart` with `busctl`. That starts the helper (D-Bus activation), which brings the stored profile up and keeps running.
 
-There is no confirmation timer at boot; the profile was confirmed when it was enabled. **Without autostart nothing survives a reboot.**
+There is no confirmation timer at boot; the profile was confirmed when it was enabled. It takes cards that carry the uplink or a session only when the stored profile explicitly allows it (`allow_uplink_takeover`, `force_session_takeover`): nobody is there to confirm. **Without autostart nothing survives a reboot.**
 
 ## 8. Security and privacy
 
 ### 8.1 Secrets
 
-- **On the user's side** (decided, [QUESTIONS.md](QUESTIONS.md) Q1): in the **desktop's keyring** through the Secret Service API (`org.freedesktop.secrets` on the session bus: GNOME Keyring, KWallet, KeePassXC), spoken directly with zbus, no extra crate. Each secret is one item of the default collection with the attributes `application = axross-wifi`, `name = NAME`; a locked keyring is unlocked through its own prompt. The session uses the "plain" algorithm: the value crosses the user's own session bus, which only the user and root can read. Without a keyring (a server, a headless session) the fallback is `secrets.toml` (0600). `AXW_SECRETS=keyring` or `=file` chooses explicitly; reads merge both (a keyring entry wins). Secrets are read only when an apply needs them.
+- **On the user's side** (decided, [QUESTIONS.md](QUESTIONS.md) Q1): in the **desktop's keyring** through the Secret Service API (`org.freedesktop.secrets` on the session bus: GNOME Keyring, KWallet, KeePassXC), spoken directly with zbus, no extra crate. Each secret is one item of the default collection with the attributes `application = axross-wifi`, `name = NAME`; a locked keyring is unlocked through its own prompt. The session uses the "plain" algorithm: the value crosses the user's own session bus, which only the user and root can read. Without a keyring (a server, a headless session) the fallback is `secrets.toml` (0600, owned by the user, changed under a lock). `AXW_SECRETS=keyring` or `=file` chooses explicitly; reads merge both (a keyring entry wins). The keyring is opened only when a secret is first needed (never by `--demo`). The GUI and `profile check` read the secrets to check their rules (length, characters); they stay in the user's process. The CLI, the GUI and the helper switch off core dumps (`PR_SET_DUMPABLE` 0): a crash leaves no secret in systemd-coredump's store.
 - **In transit:** on the local system bus, as one argument of `Apply` (D-Bus messages to the helper are not readable by other unprivileged users; bus monitoring needs root).
 - **On the helper's side:**
   - in memory;
@@ -636,7 +641,7 @@ The log ring and stderr carry:
   - the strongest signal;
   - the busy share.
 - With `--show-networks` (CLI) or the GUI's switch it also lists SSID, signal and channel of the networks seen, on screen only and never stored. The result goes only to the user who asked (`ScanResult`, once); it is not in `Status` or the log.
-- A scan uses an interface of the radio that is up, or makes a temporary `axwscan*` interface, but only on a radio the running profile owns: never on a card of the system or another program.
+- A scan uses an interface of the radio that is up, or makes a temporary `axwscan*` interface, but only on a radio the running profile owns: never on a card of the system or another program. A radio that runs an access point, mesh or IBSS of the profile is not scanned at all (a scan takes it off its channel for seconds, and any user in an active session may ask for one).
 - **No monitor interface is created and no frames are captured.** Channel planning does not need it. "Monitor" in this tool means the survey.
 
 ### 8.5 No telemetry
@@ -680,6 +685,8 @@ No network access of our own, no update check (updates come with the distributio
    - after every scenario: no interface, table, route, rule (31000-31099), runtime file, program or changed sysctl of ours left;
    - through D-Bus and polkit as the runner user with the installed files (`scripts/ci/hwsim-dbus.sh`): polkit refuses before the CI rule, then `up --yes`, `status`, `log`, `fw show`, `scan`, `down`; revert on request; a Wi-Fi uplink with dhcpcd **inside the shipped systemd unit**; a card taken from NetworkManager (NM installed in the job, limited to `wlan*`) and handed back; secrets in a keyring (gnome-keyring in a `dbus-run-session`).
 
+   Since review 2 also: a client's and an upstream's router advertisement leave the host without route or address, and our interfaces have `accept_ra = 0`; a lease with a too wide mask takes the uplink down; a station through systemd-networkd; ufw's input policy is named in the plan; two networks with dnsmasq run at once.
+
    Not in CI yet: SAE mesh and RSN IBSS through wpa_supplicant (the generated configs are unit-tested; the runner's wpa_supplicant build decides), DFS (hwsim's world domain has no radar channels to clear), the networkd DHCP server, the iwd drop-in (unit-tested; the runner has no iwd), multi-radio wiphys (hwsim has none; parser and rule unit-tested).
 
 ## 10. Phases
@@ -695,7 +702,7 @@ No network access of our own, no update check (updates come with the distributio
 | 6 | client library and full CLI; autostart | done |
 | 7 | GUI: canvas builder, lists, firewall matrix, log, survey | done |
 | 8 | hwsim CI scenarios, docs | done (CI not run yet: the push waits) |
-| 9 | three independent reviews and their fixes | review 1 fixed; reviews 2 and 3 next |
+| 9 | three independent reviews and their fixes | reviews 1 and 2 fixed; review 3 next |
 | 10 | real sticks; release (crates.io, signed binaries); screenshots rendered in CI (done) | after the reviews |
 
 ## 11. Supply chain
