@@ -22,6 +22,9 @@ mkdir -p "$W"
 FAILED=0
 
 log() { echo "== $*"; }
+# whether a process lives (its pid is sudo's, which runs as root: kill -0
+# from the runner's user would fail with EPERM, so look in /proc)
+alive() { [ -n "${1:-}" ] && [ -e "/proc/$1" ]; }
 current() { cat "$W/current" 2>/dev/null || true; }
 
 dump() {
@@ -51,7 +54,7 @@ start_helper() {
   for _ in $(seq 1 240); do
     if [ -s "$W/$1.out" ]; then break; fi
     # (the helper ends without a line when it cannot even plan)
-    if ! kill -0 "$(cat "$W/$1.pid")" 2>/dev/null; then break; fi
+    if ! alive "$(cat "$W/$1.pid")"; then break; fi
     sleep 0.5
   done
   local out
@@ -82,10 +85,10 @@ stop_helper() {
   local pid
   pid="$(cat "$W/$1.pid")"
   for _ in $(seq 1 120); do
-    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    if ! alive "$pid"; then break; fi
     sleep 0.5
   done
-  if kill -0 "$pid" 2>/dev/null; then echo "the helper did not stop"; dump; return 1; fi
+  if alive "$pid"; then echo "the helper did not stop"; dump; return 1; fi
   rm -f "$W/$1.pid"
   leftovers || { dump; return 1; }
   sysctl_snapshot > "$W/$1.sysctl-after"
@@ -181,24 +184,84 @@ channel = ${3:-1}
 PROFILE
 }
 
-# a TCP listener in a namespace that writes down who connected (or nothing)
+# a TCP listener in a namespace that writes down who connected (or
+# nothing). Not to be called inside $(...): the background listener would
+# hold the substitution open. Sets LP (its pid) and returns once it listens.
+LP=""
 listen() {
   local ns="$1" addr="$2" port="$3" file="$4"
-  rm -f "$file"
+  rm -f "$file" "$file.ready"
   sudo ip netns exec "$ns" python3 -I -c '
 import socket, sys
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind((sys.argv[1], int(sys.argv[2]))); s.listen(1); s.settimeout(20)
+open(sys.argv[3] + ".ready", "w").close()
 try:
     c, a = s.accept(); open(sys.argv[3], "w").write(a[0])
 except socket.timeout:
     pass
-' "$addr" "$port" "$file" &
-  echo $!
+' "$addr" "$port" "$file" > /dev/null 2>&1 &
+  LP=$!
+  for _ in $(seq 1 40); do
+    [ -e "$file.ready" ] && return 0
+    alive "$LP" || break
+    sleep 0.25
+  done
+  echo "the listener on $addr:$port did not start" >&2
+  return 1
+}
+
+# connect NS ADDR PORT [SECONDS]: prints ok, refused or timeout
+probe() {
+  sudo ip netns exec "$1" python3 -I -c '
+import socket, sys
+try:
+    socket.create_connection((sys.argv[1], int(sys.argv[2])), float(sys.argv[3])).close(); print("ok")
+except ConnectionRefusedError:
+    print("refused")
+except (socket.timeout, TimeoutError):
+    print("timeout")
+except OSError as e:
+    print("error", e)
+' "$2" "$3" "${4:-10}"
 }
 
 connect() {
-  sudo ip netns exec "$1" python3 -I -c 'import socket, sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), float(sys.argv[3])).close()' "$2" "$3" "${4:-10}"
+  [ "$(probe "$@")" = ok ]
+}
+
+# our interfaces take no router advertisements, no redirects (review 2, N1)
+ra_off() {
+  local i bad=0
+  for i in $(ip -br link | awk '/^axw/ {print $1}' | cut -d@ -f1); do
+    [ -e "/proc/sys/net/ipv6/conf/$i/accept_ra" ] || continue
+    [ "$(cat "/proc/sys/net/ipv6/conf/$i/accept_ra")" = 0 ] || { echo "$i takes router advertisements"; bad=1; }
+    [ "$(cat "/proc/sys/net/ipv6/conf/$i/accept_redirects")" = 0 ] || { echo "$i takes redirects"; bad=1; }
+  done
+  return $bad
+}
+
+# send NS IFACE: a router advertisement for 2001:db8:bad::/64 (lifetime
+# 1800 s) to all nodes from NS's interface
+send_ra() {
+  sudo ip netns exec "$1" python3 -I -c '
+import socket, struct, sys
+idx = socket.if_nametoindex(sys.argv[1])
+s = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6)
+s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
+s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_UNICAST_HOPS, 255)
+ra = struct.pack("!BBHBBHII", 134, 0, 0, 64, 0, 1800, 0, 0)
+pio = struct.pack("!BBBBIII", 3, 4, 64, 0xC0, 86400, 14400, 0) + socket.inet_pton(socket.AF_INET6, "2001:db8:bad::")
+for _ in range(3):
+    s.sendto(ra + pio, ("ff02::1", 0, 0, idx))
+' "$2"
+}
+
+# nothing from a rogue RA on the host: no default route, no address
+no_rogue_ra() {
+  local r
+  r="$(ip -6 route show default; ip -6 addr show | grep -i '2001:db8:bad' || true)"
+  if grep -q 'axw\|2001:db8:bad' <<<"$r"; then echo "a rogue router advertisement was taken:"; echo "$r"; return 1; fi
 }
 
 run() {
@@ -224,7 +287,7 @@ run() {
     done
     for f in "$W"/*.pid; do
       [ -e "$f" ] || continue
-      for _ in $(seq 1 60); do kill -0 "$(cat "$f")" 2>/dev/null || break; sleep 0.5; done
+      for _ in $(seq 1 60); do alive "$(cat "$f")" || break; sleep 0.5; done
       rm -f "$f"
     done
     for ns in $(ip netns list | awk '{print $1}'); do end_client "$ns"; done
@@ -259,6 +322,11 @@ PROFILE
   echo "client address: $ip"
   case "$ip" in 10.42.*) ;; *) echo "no lease from dnsmasq"; return 1 ;; esac
   sudo ip netns exec cli1 ping -c 2 -W 3 "${ip%.*}.1"
+  # a client that plays router (review 2, N1): the host takes nothing
+  ra_off
+  send_ra cli1 "$ifc"
+  sleep 3
+  no_rogue_ra
   end_client cli1
   stop_helper open
 }
@@ -568,18 +636,21 @@ PROFILE
   i="$(client g1 phy1 "$c")"
   ip="$(dhcp g1 "$i")"
   # the internet: reached, masqueraded
-  lp="$(listen inet 203.0.113.1 8080 "$W/peer")"
-  sleep 1
+  listen inet 203.0.113.1 8080 "$W/peer"
+  lp=$LP
   connect g1 203.0.113.1 8080 10
-  wait "$lp"
+  wait "$lp" || true
   echo "the internet saw: $(cat "$W/peer")"
   [ "$(cat "$W/peer")" = "198.51.100.1" ] || { echo "not masqueraded"; return 1; }
   # the uplink's own LAN and private space: never reached (the listener
   # must see nothing, the connection must time out)
+  local res
   for target in 198.51.100.2:8081 10.99.0.1:8082; do
-    lp="$(listen inet "${target%:*}" "${target#*:}" "$W/peer-private")"
-    sleep 1
-    if connect g1 "${target%:*}" "${target#*:}" 4 2>/dev/null; then echo "a guest reached $target"; return 1; fi
+    listen inet "${target%:*}" "${target#*:}" "$W/peer-private"
+    lp=$LP
+    # dropped by our firewall: a timeout (refused would mean it got there)
+    res="$(probe g1 "${target%:*}" "${target#*:}" 4)"
+    [ "$res" = timeout ] || { echo "a guest got to $target: $res"; return 1; }
     sudo kill "$lp" 2>/dev/null || true
     wait "$lp" 2>/dev/null || true
     [ ! -s "$W/peer-private" ] || { echo "$target saw a connection"; return 1; }
@@ -617,9 +688,14 @@ PROFILE
   sudo nft list tables | grep -q axross_wifi
   ip -br link | grep -q '^axw0a0'
   pgrep -f /run/axross-wifi/hostapd-r1 >/dev/null
-  sleep 13
-  # not confirmed: the whole change is gone, not only the firewall
-  leftovers || { echo "the unconfirmed change was not reverted completely"; return 1; }
+  ra_off
+  # not confirmed within 10 s: the whole change goes, not only the firewall
+  local gone=0
+  for _ in $(seq 1 60); do
+    if leftovers > /dev/null; then gone=1; break; fi
+    sleep 0.5
+  done
+  [ "$gone" = 1 ] || { leftovers; echo "the unconfirmed change was not reverted completely"; return 1; }
   grep -q 'not confirmed in time' "$W/revert.log"
   stop_helper revert
 }
@@ -676,8 +752,129 @@ PROFILE
   r="$(ip route show table main)"
   if grep -qE '^(0\.0\.0\.0/1|128\.0\.0\.0/1)' <<<"$r"; then echo "the upstream's routes were installed:"; echo "$r"; return 1; fi
   if grep -E '^default' <<<"$r" | grep -q axw0s0; then echo "the uplink took the default route"; return 1; fi
+  # nor its router advertisements (review 2, N1)
+  ra_off
+  send_ra up "$ifc"
+  sleep 3
+  no_rogue_ra
   stop_helper station
   end_client up
+}
+
+# an upstream AP in namespace "up" on phy1 (WPA2 "upstream-pass-1"):
+# upstream_ap IFACE-ADDRESS DNSMASQ-ARGS...; prints its interface
+upstream_ap() {
+  local addr="$1" ifc
+  shift
+  sudo ip netns add up
+  sudo iw phy phy1 set netns name up
+  ifc="$(sudo ip netns exec up iw dev | awk '/Interface/ {print $2; exit}')"
+  printf 'interface=%s\ndriver=nl80211\nssid=axw-upstream\nhw_mode=g\nchannel=1\nwpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase=upstream-pass-1\n' "$ifc" > "$W/up-hostapd.conf"
+  sudo ip netns exec up hostapd -B -P "$W/up-hostapd.pid" "$W/up-hostapd.conf" > "$W/up-hostapd.log"
+  sudo ip netns exec up ip addr add "$addr" dev "$ifc"
+  sudo ip netns exec up dnsmasq --interface="$ifc" --bind-interfaces --port=0 \
+    --pid-file="$W/up-dnsmasq.pid" --dhcp-leasefile="$W/up.leases" "$@"
+  echo "$ifc"
+}
+
+station_profile() {
+  { profile_head "$1"; cat <<PROFILE
+
+[[network]]
+id = "uplink"
+role = "station"
+radio = "r1"
+ssid = "axw-upstream"
+security = { mode = "wpa2", secret = "up-pw" }
+zone = "wan"
+client = "${2:-dhcpcd}"
+
+[[zone]]
+id = "wan"
+kind = "uplink"
+PROFILE
+  } > "$W/$1.toml"
+  printf 'up-pw = "upstream-pass-1"\n' > "$W/$1.secrets.toml"
+}
+
+# a hostile lease (review 2, N3b: LocalNet): a mask wider than /16 takes
+# the uplink down (the unit test covers 128.0.0.0; here 255.254.0.0, which
+# cannot steer the runner's own traffic)
+hostile_netmask() {
+  upstream_ap 192.168.77.1/15 --dhcp-range=192.168.77.50,192.168.77.60,255.254.0.0,12h > /dev/null
+  station_profile hostile
+  start_helper hostile "$W/hostile.toml" "$W/hostile.secrets.toml"
+  local down=0
+  for _ in $(seq 1 60); do
+    if sudo grep -q 'uplink axw0s0 taken down' "$W/hostile.log"; then down=1; break; fi
+    sleep 0.5
+  done
+  [ "$down" = 1 ] || { echo "the hostile lease was not refused"; dump; return 1; }
+  sleep 1
+  if ip -4 addr show dev axw0s0 | grep -q 192.168.7; then echo "the hostile address stayed"; return 1; fi
+  if ip route show table main | grep -q 'axw0s0'; then echo "a route via the hostile uplink stayed"; ip route; return 1; fi
+  stop_helper hostile
+  end_client up
+}
+
+# a Wi-Fi uplink through systemd-networkd (review 2, N3a): an address, no
+# routes from options 121/249, no default route in main
+station_networkd() {
+  if ! systemctl is-active -q systemd-networkd; then
+    echo "systemd-networkd does not run here: scenario skipped"
+    return 0
+  fi
+  local ifc
+  ifc="$(upstream_ap 192.168.77.1/24 --dhcp-range=192.168.77.50,192.168.77.60,12h \
+    --dhcp-option=121,0.0.0.0/1,192.168.77.1,128.0.0.0/1,192.168.77.1)"
+  station_profile snd networkd
+  start_helper snd "$W/snd.toml" "$W/snd.secrets.toml"
+  for _ in $(seq 1 60); do
+    ip -4 -br addr show axw0s0 2>/dev/null | grep -q 192.168.77. && break
+    sleep 0.5
+  done
+  ip -4 -br addr show axw0s0 | grep 192.168.77.
+  local r
+  r="$(ip route show table main)"
+  if grep -qE '^(0\.0\.0\.0/1|128\.0\.0\.0/1)' <<<"$r"; then echo "networkd installed the upstream's routes:"; echo "$r"; return 1; fi
+  if grep -E '^default' <<<"$r" | grep -q axw0s0; then echo "networkd made the uplink the default route"; return 1; fi
+  ra_off
+  send_ra up "$ifc"
+  sleep 3
+  no_rogue_ra
+  stop_helper snd
+  end_client up
+}
+
+# ufw's input policy drops our clients' DHCP and DNS (review 2, N8): the
+# plan says so, with the command
+ufw_input() {
+  if ! command -v ufw > /dev/null; then
+    echo "no ufw here: scenario skipped"
+    return 0
+  fi
+  sudo ufw --force enable > /dev/null
+  { profile_head ufw; cat <<'PROFILE'
+
+[[network]]
+id = "open"
+role = "ap"
+radio = "r1"
+ssid = "axw-ufw"
+zone = "lan"
+
+[[zone]]
+id = "lan"
+PROFILE
+  } > "$W/ufw.toml"
+  : > "$W/ufw.secrets.toml"
+  local rc=0
+  start_helper ufw "$W/ufw.toml" "$W/ufw.secrets.toml" || rc=1
+  sudo grep -q 'ufw allow in on axw0a0' "$W/ufw.log" || { echo "no warning about ufw's input policy"; rc=1; }
+  stop_helper ufw || rc=1
+  sudo ufw --force disable > /dev/null
+  sudo iptables -P FORWARD ACCEPT || true
+  return $rc
 }
 
 ipv6_between_zones() {
@@ -785,7 +982,7 @@ PROFILE
   end_client lan
 }
 
-for s in "${@:-open_ap multi_ssid_isolation sae_and_transition owe enterprise mesh ibss nat_and_internet_only revert_without_confirm station_uplink ipv6_between_zones bridge_into_lan}"; do
+for s in "${@:-open_ap multi_ssid_isolation sae_and_transition owe enterprise mesh ibss nat_and_internet_only revert_without_confirm station_uplink hostile_netmask station_networkd ipv6_between_zones bridge_into_lan ufw_input}"; do
   for x in $s; do run "$x" "$x"; done
 done
 

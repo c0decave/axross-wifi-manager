@@ -5,9 +5,10 @@
 #
 # 1. the module of the running kernel, when it is there (linux-modules);
 # 2. else from linux-modules-extra-$(uname -r) (Ubuntu's signed archive);
-# 3. else built from the kernel source of the running version's upstream tag
-#    (git.kernel.org; some runner kernels ship without it: actions/
-#    runner-images#15026). The SHA-256 of what was fetched is logged.
+# 3. else built from the hwsim source of the running kernel's mainline
+#    tag (some runner kernels ship without it: actions/runner-images#15026),
+#    checked against the SHA-256 pinned below; a kernel version without a
+#    pin fails (add its pin after reading the diff).
 # Fails loudly when none works: the hwsim job never passes without radios.
 set -eu
 RADIOS="${1:-3}"
@@ -24,11 +25,23 @@ else
   sudo apt-get install -y -qq "linux-headers-$KREL" make
   VER="$(echo "$KREL" | cut -d. -f1,2)"
   WORK="$(mktemp -d)"
-  BASE="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/drivers/net/wireless/virtual"
+  # drivers/net/wireless/virtual/mac80211_hwsim.{c,h} at torvalds/linux vVER
+  case "$VER" in
+    6.8) SUMS="2ecb8b3e654540d8c19ce0b7a083a619ff87048ce5799b8a032bc4dac6cfc8cf  mac80211_hwsim.c
+6c6d6b21e62670f575d46b572aae324fc186d2d7808e6c6cd313a97a7a170851  mac80211_hwsim.h" ;;
+    6.11) SUMS="4349336896c981248b141f345f177862bb483a49c8ce69ec443e504cc9d48ed1  mac80211_hwsim.c
+5572eed505c508ed7814291f248415808598550671e962805452720a28870b71  mac80211_hwsim.h" ;;
+    6.14) SUMS="db60b70d76c3eccff4d73e3293b427407d2cbd290070d0abe794e80bc880e7d5  mac80211_hwsim.c
+5572eed505c508ed7814291f248415808598550671e962805452720a28870b71  mac80211_hwsim.h" ;;
+    6.17) SUMS="9b615232287116e8e6ed77c2186b463092ad484680d077b5bba701afff27d61c  mac80211_hwsim.c
+7af744b9478d561b874aa3b60382656efafb629c9e297c9c7aefa7ee5f733da7  mac80211_hwsim.h" ;;
+    *) echo "no pinned hwsim source for kernel $VER: add its SHA-256 here"; exit 1 ;;
+  esac
+  BASE="https://raw.githubusercontent.com/torvalds/linux/v$VER/drivers/net/wireless/virtual"
   for f in mac80211_hwsim.c mac80211_hwsim.h; do
-    curl -fsSL --retry 3 -o "$WORK/$f" "$BASE/$f?h=v$VER"
-    sha256sum "$WORK/$f"
+    curl -fsSL --retry 3 -o "$WORK/$f" "$BASE/$f"
   done
+  (cd "$WORK" && printf '%s\n' "$SUMS" | sha256sum -c -)
   echo 'obj-m := mac80211_hwsim.o' > "$WORK/Kbuild"
   make -C "/lib/modules/$KREL/build" M="$WORK" modules
   sudo modprobe mac80211
