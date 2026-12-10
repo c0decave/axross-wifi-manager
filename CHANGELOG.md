@@ -44,6 +44,7 @@ axross-wifi-manager brings up and manages several Wi-Fi networks at once on Linu
 - **Sessions over tunnels:** a card that carries an SSH or mosh session, also one through a VPN that rides on it, is protected; a change that takes it cannot be kept at once.
 - **The CLI** with every action of the GUI.
 - **The GUI** (Hallmark Console look): a canvas built with wires between ports, a networks editor, a firewall matrix, radios with the survey, the log, and a keep-or-revert dialog with "Revert now". `--demo` mode. Helper calls never block the window (time limits on every call). README screenshots rendered without a GPU in CI.
+- **The window gives the terminal back:** `axross-wifi-manager` started from a terminal goes to the background (a session of its own, its output in `~/.local/state/axross-wifi-manager/detached.log`) and the prompt comes back at once; a start that fails at once still says why there. `--foreground` (`-F`) or `--debug` keeps it in the terminal; it also stays without a terminal, under systemd and without a display. The CLI and the helper never go to the background.
 - **Tests:**
   - unit tests;
   - a mac80211_hwsim fixture built after the driver's source;

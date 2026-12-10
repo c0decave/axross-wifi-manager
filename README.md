@@ -24,7 +24,7 @@ sudo dist/install.sh target/release          # helper, D-Bus, polkit and systemd
 
 axross-wifi caps                             # what every radio supports
 axross-wifi-manager --demo                   # the GUI on simulated radios
-axross-wifi-manager                          # the GUI on yours
+axross-wifi-manager                          # the GUI on yours (from a terminal it goes to the background; -F keeps it)
 
 axross-wifi profile new lab
 axross-wifi radio add lab r1 --phy phy1 --channel 6 --country DE

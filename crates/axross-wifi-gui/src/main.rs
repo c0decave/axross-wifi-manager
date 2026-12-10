@@ -6,6 +6,7 @@
 //! axross-wifi-manager                 the radios of this machine
 //! axross-wifi-manager --demo          three simulated radios and an example profile
 //! axross-wifi-manager --replay FILE   radios from a recording (axross-wifi caps --record)
+//! axross-wifi-manager --foreground    stay in the terminal (src/detach.rs)
 //! ```
 #![deny(unsafe_code)]
 
@@ -16,6 +17,11 @@ mod caps_view;
 mod shot;
 mod theme;
 mod worker;
+
+/// From a terminal, the window goes to the background (`--foreground`
+/// keeps it there). Its unsafe: setsid and the ready pipe, reviewed there.
+#[allow(unsafe_code)]
+mod detach;
 
 use axross_wifi_client::store::Store;
 use eframe::egui;
@@ -32,6 +38,9 @@ fn no_core_dumps() {
 
 fn main() -> eframe::Result<()> {
     no_core_dumps();
+    // (first, while this is the only thread: the mark of a detached start
+    // out of the environment)
+    let marker = detach::take_marker();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut source = worker::Source::Kernel;
     let mut demo = false;
@@ -42,6 +51,7 @@ fn main() -> eframe::Result<()> {
                 demo = true;
                 source = worker::Source::Demo;
             }
+            "--foreground" | "-F" => {}
             "--replay" => {
                 i += 1;
                 let Some(path) = args.get(i) else {
@@ -61,7 +71,12 @@ fn main() -> eframe::Result<()> {
                 return Ok(());
             }
             "--help" | "-h" => {
-                println!("axross-wifi-manager [--demo | --replay FILE]");
+                println!(
+                    "axross-wifi-manager [--demo | --replay FILE] [--foreground]\n\n\
+                     Started from a terminal, the window goes to the background and the prompt comes\n\
+                     back (its output: ~/.local/state/axross-wifi-manager/detached.log).\n\
+                     -F, --foreground   stay in the terminal"
+                );
                 return Ok(());
             }
             o => {
@@ -71,6 +86,17 @@ fn main() -> eframe::Result<()> {
         }
         i += 1;
     }
+    // from a terminal: to the background (the arguments checked above, so
+    // a wrong one is said here)
+    if detach::decide(&args, &detach::facts(&marker)) {
+        let passed: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        match detach::spawn(&passed) {
+            detach::Start::Exit(code) => std::process::exit(code),
+            detach::Start::Run => {}
+        }
+    }
+    #[cfg(debug_assertions)]
+    fake_window(&marker);
     // (the demo touches no files and asks no keyring)
     let store = match if demo { Ok(Store::at(&std::env::temp_dir().join("axross-wifi-demo"))) } else { Store::user() } {
         Ok(s) => s,
@@ -95,7 +121,25 @@ fn main() -> eframe::Result<()> {
             if demo {
                 a.load_demo();
             }
+            // (the window is up: a parent waiting in the terminal may go)
+            detach::signal_ready(&marker);
             Ok(Box::new(a))
         }),
     )
+}
+
+/// The tests' stand-in for the window (tests/detach.rs; debug builds only):
+/// `AXROSS_WIFI_FAKE_WINDOW=N` says it is up, writes its pid to
+/// `AXROSS_WIFI_FAKE_PIDFILE` and ends after N seconds - no display needed.
+#[cfg(debug_assertions)]
+fn fake_window(marker: &detach::Marker) {
+    let Some(secs) = std::env::var("AXROSS_WIFI_FAKE_WINDOW").ok().and_then(|v| v.parse::<u64>().ok()) else {
+        return;
+    };
+    if let Some(path) = std::env::var_os("AXROSS_WIFI_FAKE_PIDFILE") {
+        let _ = std::fs::write(path, std::process::id().to_string());
+    }
+    detach::signal_ready(marker);
+    std::thread::sleep(std::time::Duration::from_secs(secs));
+    std::process::exit(0);
 }

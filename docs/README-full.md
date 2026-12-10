@@ -342,7 +342,10 @@ Without autostart, nothing survives a reboot.
 axross-wifi-manager                # this machine's radios
 axross-wifi-manager --demo         # three simulated radios and an example profile; no files touched
 axross-wifi-manager --replay F     # radios from a recording
+axross-wifi-manager --foreground   # stay in the terminal (also -F)
 ```
+
+Started from a terminal, the window goes to the background and the prompt comes back at once: the program starts itself again in a session of its own (no hang-up when the terminal closes), its output appended to `~/.local/state/axross-wifi-manager/detached.log` (0600). The terminal waits up to two seconds for the window: a start that fails at once (no display it can open, say) prints its error there and exits 1. It stays in the terminal with `--foreground` (`-F`) or `--debug`, when neither stdout nor stderr is a terminal (a desktop entry, a script reading its output), under systemd, and without `DISPLAY` or `WAYLAND_DISPLAY`. Only the window does this: `axross-wifi` and the helper never go to the background.
 
 The look is the Hallmark "Console" theme of the axross apps: graphite (dark) or paper (light). Amber marks your networks and actions; blue marks what the hardware and kernel report.
 
