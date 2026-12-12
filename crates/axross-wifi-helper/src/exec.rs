@@ -1278,6 +1278,10 @@ impl<S: System> Executor<S> {
                 let _ = self.sys.stop(*pid, STOP_GRACE);
                 self.note(format!("stopped the leftover {unit} (pid {pid})"));
             }
+            // its folder (config, control socket) too: stop_all knows only
+            // the units of this run (the real remove_dir takes nothing but
+            // a folder right below the run directory)
+            let _ = self.sys.remove_dir(&Self::unit_dir(unit));
         }
         // a name from the journal is used only if it is a name
         j.ifaces.retain(|n| is_own_ifname(n));
@@ -1647,6 +1651,11 @@ mod tests {
         assert!(f.has("flush_ours"));
         assert!(f.has("nft apply 2"), "the table removed: {:#?}", f.ops);
         assert!(!f.files.contains_key(JOURNAL));
+        // the crashed run's unit folders (CI hwsim sigkill_cleanup)
+        assert!(!journal.children.is_empty());
+        for (unit, ..) in &journal.children {
+            assert!(f.has(&format!("rmdir {RUN_DIR}/{unit}")), "{unit}'s folder: {:#?}", f.ops);
+        }
     }
 
     #[test]
