@@ -733,7 +733,9 @@ fn dnsmasq(
         files: vec![f.finish("dnsmasq.conf", cx.diags, &subject)],
         args: vec![
             Arg::Lit("--keep-in-foreground".into()),
-            Arg::Lit("--conf-file".into()),
+            // (`-C FILE`, not `--conf-file FILE`: the long option's argument
+            // is optional, so dnsmasq takes a separate one as junk and exits)
+            Arg::Lit("-C".into()),
             Arg::File("dnsmasq.conf".into()),
         ],
         ready: Ready::Running,
@@ -924,6 +926,16 @@ mod tests {
         assert!(d.contains("dhcp-range=10.42.1.100,10.42.1.199,255.255.255.0,12h\n"));
         assert!(d.contains("enable-ra\n"));
         assert!(d.contains("dhcp-range=::,constructor:axw0a0,ra-only,64,12h\n"));
+        // (`--conf-file FILE` made dnsmasq exit: "junk found in command line")
+        let u = pl.units.iter().find(|u| u.id == "dnsmasq-axw0a0").unwrap();
+        assert_eq!(
+            u.args,
+            [
+                crate::plan::Arg::Lit("--keep-in-foreground".into()),
+                crate::plan::Arg::Lit("-C".into()),
+                crate::plan::Arg::File("dnsmasq.conf".into())
+            ]
+        );
         let c = file(&pl, "dhcpcd-uplink", "dhcpcd.conf");
         assert!(c.contains("metric 3000\n") && c.contains("nohook resolv.conf\n"));
         let u = pl.units.iter().find(|u| u.kind == UnitKind::WpaSupplicant).unwrap();

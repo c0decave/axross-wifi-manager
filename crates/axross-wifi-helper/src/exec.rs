@@ -599,7 +599,13 @@ impl<S: System> Executor<S> {
         for k in want_sysctl.keys() {
             // the old value is in the journal before anything changes
             if !self.journal.sysctls.contains_key(k) {
-                let old_v = self.sys.sysctl_get(k)?;
+                let old_v = match self.sys.sysctl_get(k) {
+                    Ok(v) => v,
+                    // (an interface of ours that step 7 has yet to make: its
+                    // sysctls appear with it; off is where it starts from)
+                    Err(_) if sysctl_ifname(k).is_some_and(is_own_ifname) => "0".into(),
+                    Err(e) => return Err(e),
+                };
                 self.journal.sysctls.insert(k.clone(), old_v);
             }
         }
@@ -1381,6 +1387,15 @@ impl<S: System> Executor<S> {
 /// The log lines of programs and the helper, redacted.
 pub fn tail(log: &Arc<Mutex<Log>>, since: u64) -> (u64, Vec<String>) {
     log.lock().map(|l| l.since(since)).unwrap_or((since, Vec::new()))
+}
+
+/// The interface of a per-interface sysctl (`net/ipv4/conf/IF/...`).
+fn sysctl_ifname(key: &str) -> Option<&str> {
+    let mut p = key.split('/');
+    match (p.next(), p.next(), p.next(), p.next()) {
+        (Some("net"), Some("ipv4" | "ipv6"), Some("conf"), Some(i)) => Some(i),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

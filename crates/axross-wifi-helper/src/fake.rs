@@ -21,6 +21,8 @@ pub struct FakeSystem {
     pub files: BTreeMap<String, (String, u32)>,
     pub sysctls: BTreeMap<String, String>,
     pub procs: BTreeMap<Pid, Option<i32>>,
+    /// The further BSS interfaces each hostapd made (gone when it ends).
+    pub bss_of: BTreeMap<Pid, Vec<String>>,
     pub next_pid: Pid,
     pub now: u64,
     /// Fail the first call whose op text contains this.
@@ -76,6 +78,7 @@ impl System for FakeSystem {
     fn del_interface(&mut self, name: &str) -> Result<(), String> {
         self.op(format!("del_interface {name}"))?;
         self.links.remove(name);
+        self.sysctls.retain(|k, _| k.split('/').nth(3) != Some(name));
         Ok(())
     }
     fn new_bridge(&mut self, name: &str) -> Result<(), String> {
@@ -88,6 +91,7 @@ impl System for FakeSystem {
         self.op(format!("del_bridge {name}"))?;
         self.bridges.remove(name);
         self.links.remove(name);
+        self.sysctls.retain(|k, _| k.split('/').nth(3) != Some(name));
         Ok(())
     }
     fn set_master(&mut self, name: &str, bridge: Option<&str>) -> Result<(), String> {
@@ -210,6 +214,13 @@ impl System for FakeSystem {
         if !crate::real::sysctl_allowed(key, "0") {
             return Err(format!("refusing to read {key}"));
         }
+        // (as in /proc: an interface's sysctls exist while it does)
+        if let Some(i) = key.split('/').nth(3)
+            && axross_wifi_core::net::is_own_ifname(i)
+            && !self.links.contains_key(i)
+        {
+            return Err(format!("{key}: No such file or directory (os error 2)"));
+        }
         if let Some(v) = self.sysctls.get(key) {
             return Ok(v.clone());
         }
@@ -278,12 +289,29 @@ impl System for FakeSystem {
         self.op(format!("spawn {} {dir}", unit.id))?;
         self.next_pid += 1;
         let pid = 1000 + self.next_pid;
+        // (hostapd makes the interfaces of its further BSSes itself)
+        if unit.kind == axross_wifi_core::plan::UnitKind::Hostapd {
+            let bss: Vec<String> = unit
+                .files
+                .iter()
+                .flat_map(|f| f.content.lines().filter_map(|l| l.strip_prefix("bss=")))
+                .map(String::from)
+                .collect();
+            for b in &bss {
+                self.links.entry(b.clone()).or_insert(false);
+            }
+            self.bss_of.insert(pid, bss);
+        }
         self.procs.insert(pid, None);
         Ok(pid)
     }
     fn stop(&mut self, pid: Pid, _grace: Duration) -> Result<(), String> {
         self.op(format!("stop {pid}"))?;
         self.procs.insert(pid, Some(0));
+        for b in self.bss_of.remove(&pid).unwrap_or_default() {
+            self.links.remove(&b);
+            self.sysctls.retain(|k, _| k.split('/').nth(3) != Some(b.as_str()));
+        }
         Ok(())
     }
     fn exited(&mut self, pid: Pid) -> Option<i32> {
