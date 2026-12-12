@@ -790,11 +790,22 @@ PROFILE
   start_helper ibss "$W/ibss.toml" "$W/ibss.secrets.toml"
   sudo ip netns add i1
   sudo iw phy phy1 set netns name i1
-  local ifc
+  local ifc ours bssid=""
   ifc="$(sudo ip netns exec i1 iw dev | awk '/Interface/ {print $2; exit}')"
+  # (mac80211 merges two cells only into one whose beacons carry a later
+  # TSF; hwsim's radios share one clock, so a cell the client made on its
+  # own stayed apart (CI 49000038860): the client joins ours by its BSSID)
+  ours="$(ip -br link | awk '/^axw0i/ {print $1; exit}')"
+  [ -n "$ours" ] || { echo "no IBSS interface of ours"; return 1; }
+  for _ in $(seq 1 40); do
+    bssid="$(sudo iw dev "$ours" link | awk '/Joined IBSS/ {print $3; exit}')"
+    [ -n "$bssid" ] && break
+    sleep 0.25
+  done
+  [ -n "$bssid" ] || { echo "$ours is in no cell"; sudo iw dev "$ours" info; return 1; }
   sudo ip netns exec i1 iw dev "$ifc" set type ibss
   sudo ip netns exec i1 ip link set "$ifc" up
-  sudo ip netns exec i1 iw dev "$ifc" ibss join axw-ibss 2462
+  sudo ip netns exec i1 iw dev "$ifc" ibss join axw-ibss 2462 fixed-freq "$bssid"
   sudo ip netns exec i1 ip addr add 10.42.98.2/24 dev "$ifc"
   for _ in $(seq 1 30); do
     if sudo ip netns exec i1 ping -c 1 -W 1 10.42.98.1 >/dev/null 2>&1; then break; fi
@@ -802,8 +813,6 @@ PROFILE
   done
   if ! sudo ip netns exec i1 ping -c 1 -W 1 10.42.98.1 >/dev/null 2>&1; then
     # (which cell each side is in, and whom it sees)
-    local ours
-    ours="$(ip -br link | awk '/^axw0i/ {print $1; exit}')"
     echo "---- ibss: the client ($ifc)"
     sudo ip netns exec i1 iw dev "$ifc" link || true
     sudo ip netns exec i1 iw dev "$ifc" station dump || true
@@ -1303,13 +1312,22 @@ v6_addr() {
 ipv6_isolation() {
   v6_profile v6iso
   start_helper v6iso "$W/v6iso.toml" "$W/v6iso.secrets.toml"
-  local ca cb ia ib b6
+  local ca cb ia ib a6 b6 ap ll
   ca="$(wpa_conf v6iso-a v6a 'ssid="axw-v6a"' 'key_mgmt=NONE')"
   cb="$(wpa_conf v6iso-b v6b 'ssid="axw-v6b"' 'key_mgmt=NONE')"
   ia="$(client v6a phy1 "$ca")"
   ib="$(client v6b phy2 "$cb")"
-  v6_addr v6a "$ia" > /dev/null
+  a6="$(v6_addr v6a "$ia")"
   b6="$(v6_addr v6b "$ib")"
+  # (without a policy to zb our RA announces no router - as it should - so
+  # A has no route to B (CI 49000038860); the firewall is what is checked
+  # here: A gets a default route by hand, through its own access point)
+  if ! sudo ip netns exec v6a ip -6 route get "$b6" > /dev/null 2>&1; then
+    ap="$(ip -6 -br addr show scope global | awk -v p="$(printf '%s' "$a6" | cut -d: -f1-4):" '$1 ~ /^axw/ && index($3, p) == 1 {print $1; exit}')"
+    ll="$(ip -6 -br addr show dev "${ap:-none}" scope link 2> /dev/null | awk '{print $3}' | cut -d/ -f1)"
+    [ -n "$ll" ] || { echo "no access point of ours with A's prefix ($a6)"; ip -6 -br addr; return 1; }
+    sudo ip netns exec v6a ip -6 route add default via "$ll" dev "$ia"
+  fi
   # (A has a route to B: else the ping below would fail for no reason of ours)
   sudo ip netns exec v6a ip -6 route get "$b6" || { echo "A has no route to B: the check would prove nothing"; return 1; }
   if sudo ip netns exec v6a ping -6 -c 2 -W 2 "$b6"; then echo "IPv6 between zones without a policy went through"; return 1; fi
