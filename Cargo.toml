@@ -26,7 +26,7 @@ axross-wifi-core = { path = "crates/axross-wifi-core", version = "0.1.0" }
 axross-wifi-netlink = { path = "crates/axross-wifi-netlink", version = "0.1.0" }
 axross-wifi-client = { path = "crates/axross-wifi-client", version = "0.1.0" }
 libc = "0.2.191"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.157"
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
 # (in the lock through zbus: async-process -> async-signal; SIGTERM/SIGINT for the helper and the GUI)

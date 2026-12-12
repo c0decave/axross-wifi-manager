@@ -1,49 +1,49 @@
 {
  "name": "serde_derive",
  "versions": {
-  "1.0.229": {
+  "1.0.228": {
    "accepted_findings": [
-    "rs-url|src/lib.rs|38a691ddc5e2e53b"
+    "rs-url|src/lib.rs|efec1de2c913cda0"
    ],
    "archive": {
     "build_scripts": {},
     "files": 36,
     "links": "",
-    "manifest": "774d3ff5ba438303c5cb11bfd0297eff643db96abeb89c35b0bc84d3be15c51b",
+    "manifest": "9e36136a60508f57c730fd0f1b49c97e93202e90918acd769c8e294910b35c9a",
     "native": {},
     "native_profiles": {},
     "native_sources": {},
     "proc_macro": true,
-    "sha256": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348",
+    "sha256": "d540f220d3187173da220f885ab66608367b6574e925011a9353e4badda91d79",
     "vcs": {
      "git": {
-      "sha1": "7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8"
+      "sha1": "a866b336f14aa57a07f0d0be9f8762746e64ecb4"
      },
      "path_in_vcs": "serde_derive"
     }
    },
    "crates_io": {
-    "checksum": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348",
-    "crate_size": 59864,
-    "created_at": "2026-07-18T23:05:07.504375Z",
+    "checksum": "d540f220d3187173da220f885ab66608367b6574e925011a9353e4badda91d79",
+    "crate_size": 59605,
+    "created_at": "2025-09-27T16:51:16.528484Z",
     "description": "Macros 1.1 implementation of #[derive(Serialize, Deserialize)]",
     "license": "MIT OR Apache-2.0",
     "published_by": "dtolnay",
     "repository": "https://github.com/serde-rs/serde",
-    "rust_version": "1.71"
+    "rust_version": "1.61"
    },
    "name": "serde_derive",
    "reviewed": {
     "by": "claude",
-    "date": "2026-11-17",
-    "note": "proc macro: generates code from its input only (no file, network, process or environment access in src/). No binary; checksum = crates.io's; published by dtolnay on 2026-07-18."
+    "date": "2026-12-09",
+    "note": "The release before the reviewed 1.0.229, which crates.io now lists as yanked (1.0.230 is one day old). Diff against 1.0.229 read: version numbers, the rustc-version probes in build.rs (rustc --version, writes only to OUT_DIR), serde_derive back on syn 2 (already locked). No binary; checksum = crates.io's; published by dtolnay on 2025-09-27."
    },
    "scans": {
     "capa": {},
     "keys": [],
     "yara": []
    },
-   "version": "1.0.229"
+   "version": "1.0.228"
   }
  }
 }
