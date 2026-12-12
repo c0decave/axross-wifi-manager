@@ -800,6 +800,18 @@ PROFILE
     if sudo ip netns exec i1 ping -c 1 -W 1 10.42.98.1 >/dev/null 2>&1; then break; fi
     sleep 1
   done
+  if ! sudo ip netns exec i1 ping -c 1 -W 1 10.42.98.1 >/dev/null 2>&1; then
+    # (which cell each side is in, and whom it sees)
+    local ours
+    ours="$(ip -br link | awk '/^axw0i/ {print $1; exit}')"
+    echo "---- ibss: the client ($ifc)"
+    sudo ip netns exec i1 iw dev "$ifc" link || true
+    sudo ip netns exec i1 iw dev "$ifc" station dump || true
+    echo "---- ibss: ours (${ours:-none})"
+    [ -z "$ours" ] || sudo iw dev "$ours" link || true
+    [ -z "$ours" ] || sudo iw dev "$ours" station dump || true
+    [ -z "$ours" ] || ip -br addr show dev "$ours" || true
+  fi
   sudo ip netns exec i1 ping -c 2 -W 2 10.42.98.1
   sudo ip netns exec i1 ip link set "$ifc" down
   sudo ip netns exec i1 iw dev "$ifc" set type managed
