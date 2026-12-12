@@ -1,35 +1,35 @@
 {
  "name": "serde_core",
  "versions": {
-  "1.0.229": {
+  "1.0.228": {
    "accepted_findings": [
     "rs-command|build.rs|a6a61c5c15299c38",
     "rs-fs-write|build.rs|dcc34fe1c9237941",
-    "yara|capability_process_spawn|build.rs|7bc6b1eec8913ff4"
+    "yara|capability_process_spawn|build.rs|a5fdacb9913eeede"
    ],
    "archive": {
     "build_scripts": {
-     "build.rs": "7bc6b1eec8913ff4cd8e4b9b92cd04a82a4f38beb30a0b73a64c1e6e49f07b5f"
+     "build.rs": "a5fdacb9913eeede5fc08f39acbd31b2508483fdc20c79d6bc274d74407a1816"
     },
     "files": 27,
     "links": "",
-    "manifest": "8f7415d093154424f619faa63052924e26c84df4cff114333622bbdccdc8d01e",
+    "manifest": "3d0862d9c904bb36b02c3eed66cade9c7bd001784acadb905accf01da3972187",
     "native": {},
     "native_profiles": {},
     "native_sources": {},
     "proc_macro": false,
-    "sha256": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+    "sha256": "41d385c7d4ca58e59fc732af25c3983b67ac852c1a25000afe1175de458b67ad",
     "vcs": {
      "git": {
-      "sha1": "7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8"
+      "sha1": "a866b336f14aa57a07f0d0be9f8762746e64ecb4"
      },
      "path_in_vcs": "serde_core"
     }
    },
    "crates_io": {
-    "checksum": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
-    "crate_size": 63100,
-    "created_at": "2026-07-18T23:05:10.896830Z",
+    "checksum": "41d385c7d4ca58e59fc732af25c3983b67ac852c1a25000afe1175de458b67ad",
+    "crate_size": 63111,
+    "created_at": "2025-09-27T16:51:25.163769Z",
     "description": "Serde traits only, with no support for derive -- use the `serde` crate instead",
     "license": "MIT OR Apache-2.0",
     "published_by": "dtolnay",
@@ -39,19 +39,19 @@
    "name": "serde_core",
    "reviewed": {
     "by": "claude",
-    "date": "2026-11-17",
-    "note": "build script (build.rs) reviewed: runs rustc to probe its version; writes only into OUT_DIR; no network. No binary; checksum = crates.io's; published by dtolnay on 2026-07-18."
+    "date": "2026-12-09",
+    "note": "The release before the reviewed 1.0.229, which crates.io now lists as yanked (1.0.230 is one day old). Diff against 1.0.229 read: version numbers, the rustc-version probes in build.rs (rustc --version, writes only to OUT_DIR), serde_derive back on syn 2 (already locked). No binary; checksum = crates.io's; published by dtolnay on 2025-09-27."
    },
    "scans": {
     "capa": {},
     "keys": [
-     "yara|capability_process_spawn|build.rs|7bc6b1eec8913ff4"
+     "yara|capability_process_spawn|build.rs|a5fdacb9913eeede"
     ],
     "yara": [
      "capability_process_spawn:capability_process_spawn build.rs"
     ]
    },
-   "version": "1.0.229"
+   "version": "1.0.228"
   }
  }
 }
