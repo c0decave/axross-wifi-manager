@@ -708,7 +708,7 @@ No network access of our own, no update check (updates come with the distributio
 | 5 | firewall and routing: zones, policies, nft JSON, policy routing, suggestions, other-firewall detection | done |
 | 6 | client library and full CLI; autostart | done |
 | 7 | GUI: canvas builder, lists, firewall matrix, log, survey | done |
-| 8 | hwsim CI scenarios, docs | done (CI not run yet: the push waits) |
+| 8 | hwsim CI scenarios, docs | done (CI runs them) |
 | 9 | three independent reviews and their fixes | reviews 1 and 2 fixed; review 3 next |
 | 10 | real sticks; release (crates.io, signed binaries); screenshots rendered in CI (done) | after the reviews |
 

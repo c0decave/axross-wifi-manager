@@ -9,7 +9,7 @@ axross-wifi-manager brings up **several Wi-Fi networks at once** on Linux:
 
 It checks what each USB stick or PCIe card supports. It plans addresses, DHCP and DNS, suggests and sets routes, and sets nftables rules for "what goes where". There is a GUI (egui, with a canvas to build the setup) and a CLI that can do everything the GUI does.
 
-**Status:** everything described here is built and unit-tested. Scenarios against simulated radios (mac80211_hwsim) are written for CI, but **the CI has not run yet**, and **it has not been run on real sticks yet.** Three independent reviews came before the first preview; their findings are fixed.
+**Status:** everything described here is built and unit-tested. CI runs the scenarios against simulated radios (mac80211_hwsim, with real hostapd, wpa_supplicant, dnsmasq, dhcpcd and nft), but **it has not been run on real sticks yet.** Independent reviews came before the first preview; their findings are fixed.
 
 ![The canvas](screenshots/canvas.png)
 
