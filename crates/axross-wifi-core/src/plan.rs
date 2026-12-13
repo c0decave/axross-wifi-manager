@@ -1499,6 +1499,9 @@ fn plan_addresses(cx: &mut Ctx<'_>, plan: &mut Plan) {
                         }
                         Some(f)
                     }
+                    // (a length or pool check_structure refused: nothing to
+                    // count with, and its error is said already)
+                    _ if !(8..=30).contains(&len) || pool.len > len => None,
                     _ => {
                         let count = 1u64 << (len - pool.len);
                         let mut found = None;
@@ -2010,6 +2013,23 @@ mod review_tests {
         // a dhcpcd uplink's router comes from its lease
         let pl3 = plan(&Profile::from_toml(PROFILE).unwrap(), Some(&s()), &caps3(), &host(), &[]);
         assert_eq!(pl3.routes[0].gateway, Gateway::FromLease);
+    }
+
+    /// Fable review (L10): a subnet length past 32 was subtracted from 32
+    /// (a panic in a debug build, nonsense in a release build).
+    #[test]
+    fn an_absurd_subnet_length_is_an_error_not_a_panic() {
+        for len in [0u8, 7, 31, 32, 33, 200, 255] {
+            let mut p = Profile::from_toml(PROFILE).unwrap();
+            p.settings.ipv4_subnet_len = len;
+            let pl = plan(&p, Some(&s()), &caps3(), &host(), &[]);
+            assert!(pl.has_errors(), "/{len}");
+            assert!(pl.addresses.iter().all(|a| !matches!(a.addr, IfAddr::V4 { .. })), "/{len}: {:?}", pl.addresses);
+        }
+        let mut p = Profile::from_toml(PROFILE).unwrap();
+        p.settings.ipv4_pool = "10.42.0.0/30".parse().unwrap();
+        p.settings.ipv4_subnet_len = 24;
+        assert!(plan(&p, Some(&s()), &caps3(), &host(), &[]).has_errors());
     }
 
     #[test]
