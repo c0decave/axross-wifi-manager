@@ -4,6 +4,12 @@ axross-wifi-manager brings up and manages several Wi-Fi networks at once on Linu
 
 ## Unreleased
 
+### Fixed
+- **A profile whose networks are all bridged** got no `bridge axross_wifi` table: its Wi-Fi clients could answer DHCP and send router advertisements into the LAN, and `isolate_clients` did nothing between our ports. The table is now written whenever a network is bridged.
+- **Policies between system interfaces** (for example a LAN bridge to an uplink) with no routed network of ours wrote no rule at all while forwarding was switched on: open in both directions, no NAT. The edges, their NAT and the guard rules now hold in that case too, and such an edge's replies pass the guard.
+- **A bridge the helper made** (`axwbr*`) no longer puts the host on that LAN: what comes in on it does not reach the host.
+- **A failed apply** that had made an interface anew (another radio, address or mode) left it in the failed plan's shape; an interface made anew lost its router address and its uplink route. Both are put right.
+
 ### Added
 - **Capabilities over nl80211** (own netlink layer, no privileges):
   - interface types and combinations, bands and channels, HT/VHT/HE/EHT;

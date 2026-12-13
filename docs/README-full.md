@@ -234,6 +234,7 @@ axross-wifi net add lab home --role ap --radio r1 --ssid Home --zone lan --secur
 - `--bridge eth1`: into a wired port **without addresses**; the helper makes a bridge `axwbr0` around it and takes it apart on stop. A port that has addresses (or carries your SSH session) is refused: make a bridge with it yourself and name the bridge.
 - A bridged network goes into an **uplink zone** (it is part of that LAN). There is no DHCP of ours and no zone policy: its traffic is switched, not routed. **Its clients are full members of that LAN**: they cannot announce themselves as its router or DHCP server (those packets are dropped), but they can reach everything on it.
 - `--isolate` keeps its clients apart from each other and from our other ports in the same bridge (an nftables `bridge` table).
+- The host itself is **not** on the LAN of a bridge the helper made (`axwbr*`): nothing that comes in on it reaches the host. A bridge of your own (`br0`) stays your business.
 - A **station** can be bridged too (a client bridge, 4-address mode), but only into an access point that accepts 4-address frames (WDS); most home routers do not.
 - If the `br_netfilter` module is loaded, other firewalls' rules also see bridged traffic; the plan warns.
 

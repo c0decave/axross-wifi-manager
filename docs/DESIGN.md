@@ -429,7 +429,11 @@ One table `inet axross_wifi`, created and replaced atomically, with these chains
 - `postrouting` (type nat, hook postrouting, priority srcnat): `iifname @zone_<from> oifname @zone_<uplink> masquerade` per `allow+nat` edge.
 - named sets of interface names per zone (`zone_<id>`), so policies read as zones.
 
-A second table, `bridge axross_wifi`, exists only for isolated bridged networks (§ 4.1).
+Two cases beside our routed interfaces:
+- **A bridge the helper made** (`axwbr*`, around a wired port without addresses): `input` accepts established/related and drops the rest that comes in on it. The host was not on that LAN and does not join it through the bridge's link-local address.
+- **An edge between system interfaces** (both zones hold some): its replies get a rule of their own (`iifname <to> oifname <from> ct state established,related accept`), and the guard rules apply also when the profile has no routed interface of ours (then without the `!= <ours>` exception: nothing but the edges is forwarded where forwarding was off).
+
+A second table, `bridge axross_wifi`, exists whenever a network is bridged (§ 4.1), also when every network of the profile is.
 
 **Other firewalls.** A base chain of *another* table with policy drop on the same hook still drops our forwarded traffic: nftables evaluates every base chain, and a drop anywhere is final. We **detect** it (`nft -j list ruleset`, read-only): a forward base chain with policy drop, or one whose last rule is an unconditional drop or reject (firewalld's `filter_FORWARD` has policy accept and ends with `reject with icmpx admin-prohibited`). The plan says which table it is (firewalld, ufw, docker's …). We do not touch it. The same holds for the **input** hook: firewalld's `filter_INPUT` (new interfaces fall into its default zone) and ufw's input policy drop our clients' DHCP and DNS. A drop in another base chain is final whatever our priority, so we cannot allow it from our table; the plan names the chain and the exact command (`firewall-cmd --zone=trusted --change-interface=axw0a0`, `ufw allow in on axw0a0 to any port 67,53 proto udp …`).
 

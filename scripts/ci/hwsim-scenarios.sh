@@ -1238,6 +1238,19 @@ PROFILE
   ip="$(dhcp b1 "$i")"
   case "$ip" in 192.168.88.*) ;; *) echo "not the LAN's address: $ip"; return 1 ;; esac
   sudo ip netns exec b1 ping -c 2 -W 3 192.168.88.1
+  # the bridge table is there also when every network of the profile is
+  # bridged (its clients are no DHCP servers and no routers of the LAN)
+  local rules ll
+  rules="$(sudo nft list table bridge axross_wifi)"
+  grep -q 'nd-router-advert' <<<"$rules" || { echo "no router-advertisement rule in the bridge table"; echo "$rules"; return 1; }
+  grep -q 'udp sport' <<<"$rules" || { echo "no DHCP-server rule in the bridge table"; echo "$rules"; return 1; }
+  # the host is not on the LAN of the bridge it made: its link-local
+  # address there does not answer a Wi-Fi client (the LAN itself does, above)
+  ll="$(ip -6 -o addr show dev axwbr0 scope link | awk '{print $4}' | cut -d/ -f1 | head -n 1)"
+  if [ -n "$ll" ] && sudo ip netns exec b1 ping -6 -c 1 -W 2 "$ll%$i" > /dev/null 2>&1; then
+    echo "the host answers a Wi-Fi client on the bridge it made ($ll)"
+    return 1
+  fi
   end_client b1
   stop_helper bridge
   if ip link show cilan0 | grep -q master; then echo "the port is still in a bridge"; return 1; fi

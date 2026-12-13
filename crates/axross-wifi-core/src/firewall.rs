@@ -188,44 +188,70 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
             "type": kind, "hook": hook, "prio": prio, "policy": "accept"
         }}}));
     }
-    if ours.is_empty() {
-        return json!({"nftables": cmds});
-    }
+    // (a profile may have no interface of ours that routes - its networks
+    // all bridged, or none enabled - and still join system interfaces by a
+    // policy: the edges, their NAT and the guards hold then too)
+    let has_ours = !ours.is_empty();
     let zone_ifs = |z: &str| plan.zones.get(z).cloned().unwrap_or_default();
+
+    // ---- a bridge we made around a wired port only switches: the host was
+    // not on that LAN (the port had no address) and does not join it now
+    // through the bridge's link-local address. hostapd and wpa_supplicant
+    // read their frames from packet sockets, which no IP hook sees.
+    let own_bridges: Vec<String> = {
+        let mut v: Vec<String> = plan.bridges.iter().filter(|b| b.create).map(|b| b.name.clone()).collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    if !own_bridges.is_empty() {
+        cmds.push(rule(
+            "input",
+            vec![ifmatch("iifname", &own_bridges), ct_state(&["established", "related"]), verdict("accept")],
+            "replies",
+        ));
+        cmds.push(rule(
+            "input",
+            vec![ifmatch("iifname", &own_bridges), verdict("drop")],
+            "our bridge only switches: the host is not on its LAN",
+        ));
+    }
 
     // ---- input: what our networks may ask of the host
     // never a router advertisement or a redirect, also not one that
     // conntrack counts as RELATED to a flow (an ICMP redirect quoting it)
-    cmds.push(rule(
-        "input",
-        vec![ifmatch("iifname", &ours), icmp_type("icmpv6", &["nd-router-advert", "nd-redirect"]), verdict("drop")],
-        "no router advertisements, no redirects",
-    ));
-    cmds.push(rule(
-        "input",
-        vec![ifmatch("iifname", &ours), icmp_type("icmp", &["redirect"]), verdict("drop")],
-        "no redirects",
-    ));
-    cmds.push(rule(
-        "input",
-        vec![ifmatch("iifname", &ours), ct_state(&["established", "related"]), verdict("accept")],
-        "replies",
-    ));
-    cmds.push(rule("input", vec![ifmatch("iifname", &ours), ct_state(&["invalid"]), verdict("drop")], ""));
-    // ICMP: only what a network needs (neighbour discovery, router
-    // solicitations for dnsmasq's RAs, echo, the error messages); never a
-    // router advertisement or a redirect from a client or an upstream
-    // (anything else falls to the catch-all drop below)
-    cmds.push(rule(
-        "input",
-        vec![ifmatch("iifname", &ours), icmp_type("icmpv6", ICMPV6_ALLOWED), verdict("accept")],
-        "neighbour discovery, router solicitation, echo, errors",
-    ));
-    cmds.push(rule(
-        "input",
-        vec![ifmatch("iifname", &ours), icmp_type("icmp", ICMPV4_ALLOWED), verdict("accept")],
-        "echo, errors",
-    ));
+    if has_ours {
+        cmds.push(rule(
+            "input",
+            vec![ifmatch("iifname", &ours), icmp_type("icmpv6", &["nd-router-advert", "nd-redirect"]), verdict("drop")],
+            "no router advertisements, no redirects",
+        ));
+        cmds.push(rule(
+            "input",
+            vec![ifmatch("iifname", &ours), icmp_type("icmp", &["redirect"]), verdict("drop")],
+            "no redirects",
+        ));
+        cmds.push(rule(
+            "input",
+            vec![ifmatch("iifname", &ours), ct_state(&["established", "related"]), verdict("accept")],
+            "replies",
+        ));
+        cmds.push(rule("input", vec![ifmatch("iifname", &ours), ct_state(&["invalid"]), verdict("drop")], ""));
+        // ICMP: only what a network needs (neighbour discovery, router
+        // solicitations for dnsmasq's RAs, echo, the error messages); never a
+        // router advertisement or a redirect from a client or an upstream
+        // (anything else falls to the catch-all drop below)
+        cmds.push(rule(
+            "input",
+            vec![ifmatch("iifname", &ours), icmp_type("icmpv6", ICMPV6_ALLOWED), verdict("accept")],
+            "neighbour discovery, router solicitation, echo, errors",
+        ));
+        cmds.push(rule(
+            "input",
+            vec![ifmatch("iifname", &ours), icmp_type("icmp", ICMPV4_ALLOWED), verdict("accept")],
+            "echo, errors",
+        ));
+    }
     let mut dhcp_ifs: BTreeSet<String> = BTreeSet::new();
     let mut dns_ifs: BTreeSet<String> = BTreeSet::new();
     let mut client_ifs: BTreeSet<String> = BTreeSet::new();
@@ -305,20 +331,24 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
             )),
         }
     }
-    cmds.push(rule("input", vec![ifmatch("iifname", &ours), verdict("drop")], "everything else from our networks"));
+    if has_ours {
+        cmds.push(rule("input", vec![ifmatch("iifname", &ours), verdict("drop")], "everything else from our networks"));
+    }
 
     // ---- forward: what goes where
-    cmds.push(rule(
-        "forward",
-        vec![ifmatch("iifname", &ours), ct_state(&["established", "related"]), verdict("accept")],
-        "replies",
-    ));
-    cmds.push(rule(
-        "forward",
-        vec![ifmatch("oifname", &ours), ct_state(&["established", "related"]), verdict("accept")],
-        "replies",
-    ));
-    cmds.push(rule("forward", vec![ifmatch("iifname", &ours), ct_state(&["invalid"]), verdict("drop")], ""));
+    if has_ours {
+        cmds.push(rule(
+            "forward",
+            vec![ifmatch("iifname", &ours), ct_state(&["established", "related"]), verdict("accept")],
+            "replies",
+        ));
+        cmds.push(rule(
+            "forward",
+            vec![ifmatch("oifname", &ours), ct_state(&["established", "related"]), verdict("accept")],
+            "replies",
+        ));
+        cmds.push(rule("forward", vec![ifmatch("iifname", &ours), ct_state(&["invalid"]), verdict("drop")], ""));
+    }
     // client isolation also through the router: nothing back into the same
     // interface (a hairpin past hostapd's ap_isolate)
     for np in &plan.networks {
@@ -379,6 +409,22 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
             continue;
         }
         let label = format!("{} -> {}: {}", pol.from, pol.to, pol.action.label());
+        // an edge between system interfaces: its replies are named here
+        // (the two rules above speak only of our interfaces, and the guard
+        // for interfaces that were no routers would drop them)
+        if pol.action != Action::Deny && from.iter().any(|i| !ours.contains(i)) && to.iter().any(|i| !ours.contains(i))
+        {
+            cmds.push(rule(
+                "forward",
+                vec![
+                    ifmatch("iifname", &to),
+                    ifmatch("oifname", &from),
+                    ct_state(&["established", "related"]),
+                    verdict("accept"),
+                ],
+                &format!("{} -> {}: replies", pol.from, pol.to),
+            ));
+        }
         match pol.action {
             Action::Deny => cmds.push(rule(
                 "forward",
@@ -447,8 +493,10 @@ pub fn ruleset(profile: &Profile, plan: &Plan, host: &HostState) -> Value {
             nat.push(rule("postrouting", expr, &format!("{} -> {}: NAT", pol.from, pol.to)));
         }
     }
-    cmds.push(rule("forward", vec![ifmatch("iifname", &ours), verdict("drop")], "no policy: dropped"));
-    cmds.push(rule("forward", vec![ifmatch("oifname", &ours), verdict("drop")], "no policy: dropped"));
+    if has_ours {
+        cmds.push(rule("forward", vec![ifmatch("iifname", &ours), verdict("drop")], "no policy: dropped"));
+        cmds.push(rule("forward", vec![ifmatch("oifname", &ours), verdict("drop")], "no policy: dropped"));
+    }
     cmds.extend(nat);
     cmds.extend(bridge_table(profile, plan));
     json!({"nftables": cmds})
@@ -546,7 +594,7 @@ pub fn remove_bridge() -> Value {
 /// out-interface, and are not routing, so the guards let them pass.
 pub fn guard_rules(v4_guard: &[String], v6_guard: bool, ours: &[String], bridges: &[String]) -> Vec<Value> {
     let mut v = Vec::new();
-    if ours.is_empty() || (v4_guard.is_empty() && !v6_guard) {
+    if v4_guard.is_empty() && !v6_guard {
         return v;
     }
     for b in bridges {
@@ -557,20 +605,22 @@ pub fn guard_rules(v4_guard: &[String], v6_guard: bool, ours: &[String], bridges
             "bridged inside one bridge (br_netfilter): not routed",
         ));
     }
-    let not_ours = |key: &str| json!({"match": {"op": "!=", "left": {"meta": {"key": key}}, "right": {"set": ours}}});
+    // (no interface of ours that routes: nothing but the policy edges
+    // above may be forwarded where forwarding was off)
+    let not_ours = |key: &str| {
+        (!ours.is_empty())
+            .then(|| json!({"match": {"op": "!=", "left": {"meta": {"key": key}}, "right": {"set": ours}}}))
+    };
     if !v4_guard.is_empty() {
-        v.push(rule(
-            "forward",
-            vec![ifmatch("iifname", v4_guard), not_ours("oifname"), nfproto("ipv4"), verdict("drop")],
-            "forwarding was off here: only to our networks",
-        ));
+        let mut expr = vec![ifmatch("iifname", v4_guard)];
+        expr.extend(not_ours("oifname"));
+        expr.extend([nfproto("ipv4"), verdict("drop")]);
+        v.push(rule("forward", expr, "forwarding was off here: only to our networks"));
     }
     if v6_guard {
-        v.push(rule(
-            "forward",
-            vec![not_ours("iifname"), not_ours("oifname"), nfproto("ipv6"), verdict("drop")],
-            "IPv6 forwarding was off: only our networks",
-        ));
+        let mut expr: Vec<Value> = not_ours("iifname").into_iter().chain(not_ours("oifname")).collect();
+        expr.extend([nfproto("ipv6"), verdict("drop")]);
+        v.push(rule("forward", expr, "IPv6 forwarding was off: only our networks"));
     }
     v
 }
@@ -1039,6 +1089,107 @@ mod semantics {
         assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "eth0", "2001:db8:99::1")), "accept");
         assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "eth0", "2001:db8:5::9")), "drop", "the uplink's own IPv6 LAN");
         assert_eq!(verdict(&rs, &Packet::fwd("axw0a0", "eth0", "fd00::1")), "drop");
+    }
+
+    /// Fable review (M2): a profile whose only edges join system
+    /// interfaces (its Wi-Fi networks all bridged, or disabled) switched
+    /// forwarding on for them and wrote no rule at all: open both ways, no
+    /// NAT.
+    #[test]
+    fn edges_between_system_interfaces_hold_without_networks_of_ours() {
+        let (rs, pl) = setup(|p| {
+            p.networks.clear();
+            p.policies.clear();
+            p.zones.clear();
+            let zone = |id: &str, kind, ifs: &[&str]| crate::profile::Zone {
+                id: id.into(),
+                kind,
+                interfaces: ifs.iter().map(|s| s.to_string()).collect(),
+                host_access: HostAccess::None,
+            };
+            p.zones.push(zone("lan", crate::profile::ZoneKind::Internal, &["br0"]));
+            p.zones.push(zone("wan", crate::profile::ZoneKind::Uplink, &["eth0"]));
+            p.policies.push(crate::profile::Policy { from: "lan".into(), to: "wan".into(), action: Action::Nat });
+        });
+        // forwarding is asked for on both
+        let keys: Vec<&str> = pl.sysctls.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(keys, ["net/ipv4/conf/br0/forwarding", "net/ipv4/conf/eth0/forwarding"]);
+        let ours = ours(&pl);
+        assert!(ours.is_empty());
+        let mut rs = rs;
+        rs["nftables"].as_array_mut().unwrap().extend(guard_rules(&["br0".into(), "eth0".into()], false, &ours, &[]));
+        assert!(only_our_table(&rs));
+        assert_eq!(verdict(&rs, &Packet::fwd("br0", "eth0", "198.51.100.7")), "accept", "the edge");
+        assert_eq!(verdict(&rs, &Packet::fwd("eth0", "br0", "192.168.10.5")), "drop", "no edge back: {}", render(&rs));
+        assert_eq!(verdict(&rs, &Packet::fwd("eth0", "wg0", "10.9.0.1")), "drop", "nor anywhere else");
+        let mut reply = Packet::fwd("eth0", "br0", "192.168.10.5");
+        reply.ct = "established";
+        assert_eq!(verdict(&rs, &reply), "accept", "replies of the edge");
+        assert!(render(&rs).contains("iifname br0 oifname eth0 nfproto ipv4 masquerade"), "{}", render(&rs));
+    }
+
+    /// The same edge beside networks of ours: its replies pass the guard.
+    #[test]
+    fn replies_of_an_edge_between_system_interfaces_pass_the_guard() {
+        let (mut rs, pl) = setup(|p| {
+            p.zones.push(crate::profile::Zone {
+                id: "lan".into(),
+                kind: crate::profile::ZoneKind::Internal,
+                interfaces: vec!["br0".into()],
+                host_access: HostAccess::None,
+            });
+            p.policies.push(crate::profile::Policy { from: "lan".into(), to: "wan".into(), action: Action::Nat });
+        });
+        let ours = ours(&pl);
+        rs["nftables"].as_array_mut().unwrap().extend(guard_rules(&["br0".into(), "eth0".into()], false, &ours, &[]));
+        assert_eq!(verdict(&rs, &Packet::fwd("br0", "eth0", "198.51.100.7")), "accept");
+        let mut reply = Packet::fwd("eth0", "br0", "192.168.10.5");
+        reply.ct = "established";
+        assert_eq!(verdict(&rs, &reply), "accept");
+        assert_eq!(verdict(&rs, &Packet::fwd("eth0", "br0", "192.168.10.5")), "drop");
+    }
+
+    /// Fable review (H1): a profile whose networks are all bridged got no
+    /// bridge table at all (the ruleset ended before it): its Wi-Fi clients
+    /// could answer DHCP and send router advertisements into the LAN, and
+    /// `isolate_clients` did nothing between our ports.
+    /// (M3): the host does not join the LAN of a bridge we made.
+    #[test]
+    fn a_profile_of_bridged_networks_only_keeps_its_bridge_rules() {
+        let (rs, pl) = setup(|p| {
+            p.networks.retain(|n| n.id == "guest");
+            p.networks[0].bridge = Some("eth1".into());
+            p.networks[0].zone = "wan".into();
+            p.policies.clear();
+        });
+        assert!(ours(&pl).is_empty());
+        assert!(has_bridge_table(&rs), "{rs:#}");
+        let bridge: Vec<&Value> = rs["nftables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c.pointer("/add/rule"))
+            .filter(|r| r["family"] == "bridge")
+            .collect();
+        let text = serde_json::to_string(&bridge).unwrap();
+        assert!(text.contains("nd-router-advert") && text.contains("[67,547]"), "{text}");
+        assert!(text.contains("isolated in axwbr0"), "{text}");
+        assert!(only_our_table(&rs));
+        // the bridge we made only switches
+        assert_eq!(verdict(&rs, &Packet::input("axwbr0", "fe80::1", "tcp", 22)), "drop");
+        assert_eq!(verdict(&rs, &Packet::icmp("axwbr0", "fe80::1", "echo-request")), "drop");
+        let mut reply = Packet::input("axwbr0", "fe80::1", "tcp", 40000);
+        reply.ct = "established";
+        assert_eq!(verdict(&rs, &reply), "accept");
+        // a bridge of the host's own is the host's business
+        let (rs, _) = setup(|p| {
+            p.networks.retain(|n| n.id == "guest");
+            p.networks[0].bridge = Some("br0".into());
+            p.networks[0].zone = "wan".into();
+            p.policies.clear();
+        });
+        assert!(has_bridge_table(&rs));
+        assert_eq!(verdict(&rs, &Packet::input("br0", "192.168.10.1", "tcp", 22)), "accept");
     }
 
     #[test]
