@@ -1251,6 +1251,8 @@ PROFILE
     echo "the host answers a Wi-Fi client on the bridge it made ($ll)"
     return 1
   fi
+  # (said, so that the log shows the check had an address to try)
+  if [ -n "$ll" ]; then echo "axwbr0's $ll does not answer the Wi-Fi client"; else echo "axwbr0 has no link-local address here: not tried"; fi
   end_client b1
   stop_helper bridge
   if ip link show cilan0 | grep -q master; then echo "the port is still in a bridge"; return 1; fi
