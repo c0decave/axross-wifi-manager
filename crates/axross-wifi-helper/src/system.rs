@@ -84,6 +84,9 @@ pub trait System: Send {
     fn sysctl(&mut self, key: &str, value: &str) -> Result<String, String>;
     /// Read a sysctl the helper may write.
     fn sysctl_get(&mut self, key: &str) -> Result<String, String>;
+    /// The global IPv4 switch `net.ipv4.ip_forward` (read only: the helper
+    /// never writes it). `None` when it cannot be read.
+    fn ip_forward(&mut self) -> Option<String>;
     /// `net.ipv6.conf.IF.accept_ra` of every interface (not all/default).
     fn accept_ra(&mut self) -> Vec<(String, String)>;
 

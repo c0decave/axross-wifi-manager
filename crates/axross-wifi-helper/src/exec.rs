@@ -46,6 +46,12 @@ pub struct Journal {
     pub taken: Vec<Takeover>,
     /// key -> the value before us
     pub sysctls: BTreeMap<String, String>,
+    /// The global `net.ipv4.ip_forward` when the first system interface's
+    /// forwarding was journaled: if someone switched it on since (Docker,
+    /// libvirt, a VPN server starting after us), their forwarding is not
+    /// switched off again with ours.
+    #[serde(default)]
+    pub ip_forward: Option<String>,
     pub nft: bool,
     #[serde(default)]
     pub nft_bridge: bool,
@@ -612,9 +618,12 @@ impl<S: System> Executor<S> {
         back_keys.sort_by_key(|k| *k != V6_ALL_FORWARDING);
         for k in back_keys {
             if let Some(v) = self.journal.sysctls.get(&k).cloned() {
-                let _ = self.sys.sysctl(&k, &v);
+                self.restore_sysctl(&k, &v);
                 self.journal.sysctls.remove(&k);
             }
+        }
+        if !self.journal.sysctls.keys().any(|k| is_system_v4_forwarding(k)) {
+            self.journal.ip_forward = None;
         }
         for k in want_sysctl.keys() {
             // the old value is in the journal before anything changes
@@ -626,6 +635,9 @@ impl<S: System> Executor<S> {
                     Err(_) if sysctl_ifname(k).is_some_and(is_own_ifname) => "0".into(),
                     Err(e) => return Err(e),
                 };
+                if is_system_v4_forwarding(k) && self.journal.ip_forward.is_none() {
+                    self.journal.ip_forward = self.sys.ip_forward();
+                }
                 self.journal.sysctls.insert(k.clone(), old_v);
             }
         }
@@ -992,8 +1004,9 @@ impl<S: System> Executor<S> {
         let mut sys: Vec<(String, String)> = std::mem::take(&mut self.journal.sysctls).into_iter().collect();
         sys.sort_by_key(|(k, _)| k != V6_ALL_FORWARDING);
         for (k, v) in sys {
-            let _ = self.sys.sysctl(&k, &v);
+            self.restore_sysctl(&k, &v);
         }
+        self.journal.ip_forward = None;
         self.addrs.clear();
         self.made.clear();
         for name in std::mem::take(&mut self.journal.ifaces) {
@@ -1125,6 +1138,25 @@ impl<S: System> Executor<S> {
         if now.saturating_sub(self.uplinks_checked_ms()) >= 2000 {
             self.watch_uplinks();
         }
+    }
+
+    /// Put a sysctl back to its value before us. One exception: a system
+    /// interface's IPv4 forwarding that was off stays on when the global
+    /// `net.ipv4.ip_forward` was off then and is on now. Someone switched
+    /// the host's forwarding on meanwhile (that sets every interface's
+    /// flag), and writing 0 would cut their traffic through this interface.
+    fn restore_sysctl(&mut self, key: &str, old: &str) {
+        if old.trim() == "0"
+            && is_system_v4_forwarding(key)
+            && self.journal.ip_forward.as_deref().map(str::trim) == Some("0")
+            && self.sys.ip_forward().as_deref().map(str::trim) == Some("1")
+        {
+            self.note(format!(
+                "{key} stays on: net.ipv4.ip_forward was switched on since (by another program), so forwarding here is no longer ours to switch off"
+            ));
+            return;
+        }
+        let _ = self.sys.sysctl(key, old);
     }
 
     fn uplinks_checked_ms(&self) -> u64 {
@@ -1415,6 +1447,13 @@ pub fn tail(log: &Arc<Mutex<Log>>, since: u64) -> (u64, Vec<String>) {
     log.lock().map(|l| l.since(since)).unwrap_or((since, Vec::new()))
 }
 
+/// `net/ipv4/conf/IF/forwarding` of an interface that is not ours.
+fn is_system_v4_forwarding(key: &str) -> bool {
+    key.starts_with("net/ipv4/conf/")
+        && key.ends_with("/forwarding")
+        && sysctl_ifname(key).is_some_and(|i| !is_own_ifname(i))
+}
+
 /// The interface of a per-interface sysctl (`net/ipv4/conf/IF/...`).
 fn sysctl_ifname(key: &str) -> Option<&str> {
     let mut p = key.split('/');
@@ -1658,6 +1697,37 @@ mod tests {
         assert!(ex.sys.has("set_mac axw0a0") && ex.sys.has("set_mac axw1s0"));
         assert!(ex.sys.addrs.get("axw0a0").is_some_and(|v| !v.is_empty()), "the router address is gone");
         assert!(ex.sys.routes.iter().any(|r| r.contains(" dev axw1s0 ")), "the uplink's route is gone");
+    }
+
+    /// Fable review (M4): forwarding that another program switched on for
+    /// the whole host after our apply is not switched off again on an
+    /// interface we had switched on ourselves.
+    #[test]
+    fn forwarding_switched_on_by_others_since_is_left_on() {
+        // the control: nobody touched the global switch
+        let mut ex = executor();
+        ex.sys.ip_forward = Some("0".into());
+        ex.apply(plan_for(&profile()), 1000, false).unwrap();
+        assert_eq!(ex.sys.sysctls["net/ipv4/conf/eth0/forwarding"], "1");
+        ex.stop_all();
+        assert_eq!(ex.sys.sysctls["net/ipv4/conf/eth0/forwarding"], "0");
+        // Docker (say) starts after the apply: net.ipv4.ip_forward = 1
+        let mut ex = executor();
+        ex.sys.ip_forward = Some("0".into());
+        ex.apply(plan_for(&profile()), 1000, false).unwrap();
+        assert!(ex.sys.files[JOURNAL].0.contains("\"ip_forward\": \"0\""), "{}", ex.sys.files[JOURNAL].0);
+        ex.sys.ip_forward = Some("1".into());
+        let before = ex.sys.ops.len();
+        ex.stop_all();
+        assert_eq!(ex.sys.sysctls["net/ipv4/conf/eth0/forwarding"], "1", "their forwarding was cut");
+        assert!(!ex.sys.ops[before..].iter().any(|o| o == "sysctl net/ipv4/conf/eth0/forwarding=0"));
+        // it was on before us already: an interface someone had switched
+        // off on purpose goes back to off
+        let mut ex = executor();
+        ex.sys.ip_forward = Some("1".into());
+        ex.apply(plan_for(&profile()), 1000, false).unwrap();
+        ex.stop_all();
+        assert_eq!(ex.sys.sysctls["net/ipv4/conf/eth0/forwarding"], "0");
     }
 
     #[test]

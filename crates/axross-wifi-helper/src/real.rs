@@ -924,6 +924,10 @@ impl System for RealSystem {
         fs::read_to_string(format!("/proc/sys/{key}")).map(|v| v.trim().to_string()).map_err(|e| format!("{key}: {e}"))
     }
 
+    fn ip_forward(&mut self) -> Option<String> {
+        fs::read_to_string("/proc/sys/net/ipv4/ip_forward").ok().map(|v| v.trim().to_string())
+    }
+
     fn accept_ra(&mut self) -> Vec<(String, String)> {
         fs::read_dir("/proc/sys/net/ipv6/conf")
             .map(|rd| {

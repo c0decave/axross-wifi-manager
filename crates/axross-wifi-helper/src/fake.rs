@@ -39,6 +39,8 @@ pub struct FakeSystem {
     pub addrs: BTreeMap<String, Vec<IfAddr>>,
     /// Updates of the uplink sets (flush + add element).
     pub nft_set_updates: Vec<serde_json::Value>,
+    /// `net.ipv4.ip_forward` (`None`: cannot be read).
+    pub ip_forward: Option<String>,
     /// Every journal written: (how many ops had run, its text).
     pub journal_at: Vec<(usize, String)>,
 }
@@ -213,6 +215,9 @@ impl System for FakeSystem {
         self.op(format!("sysctl {key}={value}"))?;
         self.sysctls.insert(key.into(), value.into());
         Ok(old)
+    }
+    fn ip_forward(&mut self) -> Option<String> {
+        self.ip_forward.clone()
     }
     fn sysctl_get(&mut self, key: &str) -> Result<String, String> {
         if !crate::real::sysctl_allowed(key, "0") {
