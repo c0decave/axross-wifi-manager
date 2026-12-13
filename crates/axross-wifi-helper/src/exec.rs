@@ -113,6 +113,10 @@ pub struct Executor<S: System> {
     units: BTreeMap<String, UnitState>,
     unit_defs: BTreeMap<String, Unit>,
     journal: Journal,
+    /// The interfaces of ours as they were really made (radio, type,
+    /// address, mode): what a later plan is compared with, also after an
+    /// apply that failed half-way.
+    made: BTreeMap<String, IfaceSpec>,
     routes: Vec<RouteState>,
     rules: Vec<RuleOp>,
     joins: Vec<JoinPlan>,
@@ -178,6 +182,19 @@ fn rule_op(r: &axross_wifi_core::plan::RulePlan) -> RuleOp {
     }
 }
 
+/// How an interface of ours was made.
+#[derive(Clone, Debug, PartialEq)]
+struct IfaceSpec {
+    phy: u32,
+    iftype: IfType,
+    mac: Option<String>,
+    four_addr: bool,
+}
+
+fn iface_spec(i: &axross_wifi_core::plan::IfacePlan) -> IfaceSpec {
+    IfaceSpec { phy: i.phy, iftype: i.iftype, mac: i.mac.clone(), four_addr: i.four_addr }
+}
+
 fn create_type(t: IfType) -> IfType {
     // hostapd switches an interface to AP itself; creating it as a station
     // works with every driver that can do AP
@@ -194,6 +211,7 @@ impl<S: System> Executor<S> {
             units: BTreeMap::new(),
             unit_defs: BTreeMap::new(),
             journal: Journal::default(),
+            made: BTreeMap::new(),
             routes: Vec::new(),
             rules: Vec::new(),
             joins: Vec::new(),
@@ -420,20 +438,14 @@ impl<S: System> Executor<S> {
         let want_ifaces: Vec<&axross_wifi_core::plan::IfacePlan> =
             plan.interfaces.iter().filter(|i| i.created_by == CreatedBy::Helper).collect();
         let want_names: BTreeSet<String> = want_ifaces.iter().map(|i| i.name.clone()).collect();
-        let old_ifaces: Vec<axross_wifi_core::plan::IfacePlan> = old
-            .as_ref()
-            .map(|p| p.interfaces.iter().filter(|i| i.created_by == CreatedBy::Helper).cloned().collect())
-            .unwrap_or_default();
-        // interfaces whose phy, type, address or mode changed are made anew
-        let remade: BTreeSet<String> = old_ifaces
+        // interfaces whose phy, type, address or mode changed are made anew:
+        // compared with how each was really made, not with the plan that
+        // ran before (an apply that failed after remaking one leaves it in
+        // the failed plan's shape; one whose making failed has no entry)
+        let remade: BTreeSet<String> = want_ifaces
             .iter()
-            .filter(|o| {
-                want_ifaces.iter().any(|w| {
-                    w.name == o.name
-                        && (w.phy != o.phy || w.iftype != o.iftype || w.mac != o.mac || w.four_addr != o.four_addr)
-                })
-            })
-            .map(|o| o.name.clone())
+            .filter(|w| self.journal.ifaces.contains(&w.name) && self.made.get(&w.name) != Some(&iface_spec(w)))
+            .map(|w| w.name.clone())
             .collect();
         let gone_ifaces: Vec<String> =
             self.journal.ifaces.iter().filter(|n| !want_names.contains(*n) || remade.contains(*n)).cloned().collect();
@@ -471,6 +483,14 @@ impl<S: System> Executor<S> {
         for name in &gone_ifaces {
             self.sys.del_interface(name)?;
             self.journal.ifaces.retain(|n| n != name);
+            self.made.remove(name);
+            // its addresses and routes went with it: one made anew under
+            // the same name gets them again
+            self.addrs.retain(|(i, _)| i != name);
+            for r in self.routes.iter_mut().filter(|r| r.op.dev == *name) {
+                r.installed = false;
+                r.gw = None;
+            }
             self.note(format!("deleted interface {name}"));
         }
         let want_bridges: Vec<(String, Option<String>)> =
@@ -694,6 +714,7 @@ impl<S: System> Executor<S> {
                 {
                     self.sys.set_master(&i.name, Some(&b.name))?;
                 }
+                self.made.insert(i.name.clone(), iface_spec(i));
                 self.note(format!("created interface {} on phy {}", i.name, i.phy));
             }
         }
@@ -974,6 +995,7 @@ impl<S: System> Executor<S> {
             let _ = self.sys.sysctl(&k, &v);
         }
         self.addrs.clear();
+        self.made.clear();
         for name in std::mem::take(&mut self.journal.ifaces) {
             if is_own_ifname(&name)
                 && let Err(e) = self.sys.del_interface(&name)
@@ -1583,6 +1605,59 @@ mod tests {
         assert_eq!(ex.profile(), Some("lab"));
         assert!(ex.sys.links.contains_key("axw1s0") && !ex.sys.links.contains_key("axw0a0"));
         assert!(!ex.sys.released.contains("wlan1"));
+    }
+
+    /// Fable review (M1): an apply that remade an interface (another
+    /// address, radio or mode) and then failed left that interface as the
+    /// failed plan made it, with the confirmed plan's programs on it.
+    #[test]
+    fn a_failed_apply_puts_a_remade_interface_back() {
+        let mut ex = executor();
+        let a = plan_for(&profile());
+        ex.apply(a.clone(), 1000, false).unwrap();
+        let mut b = a.clone();
+        b.profile = "lab-b".into();
+        let i = b.interfaces.iter_mut().find(|i| i.name == "axw1s0").expect("the station");
+        assert!(i.mac.is_none());
+        i.mac = Some("02:00:00:00:09:09".into());
+        ex.sys.fail_on = Some("spawn wpa-uplink".into());
+        assert!(ex.apply(b, 1000, true).is_err());
+        assert_eq!(ex.profile(), Some("lab"));
+        let ops = &ex.sys.ops;
+        let set = ops.iter().rposition(|o| o.starts_with("set_mac axw1s0")).expect("the failed plan's address");
+        let made = ops.iter().rposition(|o| o.starts_with("new_interface axw1s0")).unwrap();
+        assert!(made > set, "axw1s0 keeps the failed plan's address: {:#?}", &ops[set..]);
+        assert!(ops[set..made].iter().any(|o| o.starts_with("del_interface axw1s0")));
+        // and the confirmed plan's programs run on it again
+        assert!(ops[made..].iter().any(|o| o.starts_with("spawn wpa-uplink")), "{:#?}", &ops[made..]);
+        // the timer's revert and a second failure find the same state
+        ex.sys.fail_on = Some("spawn wpa-uplink".into());
+        let mut c = a.clone();
+        c.profile = "lab-c".into();
+        c.interfaces.iter_mut().find(|i| i.name == "axw1s0").unwrap().four_addr = true;
+        assert!(ex.apply(c, 1000, true).is_err());
+        let ops = &ex.sys.ops;
+        let made = ops.iter().rposition(|o| o.starts_with("new_interface axw1s0")).unwrap();
+        assert!(!ops[made].contains("4addr"), "{}", ops[made]);
+    }
+
+    /// Fable review (M1): an interface made anew under its old name gets
+    /// its addresses and routes again (they went with the old one).
+    #[test]
+    fn a_remade_interface_gets_its_addresses_and_routes_again() {
+        let mut ex = executor();
+        let a = plan_for(&profile());
+        ex.apply(a.clone(), 1000, false).unwrap();
+        assert!(ex.sys.addrs.get("axw0a0").is_some_and(|v| !v.is_empty()));
+        assert!(ex.sys.routes.iter().any(|r| r.contains(" dev axw1s0 ")), "{:?}", ex.sys.routes);
+        let mut b = a.clone();
+        for n in ["axw0a0", "axw1s0"] {
+            b.interfaces.iter_mut().find(|i| i.name == n).unwrap().mac = Some("02:00:00:00:09:09".into());
+        }
+        ex.apply(b, 1000, false).unwrap();
+        assert!(ex.sys.has("set_mac axw0a0") && ex.sys.has("set_mac axw1s0"));
+        assert!(ex.sys.addrs.get("axw0a0").is_some_and(|v| !v.is_empty()), "the router address is gone");
+        assert!(ex.sys.routes.iter().any(|r| r.contains(" dev axw1s0 ")), "the uplink's route is gone");
     }
 
     #[test]

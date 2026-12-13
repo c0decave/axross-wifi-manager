@@ -78,6 +78,10 @@ impl System for FakeSystem {
     fn del_interface(&mut self, name: &str) -> Result<(), String> {
         self.op(format!("del_interface {name}"))?;
         self.links.remove(name);
+        // (as the kernel: its addresses and routes go with it)
+        self.addrs.remove(name);
+        let dev = format!(" dev {name} ");
+        self.routes.retain(|r| !r.contains(&dev));
         self.sysctls.retain(|k, _| k.split('/').nth(3) != Some(name));
         Ok(())
     }
