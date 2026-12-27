@@ -15,6 +15,7 @@ use axross_wifi_client::{CapsSource, host_state, read_caps};
 use axross_wifi_core::caps::SystemCaps;
 use axross_wifi_core::host::HostState;
 use axross_wifi_core::profile::{Profile, Secrets};
+use axross_wifi_core::t;
 
 pub enum Req {
     Caps,
@@ -31,6 +32,8 @@ pub enum Req {
     Confirm(String),
     Revert(String),
     Scan(String, bool),
+    /// Remember the language (`auto` or a code).
+    SetLanguage(String),
 }
 
 pub enum Res {
@@ -67,7 +70,7 @@ pub enum Source {
 static ONE: std::sync::Mutex<Option<Helper>> = std::sync::Mutex::new(None);
 
 fn helper() -> Result<Helper, String> {
-    let mut g = ONE.lock().map_err(|_| "the helper connection".to_string())?;
+    let mut g = ONE.lock().map_err(|_| t!("worker.connection"))?;
     if let Some(h) = g.as_ref() {
         return Ok(h.clone());
     }
@@ -80,7 +83,7 @@ fn helper() -> Result<Helper, String> {
 /// made again next time.
 fn checked<T>(r: Result<T, String>) -> Result<T, String> {
     if let Err(e) = &r
-        && e.starts_with("the helper: ")
+        && e.starts_with(axross_wifi_client::helper::HELPER_PREFIX)
         && let Ok(mut g) = ONE.lock()
     {
         *g = None;
@@ -112,7 +115,7 @@ pub fn start(ctx: egui::Context, source: Source, store: Store) -> Worker {
                         *dp = *p;
                         Res::Saved(Ok(dp.clone()))
                     }
-                    Req::Delete(_) => Res::Deleted(Err("the demo profile stays".into())),
+                    Req::Delete(_) => Res::Deleted(Err(t!("worker.demo_stays"))),
                     Req::Secrets => Res::Secrets(Ok(ds.clone())),
                     Req::SetSecret(name, value) => {
                         ds.0.insert(name, value);
@@ -121,9 +124,10 @@ pub fn start(ctx: egui::Context, source: Source, store: Store) -> Worker {
                     Req::Caps => {
                         Res::Caps(Ok((axross_wifi_core::fixtures::caps3(), axross_wifi_core::fixtures::host())))
                     }
-                    Req::HelperStatus | Req::Logs(_) => Res::HelperStatus(Err("demo mode".into())),
+                    Req::HelperStatus | Req::Logs(_) => Res::HelperStatus(Err(t!("worker.demo_mode"))),
+                    Req::SetLanguage(_) => continue,
                     Req::Apply(_) | Req::Stop | Req::Confirm(_) | Req::Revert(_) | Req::Scan(..) => {
-                        Res::Job("demo".into(), Err("demo mode: nothing is applied".into()))
+                        Res::Job("demo".into(), Err(t!("gui.top.demo_hover")))
                     }
                 };
                 if tx_res.send(res).is_err() {
@@ -168,6 +172,13 @@ pub fn start(ctx: egui::Context, source: Source, store: Store) -> Worker {
                 }
                 _ => None,
             };
+            if let Req::SetLanguage(l) = &req {
+                // (best effort: the language is in use already, the file only remembers it)
+                if let Err(e) = store.set_language(l) {
+                    eprintln!("axross-wifi-manager: {e}");
+                }
+                continue;
+            }
             if let Some(f) = helper_call {
                 let (tx2, ctx2) = (tx_res.clone(), ctx.clone());
                 let _ = std::thread::Builder::new().name("helper-call".into()).spawn(move || {
@@ -210,7 +221,7 @@ pub fn start(ctx: egui::Context, source: Source, store: Store) -> Worker {
         }
     });
     if let Err(e) = spawned {
-        eprintln!("axross-wifi-manager: no worker thread: {e}");
+        eprintln!("axross-wifi-manager: {}", t!("worker.no_thread", detail = e.to_string()));
     }
     Worker { tx, rx }
 }

@@ -513,7 +513,7 @@ pub fn match_radio<'a>(r: &Radio, caps: &'a SystemCaps) -> Result<&'a Phy, Strin
         [one] => Ok(one),
         [] => Err(tr("plan.match.none", &[]).text),
         [first, ..] if m.usb.is_some() => Ok(first),
-        _ => Err(tr("plan.match.many", &[]).text),
+        _ => Err(tr("plan.match.ambiguous", &[]).text),
     }
 }
 

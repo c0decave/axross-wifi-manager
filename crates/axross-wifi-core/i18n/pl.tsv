@@ -1,4 +1,55 @@
 # axross-wifi-manager texts (pl). Generated order: sorted by key.
+canvas.action.allow	zezwól
+canvas.action.deny	blokuj
+canvas.action.internet	internet
+canvas.action.nat	NAT
+canvas.err.bad_node	nieprawidłowy węzeł
+canvas.err.no_connect	tego nie można tam połączyć
+canvas.err.no_network	nie ma takiej sieci
+canvas.err.policy_exists	polityka {from} -> {to} już istnieje: kliknij ją, aby ją zmienić
+canvas.err.radio_in_use	sieci używają radia {id}: najpierw je przenieś lub usuń
+canvas.err.same_zone	polityka łączy dwie różne strefy
+canvas.err.zone_in_use	w strefie {id} są sieci: najpierw je przenieś
+canvas.msg.in_zone	{net} jest teraz w strefie {zone}
+canvas.msg.policy	{from} -> {to}: {action}
+canvas.msg.removed	usunięto {key}
+canvas.msg.uses_radio	{net} używa teraz radia {radio}
+canvas.net.off	wył.
+canvas.problems.few	{count} problemy
+canvas.problems.many	{count} problemów
+canvas.problems.one	{count} problem
+canvas.problems.other	{count} problemu
+canvas.radio.not_found	nie znaleziono
+canvas.remove_policy	Usuń tę politykę
+canvas.role.ap	AP
+canvas.role.ibss	IBSS
+canvas.role.mesh	mesh
+canvas.role.station	stacja
+canvas.zone.empty	pusta
+canvas.zone.uplink	uplink
+canvas.zone.zone	strefa
+caps.band	{enabled} kanałów, {ap} dla AP, {radar} DFS · {standards}
+caps.chip	{label}: {state}
+caps.chip.ap	AP ×{max}
+caps.chip.ap_station	AP + stacja
+caps.chip.enterprise	Enterprise
+caps.chip.monitor	Monitor
+caps.chip.station	Stacja ×{max}
+caps.ciphers	Szyfry
+caps.combination	Kombinacja {index}
+caps.combination_limits	{limits}; razem ≤ {total}; kanałów ≤ {channels}
+caps.combinations	Kombinacje
+caps.combinations_none	brak informacji: jeden interfejs naraz
+caps.interfaces	Interfejsy
+caps.none	Nie znaleziono radiów Wi-Fi.
+caps.none_hint	Podłącz kartę USB albo sprawdź, czy jej sterownik jest załadowany (`lsmod`, `dmesg`).
+caps.note	Uwaga: {note}
+caps.radio	Radio {index}
+caps.radio_combinations.few	{ranges}; {count} własne kombinacje
+caps.radio_combinations.many	{ranges}; {count} własnych kombinacji
+caps.radio_combinations.one	{ranges}; {count} własna kombinacja
+caps.radio_combinations.other	{ranges}; {count} własnej kombinacji
+caps.regulatory	Domena regulacyjna
 cli.autostart.disabled	żaden profil nie uruchamia się przy starcie systemu
 cli.autostart.enabled	{name} uruchamia się przy każdym starcie systemu (jego sekrety są zapisane dla roota w /var/lib/axross-wifi)
 cli.autostart.status_off	autostart: wyłączony
@@ -175,8 +226,148 @@ combo.too_many.few	{count} interfejsy, najwyżej {max} naraz
 combo.too_many.many	{count} interfejsów, najwyżej {max} naraz
 combo.too_many.one	{count} interfejs, najwyżej {max} naraz
 combo.too_many.other	{count} interfejsu, najwyżej {max} naraz
+detach.failed	nie udało się uruchomić:
+detach.log_hint	jego dziennik: {path}; --foreground uruchamia go w tym terminalu
+detach.no_background	nie udało się uruchomić w tle ({detail}) - uruchomiono tutaj
+detach.no_log	nie można zapisać dziennika {path} - uruchomiono na pierwszym planie
+detach.starting	uruchamia się w tle (jego dziennik: {path})
 gen.unsafe_identity	tożsamość EAP nie jest bezpieczna do zapisania
 gen.unsafe_value	wewnętrzny: wartość {key} w {file} nie jest bezpieczna do zapisania
+gui.add.ap	+ Punkt dostępu
+gui.add.ibss	+ IBSS
+gui.add.mesh	+ Mesh
+gui.add.station	+ Stacja
+gui.add.uplink	+ Uplink
+gui.add.zone	+ Strefa
+gui.busy.applying	stosowanie {name}
+gui.busy.confirming	potwierdzanie
+gui.busy.reverting	cofanie
+gui.busy.stopping	zatrzymywanie
+gui.busy.surveying	pomiar {phy}
+gui.canvas.hint	Przeciągnij od portu: sieć do radia, sieć do strefy, strefa do strefy lub uplinku (polityka). Kliknij politykę, aby ją zmienić; Delete usuwa zaznaczenie.
+gui.canvas.no_profile	Brak profilu: wpisz nazwę na górnym pasku i naciśnij „Nowy”.
+gui.cli.help.detach	Aus einem Terminal gestartet, geht das Fenster in den Hintergrund und die Eingabe-
+gui.cli.help.foreground	zostań w terminalu
+gui.cli.help.lang	język okna (także AXROSS_LANG)
+gui.cli.replay_needs_file	--replay PLIK
+gui.cli.unknown_option	nieznana opcja {option}
+gui.confirm.body	Zmieniły się sieci, zapora lub routing. Jeśli nadal masz dostęp do tego, czego potrzebujesz, zachowaj zmiany.
+gui.confirm.countdown	Powrót do ostatniego potwierdzonego stanu za {secs} s
+gui.confirm.keep	Zachowaj
+gui.confirm.revert	Cofnij teraz
+gui.confirm.risk	Ta zmiana przejmuje {cards} (twój uplink lub sesję zdalną). Zachowaj ją tylko wtedy, gdy to okno nadal ci tam odpowiada; w przeciwnym razie cofnie się samo.
+gui.confirm.timeout	nie potwierdzono: wszystko wróciło do ostatniego potwierdzonego stanu
+gui.confirm.title	Zachować te zmiany?
+gui.findings.line	{tag} · {subject}: {message}
+gui.findings.none	Brak uwag: plan pasuje do radiów.
+gui.findings.radios_error	Radia: {detail}
+gui.fw.access_all	wszystko
+gui.fw.access_none	tylko DHCP/DNS
+gui.fw.access_ssh	+ SSH
+gui.fw.help	Wiersze: z. Kolumny: do. Sieci w jednej strefie zawsze się widzą; wszystko inne jest odrzucane, chyba że komórka na to pozwala.
+gui.fw.host_access	Dostęp do hosta według stref
+gui.fw.nat66	Zezwalaj na NAT IPv6 (NAT66) do uplinków
+gui.fw.nothing	– (nic)
+gui.fw.ruleset	Wygenerowany zestaw reguł (tylko tabela inet axross_wifi)
+gui.fw.title	Co dokąd trafia
+gui.iwd.banner	iwd zarządza {cards}: nie może zwolnić karty podczas pracy.
+gui.iwd.button	Pozwól pomocnikowi uruchomić iwd ponownie bez niej
+gui.iwd.tooltip	iwd uruchamia się ponownie (jego inne połączenia na chwilę zostaną przerwane) i po zatrzymaniu lub cofnięciu wraca do poprzedniego stanu
+gui.job.apply	zastosowanie
+gui.job.confirm	zachowanie
+gui.job.demo	demo
+gui.job.line	{what}: {detail}
+gui.job.revert	cofnięcie
+gui.job.stop	zatrzymanie
+gui.lang.system	System
+gui.lang.tooltip	Język okna
+gui.level.error	błąd
+gui.level.note	uwaga
+gui.level.warning	ostrzeżenie
+gui.log.failed	niepowodzenie
+gui.log.helper_down	Pomocnik jest niedostępny: nic nie działa albo nie jest zainstalowany.
+gui.log.restarting	uruchamia się ponownie
+gui.log.running	działa
+gui.log.unit	{id}  {state}  restarty {restarts}
+gui.msg.bad_name	nowa nazwa: małe litery, cyfry i „-”
+gui.msg.no_longer_pending	zmiana nie oczekuje już na decyzję (zachowana lub cofnięta: zobacz dziennik)
+gui.msg.saved	zapisano
+gui.msg.scan_failed	pomiar: {detail}
+gui.net.address	Adres
+gui.net.bridge	Most do sieci LAN
+gui.net.bridge_hint	brak (własna podsieć); albo br0, eth1
+gui.net.bridge_tooltip	Most: klienci dołączają do tej przewodowej sieci LAN i jej DHCP; bez własnej podsieci. Umieść sieć w strefie uplinku.
+gui.net.default_route	Domyślna trasa hosta
+gui.net.dhcp	Serwer DHCP
+gui.net.enabled	Włączona
+gui.net.hidden	Ukryta
+gui.net.ipv4	Podsieć IPv4
+gui.net.ipv6	IPv6
+gui.net.isolation	Izolacja klientów
+gui.net.mesh_id	Identyfikator mesh
+gui.net.passphrase_set	Hasło (ustawione)
+gui.net.passphrase_unset	Hasło (nieustawione)
+gui.net.radio	Radio
+gui.net.remove	Usuń tę sieć
+gui.net.role	Rola
+gui.net.secret_name	Nazwa sekretu
+gui.net.security	Zabezpieczenia
+gui.net.ssid	SSID
+gui.net.store	Zapisz
+gui.net.wep_ack	Wiem, że WEP jest złamany
+gui.net.zone	Strefa
+gui.networks.network	Sieć {id}
+gui.networks.pick	Wybierz sieć, aby ją edytować.
+gui.networks.title	Sieci
+gui.no_profile_yet	Najpierw otwórz lub utwórz profil.
+gui.radios.channel	kanał
+gui.radios.country	kraj
+gui.radios.failed	Nie udało się odczytać radiów
+gui.radios.in_profile	Radia w tym profilu
+gui.radios.reading	Odczytywanie radiów …
+gui.radios.refresh	Odśwież
+gui.radios.retry	Spróbuj ponownie
+gui.radios.show_networks	wyświetlaj widziane sieci (nie są zapisywane)
+gui.radios.survey	Zmierz {phy}
+gui.radios.take_session	nawet przy sesji zdalnej
+gui.radios.take_session_tip	Także kartę obsługującą połączenie z innego komputera (SSH): zostanie ono przerwane. Zastosuj zawsze zapyta wtedy, czy zachować, czy cofnąć; bez odpowiedzi karta zostaje zwrócona.
+gui.radios.take_uplink	może przejąć kartę uplinku
+gui.radios.take_uplink_tip	Także kartę obsługującą domyślną trasę hosta: to połączenie zostanie przerwane, dopóki karta jest nasza.
+gui.radios.take_warning	{id}: przejęcie tej karty może przerwać twoje własne połączenie; jeśli nie zachowasz zmiany na czas, zostanie cofnięta
+gui.radios.use	Użyj {phy} w tym profilu
+gui.state.demo	demo
+gui.state.helper_down	pomocnik niedostępny
+gui.state.helper_wait	pomocnik: …
+gui.state.nothing	nic nie działa
+gui.state.running	działa: {name}
+gui.survey.busy	{percent}% zajęte
+gui.survey.recommended	Zalecany w {band}: kanał {channel}
+gui.survey.row.few	{count} sieci{busy}{strongest}
+gui.survey.row.many	{count} sieci{busy}{strongest}
+gui.survey.row.one	{count} sieć{busy}{strongest}
+gui.survey.row.other	{count} sieci{busy}{strongest}
+gui.survey.seen	{ssid} na {mhz} MHz
+gui.survey.strongest	najsilniejsza {dbm} dBm
+gui.survey.title	Pomiar kanałów dla {phy}
+gui.tab.canvas	Kanwa
+gui.tab.firewall	Zapora
+gui.tab.log	Dziennik
+gui.tab.networks	Sieci
+gui.tab.radios	Radia
+gui.top.apply	Zastosuj
+gui.top.apply_errors	profil zawiera błędy (zobacz poniżej)
+gui.top.delete	Usuń
+gui.top.delete_sure	Na pewno usunąć {name}?
+gui.top.demo_hover	tryb demo: nic nie jest stosowane
+gui.top.keep_it	Zachowaj
+gui.top.new	Nowy
+gui.top.new_profile	nowy profil
+gui.top.no_profile	brak profilu
+gui.top.save	Zapisz
+gui.top.save_dirty	Zapisz *
+gui.top.stop	Zatrzymaj
+gui.top.theme_graphite	Grafit
+gui.top.theme_paper	Papier
 host.package.either	{deb} (Debian/Ubuntu) lub {rpm} (Fedora/Arch)
 host.package.its_own	jego pakiet
 label.action.allow	zezwalaj
@@ -244,8 +435,8 @@ plan.host.dhcpcd_uplink	dhcpcd działa jako menedżer systemu: nasz utwardzony d
 plan.host.missing_program	{program} nie jest zainstalowany: zainstaluj pakiet {package}
 plan.iface.in_use_by	{ifname} jest używane przez {process}; najpierw je zatrzymaj
 plan.iface.missing	na tym hoście nie ma interfejsu {ifname}
+plan.match.ambiguous	pasuje więcej niż jedno radio; użyj match.mac
 plan.match.exactly_one	podaj dokładnie jedno z: match.mac, match.phy, match.usb, match.pci
-plan.match.many	pasuje więcej niż jedno radio; użyj match.mac
 plan.match.none	żadne radio nie pasuje (czy karta USB jest podłączona?)
 plan.net.beacon_interval	beacon_interval: od 15 do 65535 TU
 plan.net.default_route	default_route dotyczy tylko stacji
@@ -430,3 +621,7 @@ support.no_type	sterownik nie oferuje typu {type}
 support.no_wep	brak szyfru WEP
 support.no_wpa3_pmf	WPA3 wymaga ochrony ramek zarządzających (brak szyfru BIP)
 support.yes	tak
+worker.connection	połączenie z pomocnikiem
+worker.demo_mode	tryb demo
+worker.demo_stays	profil demo pozostaje
+worker.no_thread	brak wątku roboczego: {detail}

@@ -1,4 +1,51 @@
 # axross-wifi-manager texts (en). Generated order: sorted by key.
+canvas.action.allow	allow
+canvas.action.deny	deny
+canvas.action.internet	internet
+canvas.action.nat	NAT
+canvas.err.bad_node	bad node
+canvas.err.no_connect	that does not connect there
+canvas.err.no_network	no such network
+canvas.err.policy_exists	there is a policy {from} -> {to} already: click it to change it
+canvas.err.radio_in_use	networks use radio {id}: move or remove them first
+canvas.err.same_zone	a policy joins two different zones
+canvas.err.zone_in_use	networks are in zone {id}: move them first
+canvas.msg.in_zone	{net} is now in zone {zone}
+canvas.msg.policy	{from} -> {to}: {action}
+canvas.msg.removed	removed {key}
+canvas.msg.uses_radio	{net} now uses radio {radio}
+canvas.net.off	off
+canvas.problems.one	{count} problem
+canvas.problems.other	{count} problems
+canvas.radio.not_found	not found
+canvas.remove_policy	Remove this policy
+canvas.role.ap	AP
+canvas.role.ibss	IBSS
+canvas.role.mesh	mesh
+canvas.role.station	station
+canvas.zone.empty	empty
+canvas.zone.uplink	uplink
+canvas.zone.zone	zone
+caps.band	{enabled} channels, {ap} for AP, {radar} DFS · {standards}
+caps.chip	{label}: {state}
+caps.chip.ap	AP ×{max}
+caps.chip.ap_station	AP + Station
+caps.chip.enterprise	Enterprise
+caps.chip.monitor	Monitor
+caps.chip.station	Station ×{max}
+caps.ciphers	Ciphers
+caps.combination	Combination {index}
+caps.combination_limits	{limits}; total ≤ {total}; channels ≤ {channels}
+caps.combinations	Combinations
+caps.combinations_none	none advertised: one interface at a time
+caps.interfaces	Interfaces
+caps.none	No Wi-Fi radios found.
+caps.none_hint	Plug in a USB stick or check that its driver is loaded (`lsmod`, `dmesg`).
+caps.note	Note: {note}
+caps.radio	Radio {index}
+caps.radio_combinations.one	{ranges}; {count} combination of its own
+caps.radio_combinations.other	{ranges}; {count} combinations of its own
+caps.regulatory	Regulatory domain
 cli.autostart.disabled	no profile comes up at boot
 cli.autostart.enabled	{name} comes up at every boot (its secrets are stored for root in /var/lib/axross-wifi)
 cli.autostart.status_off	autostart: disabled
@@ -169,8 +216,146 @@ combo.prefix	combination {index}: {reason}
 combo.radio_prefix	radio {radio} combination {index}: {reason}
 combo.too_many.one	{count} interface, at most {max} at once
 combo.too_many.other	{count} interfaces, at most {max} at once
+detach.failed	could not start:
+detach.log_hint	its log: {path}; --foreground runs it in this terminal
+detach.no_background	could not start in the background ({detail}) - started here
+detach.no_log	cannot write its log {path} - started in the foreground
+detach.starting	is starting in the background (its log: {path})
 gen.unsafe_identity	an EAP identity is not safe to write
 gen.unsafe_value	internal: the value of {key} in {file} is not safe to write
+gui.add.ap	+ AP
+gui.add.ibss	+ IBSS
+gui.add.mesh	+ Mesh
+gui.add.station	+ Station
+gui.add.uplink	+ Uplink
+gui.add.zone	+ Zone
+gui.busy.applying	applying {name}
+gui.busy.confirming	confirming
+gui.busy.reverting	reverting
+gui.busy.stopping	stopping
+gui.busy.surveying	surveying {phy}
+gui.canvas.hint	Drag from a port: network to radio, network to zone, zone to zone or uplink (a policy). Click a policy to change it; Delete removes the selection.
+gui.canvas.no_profile	No profile yet: type a name in the top bar and press New.
+gui.cli.help.detach	Started from a terminal, the window goes to the background and the prompt comes
+gui.cli.help.foreground	stay in the terminal
+gui.cli.help.lang	the language of the window (also AXROSS_LANG)
+gui.cli.replay_needs_file	--replay FILE
+gui.cli.unknown_option	unknown option {option}
+gui.confirm.body	The networks, the firewall or the routing changed. If you can still reach what you need, keep them.
+gui.confirm.countdown	Back to the last confirmed state in {secs} s
+gui.confirm.keep	Keep
+gui.confirm.revert	Revert now
+gui.confirm.risk	This change takes {cards} (your uplink or a remote session). Keep it only if this window still answers you there; otherwise it goes back by itself.
+gui.confirm.timeout	not confirmed: everything went back to the last confirmed state
+gui.confirm.title	Keep these changes?
+gui.findings.line	{tag} · {subject}: {message}
+gui.findings.none	No findings: the plan fits the radios.
+gui.findings.radios_error	Radios: {detail}
+gui.fw.access_all	everything
+gui.fw.access_none	DHCP/DNS only
+gui.fw.access_ssh	+ SSH
+gui.fw.help	Rows: from. Columns: to. Networks in one zone always reach each other; everything else is dropped unless a cell allows it.
+gui.fw.host_access	Host access per zone
+gui.fw.nat66	Allow IPv6 NAT (NAT66) to uplinks
+gui.fw.nothing	– (nothing)
+gui.fw.ruleset	The generated ruleset (table inet axross_wifi only)
+gui.fw.title	What goes where
+gui.iwd.banner	iwd manages {cards}: it cannot let go of a card while it runs.
+gui.iwd.button	Let the helper restart iwd without it
+gui.iwd.tooltip	iwd restarts (its other connections drop for a moment) and is restarted as before when you stop or revert
+gui.job.apply	apply
+gui.job.confirm	keep
+gui.job.demo	demo
+gui.job.line	{what}: {detail}
+gui.job.revert	revert
+gui.job.stop	stop
+gui.lang.system	System
+gui.lang.tooltip	Language of the window
+gui.level.error	error
+gui.level.note	note
+gui.level.warning	warning
+gui.log.failed	failed
+gui.log.helper_down	The helper is not reachable: nothing runs, or it is not installed.
+gui.log.restarting	restarting
+gui.log.running	running
+gui.log.unit	{id}  {state}  restarts {restarts}
+gui.msg.bad_name	a new name: lower-case letters, digits and '-'
+gui.msg.no_longer_pending	the change is no longer pending (kept or reverted: see the log)
+gui.msg.saved	saved
+gui.msg.scan_failed	survey: {detail}
+gui.net.address	Address
+gui.net.bridge	Bridge into LAN
+gui.net.bridge_hint	none (own subnet); or br0, eth1
+gui.net.bridge_tooltip	Bridged: the clients join that wired LAN and its DHCP; no own subnet. Put the network in an uplink zone.
+gui.net.default_route	Host's default route
+gui.net.dhcp	DHCP server
+gui.net.enabled	Enabled
+gui.net.hidden	Hidden
+gui.net.ipv4	IPv4 subnet
+gui.net.ipv6	IPv6
+gui.net.isolation	Client isolation
+gui.net.mesh_id	Mesh ID
+gui.net.passphrase_set	Passphrase (set)
+gui.net.passphrase_unset	Passphrase (not set)
+gui.net.radio	Radio
+gui.net.remove	Remove this network
+gui.net.role	Role
+gui.net.secret_name	Secret name
+gui.net.security	Security
+gui.net.ssid	SSID
+gui.net.store	Store
+gui.net.wep_ack	I know WEP is broken
+gui.net.zone	Zone
+gui.networks.network	Network {id}
+gui.networks.pick	Pick a network to edit it.
+gui.networks.title	Networks
+gui.no_profile_yet	Open or create a profile first.
+gui.radios.channel	channel
+gui.radios.country	country
+gui.radios.failed	Could not read the radios
+gui.radios.in_profile	Radios in this profile
+gui.radios.reading	Reading the radios …
+gui.radios.refresh	Refresh
+gui.radios.retry	Try again
+gui.radios.show_networks	list the networks seen (not stored)
+gui.radios.survey	Survey {phy}
+gui.radios.take_session	even with a remote session
+gui.radios.take_session_tip	Also a card that carries a connection from another machine (SSH): it drops. Apply then always asks to keep or revert; without an answer the card is handed back.
+gui.radios.take_uplink	may take the uplink card
+gui.radios.take_uplink_tip	Also a card that carries the host's default route: that connection drops while the card is ours.
+gui.radios.take_warning	{id}: taking this card may cut your own connection; unless you keep the change in time it is reverted
+gui.radios.use	Use {phy} in this profile
+gui.state.demo	demo
+gui.state.helper_down	helper not reachable
+gui.state.helper_wait	helper: …
+gui.state.nothing	nothing runs
+gui.state.running	running: {name}
+gui.survey.busy	{percent}% busy
+gui.survey.recommended	Recommended in {band}: channel {channel}
+gui.survey.row.one	{count} network{busy}{strongest}
+gui.survey.row.other	{count} networks{busy}{strongest}
+gui.survey.seen	{ssid} on {mhz} MHz
+gui.survey.strongest	strongest {dbm} dBm
+gui.survey.title	Channel survey of {phy}
+gui.tab.canvas	Canvas
+gui.tab.firewall	Firewall
+gui.tab.log	Log
+gui.tab.networks	Networks
+gui.tab.radios	Radios
+gui.top.apply	Apply
+gui.top.apply_errors	the profile has errors (see below)
+gui.top.delete	Delete
+gui.top.delete_sure	Really delete {name}?
+gui.top.demo_hover	demo mode: nothing is applied
+gui.top.keep_it	Keep it
+gui.top.new	New
+gui.top.new_profile	new profile
+gui.top.no_profile	no profile
+gui.top.save	Save
+gui.top.save_dirty	Save *
+gui.top.stop	Stop
+gui.top.theme_graphite	Graphite
+gui.top.theme_paper	Paper
 host.package.either	{deb} (Debian/Ubuntu) or {rpm} (Fedora/Arch)
 host.package.its_own	its package
 label.action.allow	allow
@@ -238,8 +423,8 @@ plan.host.dhcpcd_uplink	dhcpcd runs as the system's manager: our hardened dhcpcd
 plan.host.missing_program	{program} is not installed: install the package {package}
 plan.iface.in_use_by	{ifname} is used by {process}; stop it first
 plan.iface.missing	there is no interface {ifname} on this host
+plan.match.ambiguous	more than one radio matches; use match.mac
 plan.match.exactly_one	give exactly one of match.mac, match.phy, match.usb, match.pci
-plan.match.many	more than one radio matches; use match.mac
 plan.match.none	no radio matches (is the stick plugged in?)
 plan.net.beacon_interval	beacon_interval: 15 to 65535 TU
 plan.net.default_route	default_route is for stations
@@ -420,3 +605,7 @@ support.no_type	the driver does not offer the {type} type
 support.no_wep	no WEP cipher
 support.no_wpa3_pmf	WPA3 needs management frame protection (no BIP cipher)
 support.yes	yes
+worker.connection	the helper connection
+worker.demo_mode	demo mode
+worker.demo_stays	the demo profile stays
+worker.no_thread	no worker thread: {detail}

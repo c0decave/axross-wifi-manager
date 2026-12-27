@@ -46,7 +46,7 @@ pub struct Msg {
     pub text: String,
 }
 
-/// The text of `key` in the current language, with its key: `tr("plan.x", &[("name", arg(n))])`.
+/// The text of `key` in the current language, with its key; the arguments are `(name, arg(value))` pairs.
 pub fn tr(key: &'static str, args: &[(&str, Value)]) -> Msg {
     ready();
     Msg { key, text: i18n::tr(key, args) }

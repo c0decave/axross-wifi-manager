@@ -7,25 +7,48 @@ use std::time::{Duration, Instant};
 
 use axross_wifi_core::caps::SystemCaps;
 use axross_wifi_core::host::HostState;
+use axross_wifi_core::i18n::Lang;
 use axross_wifi_core::plan::{self, Level, Plan};
 use axross_wifi_core::profile::{
     Action, Band, ChannelSel, ClientMode, DhcpServer, HostAccess, Ipv6Mode, Policy, Profile, Role, SecMode, Secrets,
     SubnetSel, ZoneKind, valid_profile_name,
 };
-use axross_wifi_core::{firewall, secrets_check};
+use axross_wifi_core::{firewall, secrets_check, t};
 use egui::{RichText, Stroke};
 
 use crate::canvas::{self, CanvasState, NewNode};
 use crate::theme;
 use crate::worker::{Req, Res, Worker};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Canvas,
     Networks,
     Firewall,
     Radios,
     Log,
+}
+
+/// What the window waits for (shown in the top bar, in the language in use).
+#[derive(Clone, PartialEq, Eq)]
+enum Busy {
+    Stopping,
+    Applying(String),
+    Confirming,
+    Reverting,
+    Surveying(String),
+}
+
+impl Busy {
+    fn text(&self) -> String {
+        match self {
+            Busy::Stopping => t!("gui.busy.stopping"),
+            Busy::Applying(n) => t!("gui.busy.applying", name = n.as_str()),
+            Busy::Confirming => t!("gui.busy.confirming"),
+            Busy::Reverting => t!("gui.busy.reverting"),
+            Busy::Surveying(p) => t!("gui.busy.surveying", phy = p.as_str()),
+        }
+    }
 }
 
 pub struct App {
@@ -51,7 +74,7 @@ pub struct App {
     /// A status request is out (never more than one).
     status_out: bool,
     logs_out: bool,
-    busy: Option<String>,
+    busy: Option<Busy>,
     message: Option<(bool, String)>,
     confirm: Option<(String, Instant, u32)>,
     /// The pending change takes the uplink or a remote session's card.
@@ -61,6 +84,8 @@ pub struct App {
     scan: Option<serde_json::Value>,
     show_networks: bool,
     demo: bool,
+    /// The language chosen here: `auto` (the system's) or a code (`de`, `en`, `pl`, `es`).
+    language: String,
 }
 
 impl App {
@@ -98,7 +123,65 @@ impl App {
             scan: None,
             show_networks: false,
             demo,
+            language: "auto".into(),
         }
+    }
+
+    /// The language setting read at start (`None`: the system's).
+    pub fn set_language_setting(&mut self, saved: Option<String>) {
+        self.language = saved.unwrap_or_else(|| "auto".into());
+    }
+
+    /// The language chosen in the window: at once, and remembered.
+    fn choose_language(&mut self, setting: &str) {
+        self.language = setting.to_string();
+        crate::apply_language(setting);
+        self.send(Req::SetLanguage(setting.to_string()));
+        // (the findings are made again in the new language; a notice made in the old one goes)
+        self.message = None;
+        self.canvas.message = None;
+        self.replan();
+    }
+
+    /// Whether the radios have been read (the tests wait for it).
+    #[cfg(test)]
+    pub fn has_caps(&self) -> bool {
+        self.caps.is_some()
+    }
+
+    /// A pending change as the helper reports it, with a session at risk (its dialog is the widest text).
+    #[cfg(test)]
+    pub fn show_pending_change_for_test(&mut self) {
+        self.confirm = Some(("id".into(), Instant::now(), 30));
+        self.confirm_risk = vec!["wlan0".into(), "wlan1".into()];
+        self.message = Some((false, t!("gui.confirm.timeout")));
+    }
+
+    /// A profile with errors in it.
+    #[cfg(test)]
+    pub fn break_profile_for_test(&mut self) {
+        if let Some(p) = self.profile.as_mut() {
+            p.networks[0].zone = "nowhere".into();
+        }
+        self.confirm = None;
+        self.changed();
+    }
+
+    #[cfg(test)]
+    pub fn refresh_for_test(&mut self) {
+        self.replan();
+    }
+
+    /// After the language of the tests changed: the findings are made again.
+    #[cfg(test)]
+    pub fn refresh_texts(&mut self) {
+        self.message = None;
+        self.replan();
+    }
+
+    #[cfg(test)]
+    pub fn first_error_for_test(&self) -> Option<String> {
+        self.plan.as_ref()?.errors().next().map(|d| d.message.clone())
     }
 
     /// Select a network in the Networks tab (the screenshots).
@@ -127,14 +210,14 @@ impl App {
             return;
         };
         let mut pl = plan::plan(p, None, caps, host, &[]);
-        pl.diags
-            .retain(|d| !d.message.starts_with("preview without secrets") && !d.message.ends_with("needs a secret"));
+        pl.diags.retain(|d| d.key != "plan.preview.no_secrets" && d.key != "plan.sec.needs_secret");
         for n in p.networks.iter().filter(|n| n.enabled) {
             for problem in secrets_check::check_network(n, &self.secrets) {
                 pl.diags.push(plan::Diag {
                     level: Level::Error,
                     subject: format!("network:{}", n.id),
                     message: problem,
+                    key: "sec.problem".into(),
                 });
             }
         }
@@ -164,7 +247,7 @@ impl App {
                         self.selected_net = None;
                         self.replan();
                     }
-                    Err(e) => self.message = Some((false, e)),
+                    Err(e) => self.message = Some((false, localize(&e))),
                 },
                 Res::Saved(r) => match r {
                     Ok(p) => {
@@ -174,10 +257,10 @@ impl App {
                             self.profiles.sort();
                         }
                         self.profile = Some(p);
-                        self.message = Some((true, "saved".into()));
+                        self.message = Some((true, t!("gui.msg.saved")));
                         self.replan();
                     }
-                    Err(e) => self.message = Some((false, e)),
+                    Err(e) => self.message = Some((false, localize(&e))),
                 },
                 Res::Deleted(r) => match r {
                     Ok(n) => {
@@ -185,14 +268,14 @@ impl App {
                         self.profile = None;
                         self.plan = None;
                     }
-                    Err(e) => self.message = Some((false, e)),
+                    Err(e) => self.message = Some((false, localize(&e))),
                 },
                 Res::Secrets(r) => match r {
                     Ok(s) => {
                         self.secrets = s;
                         self.replan();
                     }
-                    Err(e) => self.message = Some((false, e)),
+                    Err(e) => self.message = Some((false, localize(&e))),
                 },
                 Res::HelperStatus(r) => {
                     self.status_out = false;
@@ -210,10 +293,7 @@ impl App {
                             }
                             None => {
                                 if self.confirm.take().is_some() && self.busy.is_none() {
-                                    self.message = Some((
-                                        true,
-                                        "the change is no longer pending (kept or reverted: see the log)".into(),
-                                    ));
+                                    self.message = Some((true, t!("gui.msg.no_longer_pending")));
                                 }
                             }
                         }
@@ -227,7 +307,7 @@ impl App {
                     self.busy = None;
                     match r {
                         Ok(v) => self.scan = Some(v),
-                        Err(e) => self.message = Some((false, format!("scan: {e}"))),
+                        Err(e) => self.message = Some((false, t!("gui.msg.scan_failed", detail = localize(&e)))),
                     }
                 }
                 Res::Logs(r) => {
@@ -256,10 +336,10 @@ impl App {
                             if what == "confirm" || what == "revert" {
                                 self.confirm = None;
                             }
-                            self.message = Some((true, format!("{what}: {}", j.message)));
+                            self.message = Some((true, job_line(&what, &j.message)));
                         }
-                        Ok(j) => self.message = Some((false, format!("{what}: {}", j.message))),
-                        Err(e) => self.message = Some((false, format!("{what}: {e}"))),
+                        Ok(j) => self.message = Some((false, job_line(&what, &j.message))),
+                        Err(e) => self.message = Some((false, job_line(&what, &localize(&e)))),
                     }
                     self.send(Req::HelperStatus);
                 }
@@ -290,7 +370,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("axross-wifi-manager").strong().color(p.ink));
             ui.separator();
-            let current = self.profile.as_ref().map(|x| x.name.clone()).unwrap_or_else(|| "no profile".into());
+            let current = self.profile.as_ref().map(|x| x.name.clone()).unwrap_or_else(|| t!("gui.top.no_profile"));
             egui::ComboBox::from_id_salt("profile").selected_text(&current).show_ui(ui, |ui| {
                 for n in self.profiles.clone() {
                     if ui.selectable_label(n == current, &n).clicked() && n != current {
@@ -298,38 +378,72 @@ impl App {
                     }
                 }
             });
-            ui.add(egui::TextEdit::singleline(&mut self.new_name).hint_text("new profile").desired_width(110.0));
-            if ui.button("New").clicked() {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.new_name)
+                    .hint_text(t!("gui.top.new_profile"))
+                    .desired_width(110.0),
+            );
+            if ui.button(t!("gui.top.new")).clicked() {
                 let n = self.new_name.trim().to_string();
                 if valid_profile_name(&n) && !self.profiles.contains(&n) {
                     self.send(Req::Save(Box::new(Profile::new(&n))));
                     self.new_name.clear();
                 } else {
-                    self.message = Some((false, "a new name: lower-case letters, digits and '-'".into()));
+                    self.message = Some((false, t!("gui.msg.bad_name")));
                 }
             }
             if let Some(pr) = &self.profile {
-                let label = if self.dirty { "Save *" } else { "Save" };
+                let label = if self.dirty { t!("gui.top.save_dirty") } else { t!("gui.top.save") };
                 if ui.add_enabled(self.dirty, egui::Button::new(label)).clicked() {
                     self.send(Req::Save(Box::new(pr.clone())));
                 }
                 // two steps: Delete, then "Really delete NAME?"
                 if !self.delete_armed {
-                    if ui.add_enabled(!self.demo, egui::Button::new("Delete")).clicked() {
+                    if ui.add_enabled(!self.demo, egui::Button::new(t!("gui.top.delete"))).clicked() {
                         self.delete_armed = true;
                     }
                 } else {
-                    if ui.button(RichText::new(format!("Really delete {}?", pr.name)).color(p.bad)).clicked() {
+                    if ui
+                        .button(RichText::new(t!("gui.top.delete_sure", name = pr.name.as_str())).color(p.bad))
+                        .clicked()
+                    {
                         self.send(Req::Delete(pr.name.clone()));
                         self.delete_armed = false;
                     }
-                    if ui.button("Keep it").clicked() {
+                    if ui.button(t!("gui.top.keep_it")).clicked() {
                         self.delete_armed = false;
                     }
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mode = if self.dark { "Paper" } else { "Graphite" };
+                let current_lang = if self.language == "auto" {
+                    t!("gui.lang.system")
+                } else {
+                    Lang::ALL
+                        .iter()
+                        .find(|l| l.code() == self.language)
+                        .map_or_else(|| self.language.clone(), |l| l.native_name().to_string())
+                };
+                let mut picked: Option<String> = None;
+                egui::ComboBox::from_id_salt("language")
+                    .selected_text(current_lang)
+                    .width(120.0)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(self.language == "auto", t!("gui.lang.system")).clicked() {
+                            picked = Some("auto".into());
+                        }
+                        for l in Lang::ALL {
+                            if ui.selectable_label(self.language == l.code(), l.native_name()).clicked() {
+                                picked = Some(l.code().to_string());
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(t!("gui.lang.tooltip"));
+                if let Some(l) = picked {
+                    self.choose_language(&l);
+                }
+                let mode = if self.dark { t!("gui.top.theme_paper") } else { t!("gui.top.theme_graphite") };
                 if ui.button(mode).clicked() {
                     self.dark = !self.dark;
                     theme::apply(ui.ctx(), self.dark);
@@ -342,18 +456,22 @@ impl App {
                 let errors = self.plan.as_ref().is_some_and(Plan::has_errors);
                 let can = self.profile.is_some() && self.busy.is_none() && !errors && !self.demo;
                 if ui
-                    .add_enabled(self.busy.is_none() && running.is_some() && !self.demo, egui::Button::new("Stop"))
+                    .add_enabled(
+                        self.busy.is_none() && running.is_some() && !self.demo,
+                        egui::Button::new(t!("gui.top.stop")),
+                    )
                     .clicked()
                 {
-                    self.busy = Some("stopping".into());
+                    self.busy = Some(Busy::Stopping);
                     self.send(Req::Stop);
                 }
-                let apply = egui::Button::new(RichText::new("Apply").color(p.accent_ink).strong()).fill(p.accent);
+                let apply =
+                    egui::Button::new(RichText::new(t!("gui.top.apply")).color(p.accent_ink).strong()).fill(p.accent);
                 let r = ui.add_enabled(can, apply);
                 let r = if errors {
-                    r.on_disabled_hover_text("the profile has errors (see below)")
+                    r.on_disabled_hover_text(t!("gui.top.apply_errors"))
                 } else if self.demo {
-                    r.on_disabled_hover_text("demo mode: nothing is applied")
+                    r.on_disabled_hover_text(t!("gui.top.demo_hover"))
                 } else {
                     r
                 };
@@ -363,35 +481,35 @@ impl App {
                     if self.dirty {
                         self.send(Req::Save(Box::new(pr.clone())));
                     }
-                    self.busy = Some(format!("applying {}", pr.name));
+                    self.busy = Some(Busy::Applying(pr.name.clone()));
                     self.send(Req::Apply(Box::new(pr.clone())));
                 }
                 if let Some(b) = &self.busy {
                     ui.spinner();
-                    ui.label(RichText::new(b).color(p.muted));
+                    ui.label(RichText::new(b.text()).color(p.muted));
                 }
                 let state = match (&self.helper, self.demo) {
-                    (_, true) => ("demo".to_string(), p.muted),
-                    (None, _) => ("helper: …".to_string(), p.muted),
-                    (Some(Err(_)), _) => ("helper not reachable".to_string(), p.muted),
+                    (_, true) => (t!("gui.state.demo"), p.muted),
+                    (None, _) => (t!("gui.state.helper_wait"), p.muted),
+                    (Some(Err(_)), _) => (t!("gui.state.helper_down"), p.muted),
                     (Some(Ok(_)), _) => match &running {
-                        Some(n) => (format!("running: {n}"), p.ok),
-                        None => ("nothing runs".to_string(), p.cool),
+                        Some(n) => (t!("gui.state.running", name = n.as_str()), p.ok),
+                        None => (t!("gui.state.nothing"), p.cool),
                     },
                 };
                 ui.label(RichText::new(state.0).color(state.1));
             });
         });
         ui.horizontal(|ui| {
-            for (t, name) in [
-                (Tab::Canvas, "Canvas"),
-                (Tab::Networks, "Networks"),
-                (Tab::Firewall, "Firewall"),
-                (Tab::Radios, "Radios"),
-                (Tab::Log, "Log"),
+            for (tab, name) in [
+                (Tab::Canvas, t!("gui.tab.canvas")),
+                (Tab::Networks, t!("gui.tab.networks")),
+                (Tab::Firewall, t!("gui.tab.firewall")),
+                (Tab::Radios, t!("gui.tab.radios")),
+                (Tab::Log, t!("gui.tab.log")),
             ] {
-                if ui.selectable_label(self.tab == t, name).clicked() {
-                    self.tab = t;
+                if ui.selectable_label(self.tab == tab, name).clicked() {
+                    self.tab = tab;
                 }
             }
         });
@@ -407,37 +525,42 @@ impl App {
         }
         let Some(pl) = &self.plan else {
             if let Some(Err(e)) = &self.caps {
-                ui.label(RichText::new(format!("Radios: {e}")).color(p.bad));
+                ui.label(RichText::new(t!("gui.findings.radios_error", detail = e.as_str())).color(p.bad));
             }
             return;
         };
         // iwd: ask before the helper may restart it without a card
         let iwd: Vec<String> = pl
             .errors()
-            .filter(|d| d.message.starts_with("iwd manages"))
+            .filter(|d| d.key == "plan.radio.iwd_blocks")
             .filter_map(|d| d.subject.strip_prefix("radio:").map(str::to_string))
             .collect();
         let mut allow_iwd = false;
         if !iwd.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(format!("iwd manages {}: it cannot let go of a card while it runs.", iwd.join(", "))).color(p.accent));
-                allow_iwd = ui
-                    .button("Let the helper restart iwd without it")
-                    .on_hover_text("iwd restarts (its other connections drop for a moment) and is restarted as before when you stop or revert")
-                    .clicked();
+                ui.label(RichText::new(t!("gui.iwd.banner", cards = iwd.join(", "))).color(p.accent));
+                allow_iwd = ui.button(t!("gui.iwd.button")).on_hover_text(t!("gui.iwd.tooltip")).clicked();
             });
         }
         egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
             if pl.diags.is_empty() {
-                ui.label(RichText::new("No findings: the plan fits the radios.").color(p.ok));
+                ui.label(RichText::new(t!("gui.findings.none")).color(p.ok));
             }
             for d in &pl.diags {
                 let (c, tag) = match d.level {
-                    Level::Error => (p.bad, "error"),
-                    Level::Warning => (p.accent, "warning"),
-                    Level::Info => (p.muted, "note"),
+                    Level::Error => (p.bad, t!("gui.level.error")),
+                    Level::Warning => (p.accent, t!("gui.level.warning")),
+                    Level::Info => (p.muted, t!("gui.level.note")),
                 };
-                let r = ui.label(RichText::new(format!("{tag} · {}: {}", d.subject, d.message)).color(c));
+                let r = ui.label(
+                    RichText::new(t!(
+                        "gui.findings.line",
+                        tag = tag.as_str(),
+                        subject = d.subject.as_str(),
+                        message = d.message.as_str()
+                    ))
+                    .color(c),
+                );
                 if r.clicked() {
                     self.canvas.selected = Some(d.subject.clone());
                 }
@@ -456,34 +579,29 @@ impl App {
         let left = (secs as i64) - since.elapsed().as_secs() as i64;
         if left <= 0 {
             self.confirm = None;
-            self.message = Some((false, "not confirmed: everything went back to the last confirmed state".into()));
+            self.message = Some((false, t!("gui.confirm.timeout")));
             return;
         }
-        egui::Window::new("Keep these changes?")
+        egui::Window::new(t!("gui.confirm.title"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 let p = theme::of(ui);
-                ui.label("The networks, the firewall or the routing changed. If you can still reach what you need, keep them.");
+                ui.label(t!("gui.confirm.body"));
                 if !self.confirm_risk.is_empty() {
-                    ui.label(
-                        RichText::new(format!(
-                            "This change takes {} (your uplink or a remote session). Keep it only if this window still answers you there; otherwise it goes back by itself.",
-                            self.confirm_risk.join(", ")
-                        ))
-                        .color(p.bad),
-                    );
+                    ui.label(RichText::new(t!("gui.confirm.risk", cards = self.confirm_risk.join(", "))).color(p.bad));
                 }
-                ui.label(RichText::new(format!("Back to the last confirmed state in {left} s")).font(theme::mono()).color(p.cool));
+                ui.label(RichText::new(t!("gui.confirm.countdown", secs = left)).font(theme::mono()).color(p.cool));
                 ui.horizontal(|ui| {
-                    let keep = egui::Button::new(RichText::new("Keep").color(p.accent_ink).strong()).fill(p.accent);
+                    let keep = egui::Button::new(RichText::new(t!("gui.confirm.keep")).color(p.accent_ink).strong())
+                        .fill(p.accent);
                     if ui.add(keep).clicked() {
-                        self.busy = Some("confirming".into());
+                        self.busy = Some(Busy::Confirming);
                         self.send(Req::Confirm(id.clone()));
                     }
-                    if ui.button("Revert now").clicked() {
-                        self.busy = Some("reverting".into());
+                    if ui.button(t!("gui.confirm.revert")).clicked() {
+                        self.busy = Some(Busy::Reverting);
                         self.send(Req::Revert(id.clone()));
                     }
                 });
@@ -493,7 +611,7 @@ impl App {
 
     fn networks_tab(&mut self, ui: &mut egui::Ui) {
         let Some(prof) = self.profile.as_mut() else {
-            ui.label("Open or create a profile first.");
+            ui.label(t!("gui.no_profile_yet"));
             return;
         };
         let pal = *theme::of(ui);
@@ -501,7 +619,7 @@ impl App {
         let mut set_secret: Option<(String, String)> = None;
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
-            ui.label(RichText::new("Networks").text_style(theme::section()));
+            ui.label(RichText::new(t!("gui.networks.title")).text_style(theme::section()));
             for n in &prof.networks {
                 let sel = self.selected_net.as_deref() == Some(n.id.as_str());
                 if ui
@@ -515,9 +633,12 @@ impl App {
                 }
             }
             ui.horizontal_wrapped(|ui| {
-                for (role, label) in
-                    [(Role::Ap, "+ AP"), (Role::Station, "+ Station"), (Role::Mesh, "+ Mesh"), (Role::Ibss, "+ IBSS")]
-                {
+                for (role, label) in [
+                    (Role::Ap, t!("gui.add.ap")),
+                    (Role::Station, t!("gui.add.station")),
+                    (Role::Mesh, t!("gui.add.mesh")),
+                    (Role::Ibss, t!("gui.add.ibss")),
+                ] {
                     if ui.button(label).clicked() {
                         let k = canvas::add(
                             prof,
@@ -532,34 +653,34 @@ impl App {
             });
             let ui = &mut cols[1];
             let Some(id) = self.selected_net.clone() else {
-                ui.label(RichText::new("Pick a network to edit it.").color(pal.muted));
+                ui.label(RichText::new(t!("gui.networks.pick")).color(pal.muted));
                 return;
             };
             let radios: Vec<String> = prof.radios.iter().map(|r| r.id.clone()).collect();
             let zones: Vec<String> = prof.zones.iter().map(|z| z.id.clone()).collect();
             let Some(n) = prof.networks.iter_mut().find(|n| n.id == id) else { return };
-            ui.label(RichText::new(format!("Network {id}")).text_style(theme::section()));
+            ui.label(RichText::new(t!("gui.networks.network", id = id.as_str())).text_style(theme::section()));
             egui::Grid::new("net-edit").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                ui.label("Enabled");
+                ui.label(t!("gui.net.enabled"));
                 changed |= ui.checkbox(&mut n.enabled, "").changed();
                 ui.end_row();
-                ui.label("Role");
+                ui.label(t!("gui.net.role"));
                 egui::ComboBox::from_id_salt("role").selected_text(n.role.label()).show_ui(ui, |ui| {
                     for r in [Role::Ap, Role::Station, Role::Mesh, Role::Ibss] {
                         changed |= ui.selectable_value(&mut n.role, r, r.label()).changed();
                     }
                 });
                 ui.end_row();
-                ui.label("Radio");
+                ui.label(t!("gui.net.radio"));
                 combo_str(ui, "radio", &mut n.radio, &radios, &mut changed);
                 ui.end_row();
-                ui.label(if n.role == Role::Mesh { "Mesh ID" } else { "SSID" });
+                ui.label(if n.role == Role::Mesh { t!("gui.net.mesh_id") } else { t!("gui.net.ssid") });
                 changed |= ui.text_edit_singleline(&mut n.ssid).changed();
                 ui.end_row();
-                ui.label("Hidden");
+                ui.label(t!("gui.net.hidden"));
                 changed |= ui.checkbox(&mut n.hidden, "").changed();
                 ui.end_row();
-                ui.label("Security");
+                ui.label(t!("gui.net.security"));
                 egui::ComboBox::from_id_salt("sec").selected_text(n.security.mode.label()).show_ui(ui, |ui| {
                     for m in [
                         SecMode::Open,
@@ -581,13 +702,13 @@ impl App {
                     changed |= ui
                         .checkbox(
                             &mut n.security.accept_broken_wep,
-                            RichText::new("I know WEP is broken").color(pal.bad),
+                            RichText::new(t!("gui.net.wep_ack")).color(pal.bad),
                         )
                         .changed();
                     ui.end_row();
                 }
                 if n.security.mode.needs_passphrase() {
-                    ui.label("Secret name");
+                    ui.label(t!("gui.net.secret_name"));
                     let mut s = n.security.secret.clone().unwrap_or_default();
                     if ui.text_edit_singleline(&mut s).changed() {
                         n.security.secret = if s.is_empty() { None } else { Some(s) };
@@ -600,32 +721,32 @@ impl App {
                             self.secret_for = name.clone();
                         }
                         let set = self.secrets.get(&name).is_some();
-                        ui.label(if set { "Passphrase (set)" } else { "Passphrase (not set)" });
+                        ui.label(if set { t!("gui.net.passphrase_set") } else { t!("gui.net.passphrase_unset") });
                         ui.horizontal(|ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.secret_input).password(true).desired_width(160.0),
                             );
-                            if ui.button("Store").clicked() && !self.secret_input.is_empty() {
+                            if ui.button(t!("gui.net.store")).clicked() && !self.secret_input.is_empty() {
                                 set_secret = Some((name.clone(), std::mem::take(&mut self.secret_input)));
                             }
                         });
                         ui.end_row();
                     }
                 }
-                ui.label("Zone");
+                ui.label(t!("gui.net.zone"));
                 combo_str(ui, "zone", &mut n.zone, &zones, &mut changed);
                 ui.end_row();
                 if n.role == Role::Ap {
-                    ui.label("Client isolation");
+                    ui.label(t!("gui.net.isolation"));
                     changed |= ui.checkbox(&mut n.isolate_clients, "").changed();
                     ui.end_row();
                 }
                 if matches!(n.role, Role::Ap | Role::Station) {
-                    ui.label("Bridge into LAN");
+                    ui.label(t!("gui.net.bridge"));
                     let mut b = n.bridge.clone().unwrap_or_default();
                     if ui
-                        .add(egui::TextEdit::singleline(&mut b).hint_text("none (own subnet); or br0, eth1"))
-                        .on_hover_text("Bridged: the clients join that wired LAN and its DHCP; no own subnet. Put the network in an uplink zone.")
+                        .add(egui::TextEdit::singleline(&mut b).hint_text(t!("gui.net.bridge_hint")))
+                        .on_hover_text(t!("gui.net.bridge_tooltip"))
                         .changed()
                     {
                         let b = b.trim();
@@ -635,18 +756,18 @@ impl App {
                     ui.end_row();
                 }
                 if n.role == Role::Station {
-                    ui.label("Address");
+                    ui.label(t!("gui.net.address"));
                     egui::ComboBox::from_id_salt("client").selected_text(format!("{:?}", n.client)).show_ui(ui, |ui| {
                         for c in [ClientMode::Dhcpcd, ClientMode::Networkd, ClientMode::Static, ClientMode::None] {
                             changed |= ui.selectable_value(&mut n.client, c, format!("{c:?}")).changed();
                         }
                     });
                     ui.end_row();
-                    ui.label("Host's default route");
+                    ui.label(t!("gui.net.default_route"));
                     changed |= ui.checkbox(&mut n.default_route, "").changed();
                     ui.end_row();
                 } else {
-                    ui.label("IPv4 subnet");
+                    ui.label(t!("gui.net.ipv4"));
                     let mut text = match n.ipv4 {
                         SubnetSel::Auto => "auto".to_string(),
                         SubnetSel::None => "none".to_string(),
@@ -664,14 +785,14 @@ impl App {
                         }
                     }
                     ui.end_row();
-                    ui.label("IPv6");
+                    ui.label(t!("gui.net.ipv6"));
                     egui::ComboBox::from_id_salt("v6").selected_text(format!("{:?}", n.ipv6)).show_ui(ui, |ui| {
                         for m in [Ipv6Mode::Off, Ipv6Mode::Slaac, Ipv6Mode::SlaacDhcp, Ipv6Mode::Dhcp] {
                             changed |= ui.selectable_value(&mut n.ipv6, m, format!("{m:?}")).changed();
                         }
                     });
                     ui.end_row();
-                    ui.label("DHCP server");
+                    ui.label(t!("gui.net.dhcp"));
                     egui::ComboBox::from_id_salt("dhcp").selected_text(format!("{:?}", n.dhcp)).show_ui(ui, |ui| {
                         for m in [DhcpServer::Dnsmasq, DhcpServer::Networkd, DhcpServer::None] {
                             changed |= ui.selectable_value(&mut n.dhcp, m, format!("{m:?}")).changed();
@@ -680,7 +801,7 @@ impl App {
                     ui.end_row();
                 }
             });
-            if ui.button(RichText::new("Remove this network").color(pal.bad)).clicked() {
+            if ui.button(RichText::new(t!("gui.net.remove")).color(pal.bad)).clicked() {
                 let _ = canvas::remove(prof, &format!("network:{id}"));
                 self.selected_net = None;
                 changed = true;
@@ -696,13 +817,13 @@ impl App {
 
     fn firewall_tab(&mut self, ui: &mut egui::Ui) {
         let Some(prof) = self.profile.as_mut() else {
-            ui.label("Open or create a profile first.");
+            ui.label(t!("gui.no_profile_yet"));
             return;
         };
         let pal = *theme::of(ui);
         let mut changed = false;
-        ui.label(RichText::new("What goes where").text_style(theme::section()));
-        ui.label(RichText::new("Rows: from. Columns: to. Networks in one zone always reach each other; everything else is dropped unless a cell allows it.").color(pal.muted));
+        ui.label(RichText::new(t!("gui.fw.title")).text_style(theme::section()));
+        ui.label(RichText::new(t!("gui.fw.help")).color(pal.muted));
         let zones: Vec<(String, ZoneKind)> = prof.zones.iter().map(|z| (z.id.clone(), z.kind)).collect();
         egui::Grid::new("matrix").striped(false).spacing([10.0, 6.0]).show(ui, |ui| {
             ui.label("");
@@ -718,7 +839,7 @@ impl App {
                         continue;
                     }
                     let cur = prof.policies.iter().find(|x| &x.from == from && &x.to == to).map(|x| x.action);
-                    let text = cur.map(|a| a.label()).unwrap_or("–");
+                    let text = cur.map(|a| a.label()).unwrap_or_else(|| "–".to_string());
                     egui::ComboBox::from_id_salt(format!("cell-{from}-{to}")).selected_text(text).width(150.0).show_ui(
                         ui,
                         |ui| {
@@ -734,7 +855,10 @@ impl App {
                             }
                             for o in opts {
                                 if ui
-                                    .selectable_label(cur == o, o.map(|a| a.label()).unwrap_or("– (nothing)"))
+                                    .selectable_label(
+                                        cur == o,
+                                        o.map(|a| a.label()).unwrap_or_else(|| t!("gui.fw.nothing")),
+                                    )
                                     .clicked()
                                 {
                                     prof.policies.retain(|x| !(&x.from == from && &x.to == to));
@@ -751,24 +875,26 @@ impl App {
             }
         });
         ui.add_space(8.0);
-        ui.label(RichText::new("Host access per zone").text_style(theme::section()));
+        ui.label(RichText::new(t!("gui.fw.host_access")).text_style(theme::section()));
         for z in prof.zones.iter_mut().filter(|z| z.kind == ZoneKind::Internal) {
             ui.horizontal(|ui| {
                 ui.label(&z.id);
-                for (a, l) in
-                    [(HostAccess::None, "DHCP/DNS only"), (HostAccess::Ssh, "+ SSH"), (HostAccess::All, "everything")]
-                {
+                for (a, l) in [
+                    (HostAccess::None, t!("gui.fw.access_none")),
+                    (HostAccess::Ssh, t!("gui.fw.access_ssh")),
+                    (HostAccess::All, t!("gui.fw.access_all")),
+                ] {
                     changed |= ui.selectable_value(&mut z.host_access, a, l).changed();
                 }
             });
         }
-        changed |= ui.checkbox(&mut prof.settings.nat66, "Allow IPv6 NAT (NAT66) to uplinks").changed();
+        changed |= ui.checkbox(&mut prof.settings.nat66, t!("gui.fw.nat66")).changed();
         if changed {
             self.changed();
         }
         if let Some(pl) = &self.plan {
             ui.add_space(8.0);
-            ui.label(RichText::new("The generated ruleset (table inet axross_wifi only)").text_style(theme::section()));
+            ui.label(RichText::new(t!("gui.fw.ruleset")).text_style(theme::section()));
             egui::ScrollArea::both().max_height(300.0).show(ui, |ui| {
                 ui.label(RichText::new(firewall::render(&pl.nft)).font(theme::mono()).color(pal.cool));
             });
@@ -781,13 +907,13 @@ impl App {
             None => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Reading the radios …");
+                    ui.label(t!("gui.radios.reading"));
                 });
             }
             Some(Err(e)) => {
-                ui.label(RichText::new("Could not read the radios").color(pal.bad).strong());
+                ui.label(RichText::new(t!("gui.radios.failed")).color(pal.bad).strong());
                 ui.label(RichText::new(e).font(theme::mono()));
-                if ui.button("Try again").clicked() {
+                if ui.button(t!("gui.radios.retry")).clicked() {
                     self.caps = None;
                     self.send(Req::Caps);
                 }
@@ -795,15 +921,15 @@ impl App {
             Some(Ok((caps, _))) => {
                 let caps = caps.clone();
                 ui.horizontal(|ui| {
-                    if ui.button("Refresh").clicked() {
+                    if ui.button(t!("gui.radios.refresh")).clicked() {
                         self.caps = None;
                         self.send(Req::Caps);
                     }
-                    ui.checkbox(&mut self.show_networks, "list the networks seen (not stored)");
+                    ui.checkbox(&mut self.show_networks, t!("gui.radios.show_networks"));
                 });
                 if let Some(prof) = self.profile.as_mut() {
                     let mut changed = false;
-                    ui.label(RichText::new("Radios in this profile").text_style(theme::section()));
+                    ui.label(RichText::new(t!("gui.radios.in_profile")).text_style(theme::section()));
                     for r in prof.radios.iter_mut() {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(&r.id).strong());
@@ -818,7 +944,7 @@ impl App {
                                 ChannelSel::Auto => "auto".to_string(),
                                 ChannelSel::Fixed(n) => n.to_string(),
                             };
-                            ui.label("channel");
+                            ui.label(t!("gui.radios.channel"));
                             if ui.add(egui::TextEdit::singleline(&mut ch).desired_width(64.0)).changed() {
                                 if ch == "auto" {
                                     r.channel = ChannelSel::Auto;
@@ -836,28 +962,24 @@ impl App {
                                     }
                                 });
                             let mut cc = r.country.clone().unwrap_or_default();
-                            ui.label("country");
+                            ui.label(t!("gui.radios.country"));
                             if ui.add(egui::TextEdit::singleline(&mut cc).char_limit(2).desired_width(56.0)).changed() {
                                 r.country = if cc.is_empty() { None } else { Some(cc.to_ascii_uppercase()) };
                                 changed = true;
                             }
                             changed |= ui.checkbox(&mut r.dfs, "DFS").changed();
                             changed |= ui
-                                .checkbox(&mut r.allow_uplink_takeover, "may take the uplink card")
-                                .on_hover_text("Also a card that carries the host's default route: that connection drops while the card is ours.")
+                                .checkbox(&mut r.allow_uplink_takeover, t!("gui.radios.take_uplink"))
+                                .on_hover_text(t!("gui.radios.take_uplink_tip"))
                                 .changed();
                             changed |= ui
-                                .checkbox(&mut r.force_session_takeover, "even with a remote session")
-                                .on_hover_text("Also a card that carries a connection from another machine (SSH): it drops. Apply then always asks to keep or revert; without an answer the card is handed back.")
+                                .checkbox(&mut r.force_session_takeover, t!("gui.radios.take_session"))
+                                .on_hover_text(t!("gui.radios.take_session_tip"))
                                 .changed();
                         });
                         if r.allow_uplink_takeover || r.force_session_takeover {
                             ui.label(
-                                RichText::new(format!(
-                                    "{}: taking this card may cut your own connection; unless you keep the change in time it is reverted",
-                                    r.id
-                                ))
-                                .color(pal.accent),
+                                RichText::new(t!("gui.radios.take_warning", id = r.id.as_str())).color(pal.accent),
                             );
                         }
                     }
@@ -873,7 +995,7 @@ impl App {
                                 r.matcher.phy.as_deref() == Some(phy.name.as_str())
                                     || r.matcher.mac.map(|m| m.to_string()) == phy.mac
                             })
-                            && ui.button(format!("Use {} in this profile", phy.name)).clicked()
+                            && ui.button(t!("gui.radios.use", phy = phy.name.as_str())).clicked()
                         {
                             let k = canvas::add(
                                 prof,
@@ -891,8 +1013,8 @@ impl App {
                             }
                             self.dirty = true;
                         }
-                        if !self.demo && ui.button(format!("Survey {}", phy.name)).clicked() {
-                            self.busy = Some(format!("surveying {}", phy.name));
+                        if !self.demo && ui.button(t!("gui.radios.survey", phy = phy.name.as_str())).clicked() {
+                            self.busy = Some(Busy::Surveying(phy.name.clone()));
                             self.send(Req::Scan(phy.name.clone(), self.show_networks));
                         }
                     });
@@ -915,17 +1037,17 @@ impl App {
                 let running = u["running"].as_bool() == Some(true);
                 let failed = u["failed"].as_bool() == Some(true);
                 ui.label(
-                    RichText::new(format!(
-                        "{}  {}  restarts {}",
-                        u["id"].as_str().unwrap_or(""),
-                        if failed {
-                            "failed"
+                    RichText::new(t!(
+                        "gui.log.unit",
+                        id = u["id"].as_str().unwrap_or(""),
+                        state = if failed {
+                            t!("gui.log.failed")
                         } else if running {
-                            "running"
+                            t!("gui.log.running")
                         } else {
-                            "restarting"
+                            t!("gui.log.restarting")
                         },
-                        u["restarts"]
+                        restarts = u["restarts"].to_string()
                     ))
                     .font(theme::mono())
                     .color(if failed {
@@ -938,9 +1060,7 @@ impl App {
                 );
             }
         } else {
-            ui.label(
-                RichText::new("The helper is not reachable: nothing runs, or it is not installed.").color(pal.muted),
-            );
+            ui.label(RichText::new(t!("gui.log.helper_down")).color(pal.muted));
         }
         ui.separator();
         egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
@@ -949,6 +1069,25 @@ impl App {
             }
         });
     }
+}
+
+/// What the helper said about a job, after the name of the job in the language in use (the
+/// helper's own words stay as they are: they come from the system's tools).
+fn job_line(what: &str, detail: &str) -> String {
+    let name = match what {
+        "apply" => t!("gui.job.apply"),
+        "stop" => t!("gui.job.stop"),
+        "confirm" => t!("gui.job.confirm"),
+        "revert" => t!("gui.job.revert"),
+        "demo" => t!("gui.job.demo"),
+        other => other.to_string(),
+    };
+    t!("gui.job.line", what = name, detail = detail)
+}
+
+/// An error of the client (the connection, the files) as the window says it.
+fn localize(e: &str) -> String {
+    axross_wifi_client::helper::localize(e)
 }
 
 fn combo_str(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[String], changed: &mut bool) {
@@ -968,7 +1107,7 @@ fn survey_view(ui: &mut egui::Ui, v: &serde_json::Value) {
     egui::Frame::new().fill(pal.paper2).stroke(Stroke::new(1.0, pal.rule)).inner_margin(egui::Margin::same(12)).show(
         ui,
         |ui| {
-            ui.label(RichText::new(format!("Channel survey of {}", s.phy)).text_style(theme::section()));
+            ui.label(RichText::new(t!("gui.survey.title", phy = s.phy.as_str())).text_style(theme::section()));
             let max = s.channels.iter().map(|c| c.networks).max().unwrap_or(1).max(1) as f32;
             for c in &s.channels {
                 ui.horizontal(|ui| {
@@ -978,11 +1117,17 @@ fn survey_view(ui: &mut egui::Ui, v: &serde_json::Value) {
                     ui.painter().rect_filled(r, 2.0, pal.paper3);
                     ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(w, 10.0)), 2.0, pal.cool);
                     ui.label(
-                        RichText::new(format!(
-                            "{} networks{}{}",
-                            c.networks,
-                            c.busy.map(|b| format!(", {:.0}% busy", b * 100.0)).unwrap_or_default(),
-                            c.strongest_dbm.map(|d| format!(", strongest {d:.0} dBm")).unwrap_or_default()
+                        RichText::new(t!(
+                            "gui.survey.row",
+                            count = c.networks as usize,
+                            busy = c
+                                .busy
+                                .map(|b| format!(", {}", t!("gui.survey.busy", percent = format!("{:.0}", b * 100.0))))
+                                .unwrap_or_default(),
+                            strongest = c
+                                .strongest_dbm
+                                .map(|d| format!(", {}", t!("gui.survey.strongest", dbm = format!("{d:.0}"))))
+                                .unwrap_or_default()
                         ))
                         .color(pal.cool),
                     );
@@ -991,13 +1136,20 @@ fn survey_view(ui: &mut egui::Ui, v: &serde_json::Value) {
             if let Some(r) = v["recommended"].as_array() {
                 for x in r {
                     ui.label(
-                        RichText::new(format!("Recommended in {}: channel {}", x[0].as_str().unwrap_or(""), x[1]))
-                            .color(pal.accent),
+                        RichText::new(t!(
+                            "gui.survey.recommended",
+                            band = x[0].as_str().unwrap_or(""),
+                            channel = x[1].to_string()
+                        ))
+                        .color(pal.accent),
                     );
                 }
             }
             for n in &s.networks {
-                ui.label(RichText::new(format!("{:?} on {} MHz", n.ssid, n.freq_mhz)).color(pal.muted));
+                ui.label(
+                    RichText::new(t!("gui.survey.seen", ssid = format!("{:?}", n.ssid), mhz = n.freq_mhz))
+                        .color(pal.muted),
+                );
             }
         },
     );
@@ -1027,18 +1179,18 @@ impl App {
                     let mut add: Option<NewNode> = None;
                     ui.horizontal_wrapped(|ui| {
                         for (w, l) in [
-                            (NewNode::Network(Role::Ap), "+ AP"),
-                            (NewNode::Network(Role::Station), "+ Station"),
-                            (NewNode::Network(Role::Mesh), "+ Mesh"),
-                            (NewNode::Network(Role::Ibss), "+ IBSS"),
-                            (NewNode::Zone, "+ Zone"),
-                            (NewNode::Uplink, "+ Uplink"),
+                            (NewNode::Network(Role::Ap), t!("gui.add.ap")),
+                            (NewNode::Network(Role::Station), t!("gui.add.station")),
+                            (NewNode::Network(Role::Mesh), t!("gui.add.mesh")),
+                            (NewNode::Network(Role::Ibss), t!("gui.add.ibss")),
+                            (NewNode::Zone, t!("gui.add.zone")),
+                            (NewNode::Uplink, t!("gui.add.uplink")),
                         ] {
                             if ui.button(l).clicked() {
                                 add = Some(w);
                             }
                         }
-                        ui.label(RichText::new("Drag from a port: network to radio, network to zone, zone to zone or uplink (a policy). Click a policy to change it; Delete removes the selection.").small());
+                        ui.label(RichText::new(t!("gui.canvas.hint")).small());
                     });
                     let mut changed = false;
                     if let Some(w) = add {
@@ -1054,7 +1206,7 @@ impl App {
                     }
                 } else {
                     ui.add_space(40.0);
-                    ui.label(RichText::new("No profile yet: type a name in the top bar and press New.").text_style(theme::section()));
+                    ui.label(RichText::new(t!("gui.canvas.no_profile")).text_style(theme::section()));
                 }
             }
             Tab::Networks => self.networks_tab(ui),
@@ -1076,6 +1228,7 @@ mod tests {
     /// the canvas and the matrix show its policies.
     #[test]
     fn every_tab_in_demo_mode() {
+        let _lang = crate::testlang::english();
         let ctx = egui::Context::default();
         let dir = std::env::temp_dir().join(format!("axw-gui-{}", std::process::id()));
         let w = start(ctx.clone(), Source::Demo, axross_wifi_client::store::Store::at(&dir));

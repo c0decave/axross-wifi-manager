@@ -2,6 +2,7 @@
 //! do (the same facts as `axross-wifi caps`).
 
 use axross_wifi_core::caps::{Assessment, Phy, Support, SystemCaps};
+use axross_wifi_core::t;
 use egui::{CornerRadius, Margin, RichText, Stroke};
 
 use crate::theme::{self, Palette};
@@ -12,7 +13,7 @@ fn support_chip(ui: &mut egui::Ui, p: &Palette, label: &str, s: &Support) {
         Support::Likely(_) => (p.accent, p.accent_soft),
         Support::No(_) => (p.muted, p.paper3),
     };
-    let r = theme::chip(ui, &format!("{label}: {}", s.word()), fg, bg);
+    let r = theme::chip(ui, &t!("caps.chip", label = label, state = s.word()), fg, bg);
     match s {
         Support::Yes => {}
         Support::No(why) | Support::Likely(why) => {
@@ -32,20 +33,18 @@ fn kv(ui: &mut egui::Ui, p: &Palette, k: &str, v: &str) {
 pub fn show(ui: &mut egui::Ui, caps: &SystemCaps) {
     let p = theme::of(ui);
     if let Some(r) = &caps.regulatory {
-        kv(ui, p, "Regulatory domain", &format!("{} ({})", r.alpha2, r.dfs_region.label()));
+        kv(ui, p, &t!("caps.regulatory"), &format!("{} ({})", r.alpha2, r.dfs_region.label()));
     }
     if caps.phys.is_empty() {
         ui.add_space(24.0);
-        ui.label(RichText::new("No Wi-Fi radios found.").text_style(theme::section()));
-        ui.label(
-            RichText::new("Plug in a USB stick or check that its driver is loaded (`lsmod`, `dmesg`).").color(p.muted),
-        );
+        ui.label(RichText::new(t!("caps.none")).text_style(theme::section()));
+        ui.label(RichText::new(t!("caps.none_hint")).color(p.muted));
     }
     for phy in &caps.phys {
         card(ui, p, phy);
     }
     for n in &caps.notes {
-        ui.label(RichText::new(format!("Note: {n}")).color(p.muted).small());
+        ui.label(RichText::new(t!("caps.note", note = n.as_str())).color(p.muted).small());
     }
 }
 
@@ -79,19 +78,19 @@ fn card(ui: &mut egui::Ui, p: &Palette, phy: &Phy) {
             });
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                support_chip(ui, p, &format!("AP ×{}", a.max_ap), &a.ap);
-                support_chip(ui, p, &format!("Station ×{}", a.max_station), &a.station);
-                support_chip(ui, p, "AP + Station", &a.ap_and_station);
+                support_chip(ui, p, &t!("caps.chip.ap", max = a.max_ap), &a.ap);
+                support_chip(ui, p, &t!("caps.chip.station", max = a.max_station), &a.station);
+                support_chip(ui, p, &t!("caps.chip.ap_station"), &a.ap_and_station);
                 support_chip(ui, p, "Mesh", &a.mesh);
                 support_chip(ui, p, "IBSS", &a.ibss);
-                support_chip(ui, p, "Monitor", &a.monitor);
+                support_chip(ui, p, &t!("caps.chip.monitor"), &a.monitor);
             });
             ui.horizontal_wrapped(|ui| {
                 support_chip(ui, p, "WPA2", &a.wpa2_psk);
                 support_chip(ui, p, "WPA3-SAE", &a.wpa3_sae);
                 support_chip(ui, p, "OWE", &a.owe);
                 support_chip(ui, p, "PMF", &a.pmf);
-                support_chip(ui, p, "Enterprise", &a.enterprise);
+                support_chip(ui, p, &t!("caps.chip.enterprise"), &a.enterprise);
                 support_chip(ui, p, "WEP", &a.wep);
                 support_chip(ui, p, "DFS", &a.dfs);
             });
@@ -104,11 +103,11 @@ fn card(ui: &mut egui::Ui, p: &Palette, phy: &Phy) {
                     ui,
                     p,
                     &b.band.label(),
-                    &format!("{enabled} channels, {ap} for AP, {radar} DFS · {}", b.standards().join(", ")),
+                    &t!("caps.band", enabled = enabled, ap = ap, radar = radar, standards = b.standards().join(", ")),
                 );
             }
             if phy.combinations.is_empty() {
-                kv(ui, p, "Combinations", "none advertised: one interface at a time");
+                kv(ui, p, &t!("caps.combinations"), &t!("caps.combinations_none"));
             }
             for (i, c) in phy.combinations.iter().enumerate() {
                 let limits: Vec<String> = c
@@ -122,8 +121,13 @@ fn card(ui: &mut egui::Ui, p: &Palette, phy: &Phy) {
                 kv(
                     ui,
                     p,
-                    &format!("Combination {}", i + 1),
-                    &format!("{}; total ≤ {}; channels ≤ {}", limits.join(", "), c.max_interfaces, c.num_channels),
+                    &t!("caps.combination", index = i + 1),
+                    &t!(
+                        "caps.combination_limits",
+                        limits = limits.join(", "),
+                        total = c.max_interfaces,
+                        channels = c.num_channels
+                    ),
                 );
             }
             for r in &phy.radios {
@@ -132,16 +136,16 @@ fn card(ui: &mut egui::Ui, p: &Palette, phy: &Phy) {
                 kv(
                     ui,
                     p,
-                    &format!("Radio {}", r.index),
-                    &format!("{}; {} combination(s) of its own", ranges.join(", "), r.combinations.len()),
+                    &t!("caps.radio", index = r.index),
+                    &t!("caps.radio_combinations", ranges = ranges.join(", "), count = r.combinations.len()),
                 );
             }
             let ciphers: Vec<String> = phy.ciphers.iter().map(|c| c.name()).collect();
-            kv(ui, p, "Ciphers", &ciphers.join(", "));
+            kv(ui, p, &t!("caps.ciphers"), &ciphers.join(", "));
             if !phy.interfaces.is_empty() {
                 let ifs: Vec<String> =
                     phy.interfaces.iter().map(|i| format!("{} ({})", i.name, i.iftype.label())).collect();
-                kv(ui, p, "Interfaces", &ifs.join(", "));
+                kv(ui, p, &t!("caps.interfaces"), &ifs.join(", "));
             }
         });
 }

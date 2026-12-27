@@ -1,4 +1,51 @@
 # axross-wifi-manager texts (es). Generated order: sorted by key.
+canvas.action.allow	permitir
+canvas.action.deny	denegar
+canvas.action.internet	internet
+canvas.action.nat	NAT
+canvas.err.bad_node	nodo no válido
+canvas.err.no_connect	eso no se puede conectar ahí
+canvas.err.no_network	no existe esa red
+canvas.err.policy_exists	ya existe una política {from} -> {to}: haz clic en ella para cambiarla
+canvas.err.radio_in_use	hay redes que usan el radio {id}: muévelas o elimínalas primero
+canvas.err.same_zone	una política une dos zonas distintas
+canvas.err.zone_in_use	hay redes en la zona {id}: muévelas primero
+canvas.msg.in_zone	{net} está ahora en la zona {zone}
+canvas.msg.policy	{from} -> {to}: {action}
+canvas.msg.removed	{key} eliminado
+canvas.msg.uses_radio	{net} usa ahora el radio {radio}
+canvas.net.off	apagada
+canvas.problems.one	{count} problema
+canvas.problems.other	{count} problemas
+canvas.radio.not_found	no encontrado
+canvas.remove_policy	Quitar esta política
+canvas.role.ap	AP
+canvas.role.ibss	IBSS
+canvas.role.mesh	mesh
+canvas.role.station	estación
+canvas.zone.empty	vacía
+canvas.zone.uplink	uplink
+canvas.zone.zone	zona
+caps.band	{enabled} canales, {ap} para AP, {radar} DFS · {standards}
+caps.chip	{label}: {state}
+caps.chip.ap	AP ×{max}
+caps.chip.ap_station	AP + estación
+caps.chip.enterprise	Enterprise
+caps.chip.monitor	Monitor
+caps.chip.station	Estación ×{max}
+caps.ciphers	Cifrados
+caps.combination	Combinación {index}
+caps.combination_limits	{limits}; total ≤ {total}; canales ≤ {channels}
+caps.combinations	Combinaciones
+caps.combinations_none	ninguna anunciada: una interfaz a la vez
+caps.interfaces	Interfaces
+caps.none	No se encontraron radios Wi-Fi.
+caps.none_hint	Conecta una tarjeta USB o comprueba que su controlador esté cargado (`lsmod`, `dmesg`).
+caps.note	Nota: {note}
+caps.radio	Radio {index}
+caps.radio_combinations.one	{ranges}; {count} combinación propia
+caps.radio_combinations.other	{ranges}; {count} combinaciones propias
+caps.regulatory	Dominio regulatorio
 cli.autostart.disabled	ningún perfil se levanta en el arranque
 cli.autostart.enabled	{name} se levanta en cada arranque (sus secretos se guardan para root en /var/lib/axross-wifi)
 cli.autostart.status_off	inicio automático: desactivado
@@ -169,8 +216,146 @@ combo.prefix	combinación {index}: {reason}
 combo.radio_prefix	radio {radio}, combinación {index}: {reason}
 combo.too_many.one	{count} interfaz, como máximo {max} a la vez
 combo.too_many.other	{count} interfaces, como máximo {max} a la vez
+detach.failed	no se pudo iniciar:
+detach.log_hint	su registro: {path}; --foreground lo ejecuta en este terminal
+detach.no_background	no se pudo iniciar en segundo plano ({detail}) - iniciado aquí
+detach.no_log	no puede escribir su registro {path} - iniciado en primer plano
+detach.starting	se está iniciando en segundo plano (su registro: {path})
 gen.unsafe_identity	una identidad EAP no es segura para escribirse
 gen.unsafe_value	interno: el valor de {key} en {file} no es seguro para escribirse
+gui.add.ap	+ Punto de acceso
+gui.add.ibss	+ IBSS
+gui.add.mesh	+ Mesh
+gui.add.station	+ Estación
+gui.add.uplink	+ Uplink
+gui.add.zone	+ Zona
+gui.busy.applying	aplicando {name}
+gui.busy.confirming	confirmando
+gui.busy.reverting	revirtiendo
+gui.busy.stopping	deteniendo
+gui.busy.surveying	sondeando {phy}
+gui.canvas.hint	Arrastra desde un puerto: red a radio, red a zona, zona a zona o uplink (una política). Haz clic en una política para cambiarla; Supr elimina la selección.
+gui.canvas.no_profile	Aún no hay perfil: escribe un nombre en la barra superior y pulsa «Nuevo».
+gui.cli.help.detach	aufforderung kommt zurück (seine Ausgabe: ~/.local/state/axross-wifi-manager/detached.log).
+gui.cli.help.foreground	quedarse en el terminal
+gui.cli.help.lang	el idioma de la ventana (también AXROSS_LANG)
+gui.cli.replay_needs_file	--replay ARCHIVO
+gui.cli.unknown_option	opción desconocida {option}
+gui.confirm.body	Han cambiado las redes, el cortafuegos o el enrutamiento. Si aún puedes llegar a lo que necesitas, consérvalos.
+gui.confirm.countdown	Vuelta al último estado confirmado en {secs} s
+gui.confirm.keep	Conservar
+gui.confirm.revert	Revertir ahora
+gui.confirm.risk	Este cambio toma {cards} (tu uplink o una sesión remota). Consérvalo solo si esta ventana aún te responde allí; si no, se revierte por sí solo.
+gui.confirm.timeout	sin confirmar: todo volvió al último estado confirmado
+gui.confirm.title	¿Conservar estos cambios?
+gui.findings.line	{tag} · {subject}: {message}
+gui.findings.none	Sin hallazgos: el plan encaja con los radios.
+gui.findings.radios_error	Radios: {detail}
+gui.fw.access_all	todo
+gui.fw.access_none	solo DHCP/DNS
+gui.fw.access_ssh	+ SSH
+gui.fw.help	Filas: desde. Columnas: hacia. Las redes de una misma zona siempre se alcanzan; todo lo demás se descarta salvo que una celda lo permita.
+gui.fw.host_access	Acceso al equipo por zona
+gui.fw.nat66	Permitir NAT IPv6 (NAT66) hacia los uplinks
+gui.fw.nothing	– (nada)
+gui.fw.ruleset	El conjunto de reglas generado (solo la tabla inet axross_wifi)
+gui.fw.title	Qué va adónde
+gui.iwd.banner	iwd gestiona {cards}: no puede soltar una tarjeta mientras funciona.
+gui.iwd.button	Dejar que el asistente reinicie iwd sin ella
+gui.iwd.tooltip	iwd se reinicia (sus otras conexiones se cortan un momento) y se reinicia como antes cuando detienes o revirtes
+gui.job.apply	aplicar
+gui.job.confirm	conservar
+gui.job.demo	demo
+gui.job.line	{what}: {detail}
+gui.job.revert	revertir
+gui.job.stop	detener
+gui.lang.system	Sistema
+gui.lang.tooltip	Idioma de la ventana
+gui.level.error	error
+gui.level.note	nota
+gui.level.warning	aviso
+gui.log.failed	falló
+gui.log.helper_down	El asistente no está accesible: no hay nada en marcha, o no está instalado.
+gui.log.restarting	reiniciando
+gui.log.running	en marcha
+gui.log.unit	{id}  {state}  reinicios {restarts}
+gui.msg.bad_name	un nombre nuevo: letras minúsculas, dígitos y «-»
+gui.msg.no_longer_pending	el cambio ya no está pendiente (conservado o revertido: consulta el registro)
+gui.msg.saved	guardado
+gui.msg.scan_failed	sondeo: {detail}
+gui.net.address	Dirección
+gui.net.bridge	Puente hacia la LAN
+gui.net.bridge_hint	ninguno (subred propia); o br0, eth1
+gui.net.bridge_tooltip	Puente: los clientes se unen a esa LAN cableada y a su DHCP; sin subred propia. Pon la red en una zona de uplink.
+gui.net.default_route	Ruta predeterminada del equipo
+gui.net.dhcp	Servidor DHCP
+gui.net.enabled	Activada
+gui.net.hidden	Oculta
+gui.net.ipv4	Subred IPv4
+gui.net.ipv6	IPv6
+gui.net.isolation	Aislamiento de clientes
+gui.net.mesh_id	ID de mesh
+gui.net.passphrase_set	Contraseña (definida)
+gui.net.passphrase_unset	Contraseña (sin definir)
+gui.net.radio	Radio
+gui.net.remove	Quitar esta red
+gui.net.role	Rol
+gui.net.secret_name	Nombre del secreto
+gui.net.security	Seguridad
+gui.net.ssid	SSID
+gui.net.store	Guardar
+gui.net.wep_ack	Sé que WEP está roto
+gui.net.zone	Zona
+gui.networks.network	Red {id}
+gui.networks.pick	Elige una red para editarla.
+gui.networks.title	Redes
+gui.no_profile_yet	Abre o crea primero un perfil.
+gui.radios.channel	canal
+gui.radios.country	país
+gui.radios.failed	No se pudieron leer los radios
+gui.radios.in_profile	Radios de este perfil
+gui.radios.reading	Leyendo los radios …
+gui.radios.refresh	Actualizar
+gui.radios.retry	Reintentar
+gui.radios.show_networks	listar las redes vistas (no se guardan)
+gui.radios.survey	Sondear {phy}
+gui.radios.take_session	incluso con una sesión remota
+gui.radios.take_session_tip	También una tarjeta que lleva una conexión de otro equipo (SSH): se corta. Aplicar pregunta entonces siempre si conservar o revertir; sin respuesta la tarjeta se devuelve.
+gui.radios.take_uplink	puede tomar la tarjeta del uplink
+gui.radios.take_uplink_tip	También una tarjeta que lleva la ruta predeterminada del equipo: esa conexión se corta mientras la tarjeta sea nuestra.
+gui.radios.take_warning	{id}: tomar esta tarjeta puede cortar tu propia conexión; si no conservas el cambio a tiempo, se revierte
+gui.radios.use	Usar {phy} en este perfil
+gui.state.demo	demo
+gui.state.helper_down	asistente inaccesible
+gui.state.helper_wait	asistente: …
+gui.state.nothing	no hay nada en marcha
+gui.state.running	en marcha: {name}
+gui.survey.busy	{percent}% ocupado
+gui.survey.recommended	Recomendado en {band}: canal {channel}
+gui.survey.row.one	{count} red{busy}{strongest}
+gui.survey.row.other	{count} redes{busy}{strongest}
+gui.survey.seen	{ssid} en {mhz} MHz
+gui.survey.strongest	más fuerte {dbm} dBm
+gui.survey.title	Sondeo de canales de {phy}
+gui.tab.canvas	Lienzo
+gui.tab.firewall	Cortafuegos
+gui.tab.log	Registro
+gui.tab.networks	Redes
+gui.tab.radios	Radios
+gui.top.apply	Aplicar
+gui.top.apply_errors	el perfil tiene errores (ver abajo)
+gui.top.delete	Eliminar
+gui.top.delete_sure	¿Eliminar {name} de verdad?
+gui.top.demo_hover	modo demo: no se aplica nada
+gui.top.keep_it	Conservar
+gui.top.new	Nuevo
+gui.top.new_profile	perfil nuevo
+gui.top.no_profile	sin perfil
+gui.top.save	Guardar
+gui.top.save_dirty	Guardar *
+gui.top.stop	Detener
+gui.top.theme_graphite	Grafito
+gui.top.theme_paper	Papel
 host.package.either	{deb} (Debian/Ubuntu) o {rpm} (Fedora/Arch)
 host.package.its_own	su paquete
 label.action.allow	permitir
@@ -238,8 +423,8 @@ plan.host.dhcpcd_uplink	dhcpcd funciona como gestor del sistema: nuestro dhcpcd 
 plan.host.missing_program	{program} no está instalado: instala el paquete {package}
 plan.iface.in_use_by	{ifname} lo usa {process}; páralo primero
 plan.iface.missing	en este equipo no hay ninguna interfaz {ifname}
+plan.match.ambiguous	coincide más de un radio; usa match.mac
 plan.match.exactly_one	indica exactamente uno de match.mac, match.phy, match.usb, match.pci
-plan.match.many	coincide más de un radio; usa match.mac
 plan.match.none	ningún radio coincide (¿está conectada la tarjeta USB?)
 plan.net.beacon_interval	beacon_interval: de 15 a 65535 TU
 plan.net.default_route	default_route es solo para estaciones
@@ -420,3 +605,7 @@ support.no_type	el controlador no ofrece el tipo {type}
 support.no_wep	sin cifrado WEP
 support.no_wpa3_pmf	WPA3 necesita protección de tramas de gestión (sin cifrado BIP)
 support.yes	sí
+worker.connection	la conexión con el asistente
+worker.demo_mode	modo demo
+worker.demo_stays	el perfil de demostración se queda
+worker.no_thread	no hay hilo de trabajo: {detail}

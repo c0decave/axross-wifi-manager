@@ -13,6 +13,7 @@ use axross_wifi_core::plan::{Level, Plan};
 use axross_wifi_core::profile::{
     Action, Band, ChannelSel, HostAccess, Network, Policy, Profile, Radio, RadioMatch, Role, Zone, ZoneKind,
 };
+use axross_wifi_core::t;
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 
 use crate::theme::{self, Palette};
@@ -66,12 +67,12 @@ pub enum Edge {
     Policy { from: String, to: String, action: Action },
 }
 
-fn role_word(r: Role) -> &'static str {
+fn role_word(r: Role) -> String {
     match r {
-        Role::Ap => "AP",
-        Role::Station => "station",
-        Role::Mesh => "mesh",
-        Role::Ibss => "IBSS",
+        Role::Ap => t!("canvas.role.ap"),
+        Role::Station => t!("canvas.role.station"),
+        Role::Mesh => t!("canvas.role.mesh"),
+        Role::Ibss => t!("canvas.role.ibss"),
     }
 }
 
@@ -95,7 +96,7 @@ pub fn nodes(p: &Profile, caps: Option<&SystemCaps>) -> Vec<Node> {
                 Some(d) => format!("{} · {d}", ph.name),
                 None => ph.name.clone(),
             },
-            None => "not found".into(),
+            None => t!("canvas.radio.not_found"),
         };
         let aps = p.networks.iter().filter(|n| n.enabled && n.radio == r.id && n.role == Role::Ap).count();
         if let Some(ph) = phy {
@@ -123,7 +124,12 @@ pub fn nodes(p: &Profile, caps: Option<&SystemCaps>) -> Vec<Node> {
             id: n.id.clone(),
             kind: Kind::Network,
             pos,
-            title: format!("{} {}{}", role_word(n.role), shown(&n.ssid), if n.enabled { "" } else { " (off)" }),
+            title: format!(
+                "{} {}{}",
+                role_word(n.role),
+                shown(&n.ssid),
+                if n.enabled { String::new() } else { format!(" ({})", t!("canvas.net.off")) }
+            ),
             subtitle: n.security.mode.label().to_string(),
         });
     }
@@ -143,8 +149,12 @@ pub fn nodes(p: &Profile, caps: Option<&SystemCaps>) -> Vec<Node> {
             id: z.id.clone(),
             kind,
             pos,
-            title: format!("{} {}", if kind == Kind::Uplink { "uplink" } else { "zone" }, z.id),
-            subtitle: if members.is_empty() { "empty".into() } else { members.join(", ") },
+            title: format!(
+                "{} {}",
+                if kind == Kind::Uplink { t!("canvas.zone.uplink") } else { t!("canvas.zone.zone") },
+                z.id
+            ),
+            subtitle: if members.is_empty() { t!("canvas.zone.empty") } else { members.join(", ") },
         });
     }
     v
@@ -204,52 +214,52 @@ pub fn hit_port(nodes: &[Node], p: Pos2, radius: f32) -> Option<(usize, Port)> {
 pub fn connect(p: &mut Profile, from: &Node, port: Port, to: &Node) -> Result<String, String> {
     match (port, to.kind) {
         (Port::NetRadio, Kind::Radio) => {
-            let n = p.networks.iter_mut().find(|n| n.id == from.id).ok_or("no such network")?;
+            let n = p.networks.iter_mut().find(|n| n.id == from.id).ok_or_else(|| t!("canvas.err.no_network"))?;
             n.radio = to.id.clone();
-            Ok(format!("{} now uses radio {}", from.id, to.id))
+            Ok(t!("canvas.msg.uses_radio", net = from.id.as_str(), radio = to.id.as_str()))
         }
         (Port::NetZone, Kind::Zone | Kind::Uplink) => {
-            let n = p.networks.iter_mut().find(|n| n.id == from.id).ok_or("no such network")?;
+            let n = p.networks.iter_mut().find(|n| n.id == from.id).ok_or_else(|| t!("canvas.err.no_network"))?;
             n.zone = to.id.clone();
-            Ok(format!("{} is now in zone {}", from.id, to.id))
+            Ok(t!("canvas.msg.in_zone", net = from.id.as_str(), zone = to.id.as_str()))
         }
         (Port::ZoneOut, Kind::Zone | Kind::Uplink) => {
             if from.id == to.id {
-                return Err("a policy joins two different zones".into());
+                return Err(t!("canvas.err.same_zone"));
             }
             if p.policies.iter().any(|x| x.from == from.id && x.to == to.id) {
-                return Err(format!("there is a policy {} -> {} already: click it to change it", from.id, to.id));
+                return Err(t!("canvas.err.policy_exists", from = from.id.as_str(), to = to.id.as_str()));
             }
             let action = if to.kind == Kind::Uplink { Action::Internet } else { Action::Allow };
             p.policies.push(Policy { from: from.id.clone(), to: to.id.clone(), action });
-            Ok(format!("{} -> {}: {}", from.id, to.id, action.label()))
+            Ok(t!("canvas.msg.policy", from = from.id.as_str(), to = to.id.as_str(), action = action.label()))
         }
-        _ => Err("that does not connect there".into()),
+        _ => Err(t!("canvas.err.no_connect")),
     }
 }
 
 /// Remove a node (refused while others depend on it).
 pub fn remove(p: &mut Profile, key: &str) -> Result<String, String> {
-    let (kind, id) = key.split_once(':').ok_or("bad node")?;
+    let (kind, id) = key.split_once(':').ok_or_else(|| t!("canvas.err.bad_node"))?;
     match kind {
         "radio" => {
             if p.networks.iter().any(|n| n.radio == id) {
-                return Err(format!("networks use radio {id}: move or remove them first"));
+                return Err(t!("canvas.err.radio_in_use", id = id));
             }
             p.radios.retain(|r| r.id != id);
         }
         "network" => p.networks.retain(|n| n.id != id),
         "zone" => {
             if p.networks.iter().any(|n| n.zone == id) {
-                return Err(format!("networks are in zone {id}: move them first"));
+                return Err(t!("canvas.err.zone_in_use", id = id));
             }
             p.zones.retain(|z| z.id != id);
             p.policies.retain(|x| x.from != id && x.to != id);
         }
-        _ => return Err("bad node".into()),
+        _ => return Err(t!("canvas.err.bad_node")),
     }
     p.layout.remove(key);
-    Ok(format!("removed {key}"))
+    Ok(t!("canvas.msg.removed", key = key))
 }
 
 fn free_id(p: &Profile, base: &str) -> String {
@@ -361,12 +371,12 @@ fn action_color(p: &Palette, a: Action) -> Color32 {
     }
 }
 
-fn action_short(a: Action) -> &'static str {
+fn action_short(a: Action) -> String {
     match a {
-        Action::Allow => "allow",
-        Action::Nat => "NAT",
-        Action::Internet => "internet",
-        Action::Deny => "deny",
+        Action::Allow => t!("canvas.action.allow"),
+        Action::Nat => t!("canvas.action.nat"),
+        Action::Internet => t!("canvas.action.internet"),
+        Action::Deny => t!("canvas.action.deny"),
     }
 }
 
@@ -450,11 +460,8 @@ pub fn show(
                     let c = action_color(&pal, *action);
                     wire(&painter, s, t, Stroke::new(if selected { 3.5 } else { 2.0 }, c));
                     let mid = pos2((s.x + t.x) / 2.0, (s.y + t.y) / 2.0);
-                    let galley = painter.layout_no_wrap(
-                        action_short(*action).into(),
-                        FontId::proportional(12.0 * zoom.max(0.7)),
-                        c,
-                    );
+                    let galley =
+                        painter.layout_no_wrap(action_short(*action), FontId::proportional(12.0 * zoom.max(0.7)), c);
                     let r = Rect::from_center_size(mid, galley.size() + vec2(12.0, 6.0));
                     painter.rect(
                         r,
@@ -518,7 +525,7 @@ pub fn show(
                 painter.text(
                     r.left_top() + vec2(10.0, 47.0) * zoom,
                     Align2::LEFT_TOP,
-                    format!("{} problem(s)", errs.len()),
+                    t!("canvas.problems", count = errs.len()),
                     FontId::proportional(11.0 * zoom),
                     pal.bad,
                 );
@@ -646,7 +653,7 @@ pub fn show(
                             changed = true;
                         }
                     }
-                    if ui.button("Remove this policy").clicked() {
+                    if ui.button(t!("canvas.remove_policy")).clicked() {
                         profile.policies.retain(|x| !(x.from == f && x.to == t));
                         st.selected_edge = None;
                         changed = true;

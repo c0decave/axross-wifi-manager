@@ -24,6 +24,8 @@ mod worker;
 mod detach;
 
 use axross_wifi_client::store::Store;
+use axross_wifi_core::i18n;
+use axross_wifi_core::{t, text};
 use eframe::egui;
 
 /// No core dumps of the window: passphrases typed into it pass through its
@@ -36,12 +38,50 @@ fn no_core_dumps() {
     }
 }
 
+/// A language chosen in the window (`auto`: the system's, else German) takes effect at once: every
+/// text is looked up per frame.
+pub(crate) fn apply_language(setting: &str) {
+    let over = (setting != "auto").then_some(setting);
+    let (lang, _) = i18n::detect(over);
+    i18n::set_lang(lang);
+}
+
+/// The `--help` text, in the language in use.
+fn help() -> String {
+    format!(
+        "axross-wifi-manager [--demo | --replay FILE] [--lang de|en|pl|es] [--foreground]\n\n{}\n{:21}{}\n{:21}{}",
+        t!("gui.cli.help.detach"),
+        "-F, --foreground",
+        t!("gui.cli.help.foreground"),
+        "--lang de|en|pl|es",
+        t!("gui.cli.help.lang"),
+    )
+}
+
+#[cfg(test)]
+mod i18n_tests;
+#[cfg(test)]
+mod testlang;
+
+/// A text by key, for the tests of the switch.
+#[cfg(test)]
+fn t_probe(key: &str) -> String {
+    axross_wifi_core::i18n::tr(key, &[])
+}
+
 fn main() -> eframe::Result<()> {
     no_core_dumps();
     // (first, while this is the only thread: the mark of a detached start
     // out of the environment)
     let marker = detach::take_marker();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // the language: `--lang`, else the one chosen in the window, else AXROSS_LANG, the system's
+    // (the detached child gets `--lang` again with the other arguments and decides the same)
+    let saved = Store::user().ok().and_then(|s| s.language());
+    if let Err(msg) = text::start(&mut args, saved.as_deref()) {
+        eprintln!("axross-wifi-manager: {msg}");
+        std::process::exit(2);
+    }
     let mut source = worker::Source::Kernel;
     let mut demo = false;
     let mut i = 0;
@@ -55,7 +95,7 @@ fn main() -> eframe::Result<()> {
             "--replay" => {
                 i += 1;
                 let Some(path) = args.get(i) else {
-                    eprintln!("axross-wifi-manager: --replay FILE");
+                    eprintln!("axross-wifi-manager: {}", t!("gui.cli.replay_needs_file"));
                     std::process::exit(2);
                 };
                 match std::fs::read_to_string(path) {
@@ -71,16 +111,11 @@ fn main() -> eframe::Result<()> {
                 return Ok(());
             }
             "--help" | "-h" => {
-                println!(
-                    "axross-wifi-manager [--demo | --replay FILE] [--foreground]\n\n\
-                     Started from a terminal, the window goes to the background and the prompt comes\n\
-                     back (its output: ~/.local/state/axross-wifi-manager/detached.log).\n\
-                     -F, --foreground   stay in the terminal"
-                );
+                println!("{}", help());
                 return Ok(());
             }
             o => {
-                eprintln!("axross-wifi-manager: unknown option {o}");
+                eprintln!("axross-wifi-manager: {}", t!("gui.cli.unknown_option", option = o));
                 std::process::exit(2);
             }
         }
@@ -118,6 +153,7 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             let w = worker::start(cc.egui_ctx.clone(), source, store);
             let mut a = app::App::new(&cc.egui_ctx, w, demo);
+            a.set_language_setting(saved.clone());
             if demo {
                 a.load_demo();
             }
