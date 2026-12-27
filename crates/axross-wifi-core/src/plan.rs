@@ -17,6 +17,7 @@ use crate::profile::{
     Action, Band, ChannelSel, ClientMode, DhcpServer, Network, Profile, Radio, Role, SecMode, Secrets, SubnetSel,
     ZoneKind, valid_id, valid_profile_name,
 };
+use crate::text::{Msg, arg, tr};
 use crate::{firewall, generate, secrets_check};
 
 /// The route and rule protocol number of everything we add (unassigned in
@@ -42,7 +43,18 @@ pub enum Level {
 pub struct Diag {
     pub level: Level,
     pub subject: String,
+    /// The text in the language in use when the finding was made.
     pub message: String,
+    /// The catalog key of the text: what the finding is about, for programs (no matching of
+    /// words of a language). Empty for a finding from an older helper.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
+}
+
+impl Diag {
+    pub fn new(level: Level, subject: impl Into<String>, m: Msg) -> Diag {
+        Diag { level, subject: subject.into(), message: m.text, key: m.key.to_string() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -396,14 +408,14 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn err(&mut self, subject: impl Into<String>, msg: impl Into<String>) {
-        self.diags.push(Diag { level: Level::Error, subject: subject.into(), message: msg.into() });
+    fn err(&mut self, subject: impl Into<String>, m: Msg) {
+        self.diags.push(Diag::new(Level::Error, subject, m));
     }
-    fn warn(&mut self, subject: impl Into<String>, msg: impl Into<String>) {
-        self.diags.push(Diag { level: Level::Warning, subject: subject.into(), message: msg.into() });
+    fn warn(&mut self, subject: impl Into<String>, m: Msg) {
+        self.diags.push(Diag::new(Level::Warning, subject, m));
     }
-    fn info(&mut self, subject: impl Into<String>, msg: impl Into<String>) {
-        self.diags.push(Diag { level: Level::Info, subject: subject.into(), message: msg.into() });
+    fn info(&mut self, subject: impl Into<String>, m: Msg) {
+        self.diags.push(Diag::new(Level::Info, subject, m));
     }
 }
 
@@ -474,7 +486,7 @@ pub fn match_radio<'a>(r: &Radio, caps: &'a SystemCaps) -> Result<&'a Phy, Strin
     let m = &r.matcher;
     let given = [m.mac.is_some(), m.phy.is_some(), m.usb.is_some(), m.pci.is_some()].iter().filter(|b| **b).count();
     if given != 1 {
-        return Err("give exactly one of match.mac, match.phy, match.usb, match.pci".into());
+        return Err(tr("plan.match.exactly_one", &[]).text);
     }
     let found: Vec<&Phy> = caps
         .phys
@@ -499,9 +511,9 @@ pub fn match_radio<'a>(r: &Radio, caps: &'a SystemCaps) -> Result<&'a Phy, Strin
         .collect();
     match found.as_slice() {
         [one] => Ok(one),
-        [] => Err("no radio matches (is the stick plugged in?)".into()),
+        [] => Err(tr("plan.match.none", &[]).text),
         [first, ..] if m.usb.is_some() => Ok(first),
-        _ => Err("more than one radio matches; use match.mac".into()),
+        _ => Err(tr("plan.match.many", &[]).text),
     }
 }
 
@@ -563,10 +575,10 @@ fn freq_of(band: Band, number: u32) -> u32 {
 pub fn plan_channel(phy: &Phy, radio: &Radio, survey: &[ChannelLoad]) -> Result<ChannelPlan, String> {
     let chans = band_channels(phy, radio.band);
     if chans.is_empty() {
-        return Err(format!("{} has no {} band", phy.name, radio.band.label()));
+        return Err(tr("plan.chan.no_band", &[("phy", arg(&phy.name)), ("band", arg(radio.band.label()))]).text);
     }
     if ![20, 40, 80, 160].contains(&radio.width) || (radio.band == Band::G2 && radio.width > 40) {
-        return Err(format!("{} MHz is not a width for {}", radio.width, radio.band.label()));
+        return Err(tr("plan.chan.bad_width", &[("width", arg(radio.width)), ("band", arg(radio.band.label()))]).text);
     }
     let usable = |c: &Channel| !c.disabled && (c.can_initiate() || (c.radar && radio.dfs));
     let number = match radio.channel {
@@ -578,7 +590,7 @@ pub fn plan_channel(phy: &Phy, radio: &Radio, survey: &[ChannelLoad]) -> Result<
                 .filter(|c| channel_ok(phy, radio, c.number.unwrap_or(0)).is_ok())
                 .collect();
             if candidates.is_empty() {
-                return Err(format!("no usable channel for an AP in {}", radio.band.label()));
+                return Err(tr("plan.chan.none_usable", &[("band", arg(radio.band.label()))]).text);
             }
             // least busy first, then fewest networks, then lowest number;
             // without a survey the lowest number (2.4 GHz: prefer 1/6/11)
@@ -605,10 +617,15 @@ pub fn plan_channel(phy: &Phy, radio: &Radio, survey: &[ChannelLoad]) -> Result<
 fn channel_ok(phy: &Phy, radio: &Radio, number: u32) -> Result<ChannelPlan, String> {
     let chans = band_channels(phy, radio.band);
     let find = |n: u32| chans.iter().find(|c| c.number == Some(n)).copied();
-    let primary =
-        find(number).ok_or_else(|| format!("channel {number} is not in {}'s {} band", phy.name, radio.band.label()))?;
+    let primary = find(number).ok_or_else(|| {
+        tr(
+            "plan.chan.not_in_band",
+            &[("channel", arg(number)), ("phy", arg(&phy.name)), ("band", arg(radio.band.label()))],
+        )
+        .text
+    })?;
     let start = block_start(radio.band, number, radio.width)
-        .ok_or_else(|| format!("channel {number} cannot be used with {} MHz", radio.width))?;
+        .ok_or_else(|| tr("plan.chan.bad_block", &[("channel", arg(number)), ("width", arg(radio.width))]).text)?;
     let mut dfs = false;
     let members: Vec<u32> = match (radio.band, radio.width) {
         (_, 20) => vec![number],
@@ -622,36 +639,33 @@ fn channel_ok(phy: &Phy, radio: &Radio, number: u32) -> Result<ChannelPlan, Stri
         (_, w) => (0..w / 20).map(|i| start + 4 * i).collect(),
     };
     for n in &members {
-        let c = find(*n).ok_or_else(|| format!("channel {n} (part of the {} MHz channel) is missing", radio.width))?;
+        let c = find(*n)
+            .ok_or_else(|| tr("plan.chan.part_missing", &[("channel", arg(n)), ("width", arg(radio.width))]).text)?;
         if c.disabled {
-            return Err(format!("channel {n} is disabled in the current regulatory domain"));
+            return Err(tr("plan.chan.disabled", &[("channel", arg(n))]).text);
         }
         if c.radar {
             if !radio.dfs {
-                return Err(format!(
-                    "channel {n} is a DFS (radar) channel: set dfs = true to allow it (the AP waits for the radar check)"
-                ));
+                return Err(tr("plan.chan.dfs_needed", &[("channel", arg(n))]).text);
             }
             dfs = true;
         } else if c.no_ir {
-            return Err(format!(
-                "channel {n} does not allow an AP here (no-IR in the regulatory domain; set the radio's country)"
-            ));
+            return Err(tr("plan.chan.no_ir", &[("channel", arg(n))]).text);
         }
         if radio.width >= 80 && c.no_80mhz {
-            return Err(format!("channel {n} does not allow 80 MHz"));
+            return Err(tr("plan.chan.no_80", &[("channel", arg(n))]).text);
         }
         if radio.width >= 160 && c.no_160mhz {
-            return Err(format!("channel {n} does not allow 160 MHz"));
+            return Err(tr("plan.chan.no_160", &[("channel", arg(n))]).text);
         }
     }
     let ht40_plus = members.first() == Some(&number);
     if radio.width == 40 {
         if ht40_plus && primary.no_ht40_plus {
-            return Err(format!("channel {number} does not allow HT40+"));
+            return Err(tr("plan.chan.no_ht40_plus", &[("channel", arg(number))]).text);
         }
         if !ht40_plus && primary.no_ht40_minus {
-            return Err(format!("channel {number} does not allow HT40-"));
+            return Err(tr("plan.chan.no_ht40_minus", &[("channel", arg(number))]).text);
         }
     }
     let first = freq_of(radio.band, *members.first().unwrap_or(&number));
@@ -676,7 +690,11 @@ fn channel_ok(phy: &Phy, radio: &Radio, number: u32) -> Result<ChannelPlan, Stri
             _ => false,
         };
         if !ok {
-            return Err(format!("{} cannot do {} MHz on {}", phy.name, radio.width, radio.band.label()));
+            return Err(tr(
+                "plan.chan.width_unsupported",
+                &[("phy", arg(&phy.name)), ("width", arg(radio.width)), ("band", arg(radio.band.label()))],
+            )
+            .text);
         }
     }
     Ok(ChannelPlan {
@@ -717,7 +735,7 @@ pub fn plan(
     };
     check_structure(&mut cx);
     if secrets.is_none() {
-        cx.info("profile", "preview without secrets: generated files show placeholders");
+        cx.info("profile", tr("plan.preview.no_secrets", &[]));
     }
 
     // radios, interfaces, channels
@@ -729,16 +747,16 @@ pub fn plan(
         let phy = match match_radio(radio, caps) {
             Ok(p) => p,
             Err(e) => {
-                cx.err(&subject, e);
+                cx.err(&subject, tr("plan.detail", &[("detail", arg(e))]));
                 continue;
             }
         };
         if let Some(other) = used_phys.insert(phy.index, radio.id.clone()) {
-            cx.err(&subject, format!("{} is already used by radio {other}", phy.name));
+            cx.err(&subject, tr("plan.radio.used_twice", &[("phy", arg(&phy.name)), ("other", arg(&other))]));
             continue;
         }
         if nets.is_empty() {
-            cx.info(&subject, "no enabled network uses this radio: it is left alone");
+            cx.info(&subject, tr("plan.radio.unused", &[]));
             continue;
         }
         let mut rp = RadioPlan {
@@ -754,7 +772,7 @@ pub fn plan(
         if let Some(c) = &radio.country
             && !(c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase()))
         {
-            cx.err(&subject, format!("country {c:?}: two upper-case letters (ISO 3166)"));
+            cx.err(&subject, tr("plan.radio.country", &[("country", arg(format!("{c:?}")))]));
         }
         // the phy's current netdevs: parked, taken over, never the uplink or
         // the caller's session without an explicit flag
@@ -766,38 +784,17 @@ pub fn plan(
             }
             if host.session_ifaces.contains(&i.name) {
                 if radio.force_session_takeover {
-                    cx.warn(
-                        &subject,
-                        format!(
-                            "{} carries a connection from another machine right now (an SSH session?): it drops when the card is taken; unless you keep the change in time, the card is handed back",
-                            i.name
-                        ),
-                    );
+                    cx.warn(&subject, tr("plan.radio.session_forced", &[("ifname", arg(&i.name))]));
                     plan.session_risk.push(i.name.clone());
                 } else {
-                    cx.err(
-                        &subject,
-                        format!(
-                            "{} carries a connection from another machine right now (an SSH session?): taking the card would cut it (set force_session_takeover = true to take it anyway, with the keep-or-revert confirmation)",
-                            i.name
-                        ),
-                    );
+                    cx.err(&subject, tr("plan.radio.session_refused", &[("ifname", arg(&i.name))]));
                 }
             } else if defaults.contains(&i.name) {
                 if radio.allow_uplink_takeover {
-                    cx.warn(
-                        &subject,
-                        format!("{} carries the host's default route: the connection through it may drop while the card is ours", i.name),
-                    );
+                    cx.warn(&subject, tr("plan.radio.default_forced", &[("ifname", arg(&i.name))]));
                     plan.session_risk.push(i.name.clone());
                 } else {
-                    cx.err(
-                        &subject,
-                        format!(
-                            "{} carries the host's default route: the uplink card stays with the system (set allow_uplink_takeover = true to take it anyway; the connection through it may drop)",
-                            i.name
-                        ),
-                    );
+                    cx.err(&subject, tr("plan.radio.default_refused", &[("ifname", arg(&i.name))]));
                 }
             }
             for m in host.manager_of(&i.name) {
@@ -805,7 +802,7 @@ pub fn plan(
                     Manager::Iwd if radio.release_from_iwd => {
                         cx.warn(
                             &subject,
-                            format!("iwd manages {}: it is restarted without {} (its other connections drop for a moment) and restarted again on stop", i.name, phy.name),
+                            tr("plan.radio.iwd_release", &[("ifname", arg(&i.name)), ("phy", arg(&phy.name))]),
                         );
                         let t = Takeover { ifname: i.name.clone(), manager: m.clone(), phy: Some(phy.name.clone()) };
                         if !rp.takeovers.contains(&t) {
@@ -814,15 +811,16 @@ pub fn plan(
                     }
                     Manager::Iwd => cx.err(
                         &subject,
-                        format!(
-                            "iwd manages {} and cannot release it while running: allow the helper to restart iwd without {} (release_from_iwd = true; it is undone on stop), or add `-P {}` to iwd yourself",
-                            i.name, phy.name, phy.name
-                        ),
+                        tr("plan.radio.iwd_blocks", &[("ifname", arg(&i.name)), ("phy", arg(&phy.name))]),
                     ),
-                    Manager::Process(p) => cx.err(&subject, format!("{} is used by {p}; stop it first", i.name)),
-                    Manager::NetworkManager | Manager::Networkd => {
-                        rp.takeovers.push(Takeover { ifname: i.name.clone(), manager: m.clone(), phy: Some(phy.name.clone()) })
+                    Manager::Process(p) => {
+                        cx.err(&subject, tr("plan.iface.in_use_by", &[("ifname", arg(&i.name)), ("process", arg(p))]))
                     }
+                    Manager::NetworkManager | Manager::Networkd => rp.takeovers.push(Takeover {
+                        ifname: i.name.clone(),
+                        manager: m.clone(),
+                        phy: Some(phy.name.clone()),
+                    }),
                 }
             }
             rp.park.push(i.name.clone());
@@ -834,17 +832,11 @@ pub fn plan(
             match plan_channel(phy, radio, survey) {
                 Ok(c) => {
                     if c.dfs {
-                        cx.warn(
-                            &subject,
-                            format!(
-                                "channel {} is a radar channel: the AP starts only after the availability check (at least 60 s) and moves when a radar appears",
-                                c.number
-                            ),
-                        );
+                        cx.warn(&subject, tr("plan.radio.dfs", &[("channel", arg(c.number))]));
                     }
                     rp.channel = Some(c);
                 }
-                Err(e) => cx.err(&subject, e),
+                Err(e) => cx.err(&subject, tr("plan.detail", &[("detail", arg(e))])),
             }
         }
         let mut counts: BTreeMap<Role, usize> = BTreeMap::new();
@@ -858,7 +850,13 @@ pub fn plan(
                 Role::Ibss => (IfType::Adhoc, &a.ibss),
             };
             if let Support::No(why) = support {
-                cx.err(&ns, format!("{} cannot be a {}: {why}", phy.name, n.role.label()));
+                cx.err(
+                    &ns,
+                    tr(
+                        "plan.radio.cannot_role",
+                        &[("phy", arg(&phy.name)), ("role", arg(n.role.label())), ("why", arg(why))],
+                    ),
+                );
                 continue;
             }
             check_security(&mut cx, n, &a, radio);
@@ -875,7 +873,7 @@ pub fn plan(
             };
             for (j, name) in names.iter().enumerate() {
                 if !valid_ifname(name) {
-                    cx.err(&ns, format!("too many interfaces on this radio ({name})"));
+                    cx.err(&ns, tr("plan.radio.too_many_ifaces", &[("ifname", arg(name))]));
                 }
                 req.ifaces.push(iftype);
                 let first_ap =
@@ -907,10 +905,7 @@ pub fn plan(
             if two {
                 req.channels = 2;
             } else {
-                cx.warn(
-                    &subject,
-                    "a station and an AP/mesh on one radio with one channel: the AP must use the channel of the network the station joins",
-                );
+                cx.warn(&subject, tr("plan.radio.one_channel", &[]));
             }
         }
         if let Some(c) = &rp.channel
@@ -922,7 +917,7 @@ pub fn plan(
         req.freq_mhz = rp.channel.as_ref().map(|c| c.freq_mhz);
         let verdict = combo::check(phy, &req);
         if let ComboVerdict::DoesNotFit { reasons } = &verdict {
-            cx.err(&subject, format!("{} cannot run these interfaces together: {}", phy.name, reasons.join("; ")));
+            cx.err(&subject, tr("plan.radio.combo", &[("phy", arg(&phy.name)), ("reasons", arg(reasons.join("; ")))]));
         }
         rp.combination = Some(verdict);
         // own addresses for the second and further helper-made interfaces
@@ -952,12 +947,7 @@ pub fn plan(
     plan.nft = firewall::ruleset(profile, &plan, host);
     plan.runtime_files.extend(generate::runtime_files(profile, &plan));
     for f in &host.foreign_forward_drop {
-        cx.warn(
-            "firewall",
-            format!(
-                "the base chain {f} drops forwarded traffic: our rules cannot override it (nftables runs every base chain); allow our interfaces (axw*) there yourself"
-            ),
-        );
+        cx.warn("firewall", tr("plan.firewall.forward_drop", &[("chain", arg(f))]));
     }
     // another firewall's input chain drops DHCP and DNS from our clients:
     // a drop in any base chain is final, so our accept cannot help; say
@@ -976,7 +966,8 @@ pub fn plan(
                     .map(|i| format!("firewall-cmd --zone=trusted --change-interface={i}"))
                     .collect::<Vec<_>>()
                     .join("; ")
-                    + " (or a zone of your own with the services dhcp, dhcpv6 and dns)"
+                    + " "
+                    + &tr("plan.firewall.fix_firewalld_zone", &[]).text
             } else if f.contains("ufw") {
                 served
                     .iter()
@@ -984,14 +975,9 @@ pub fn plan(
                     .collect::<Vec<_>>()
                     .join("; ")
             } else {
-                format!("allow udp 67, 547 and udp/tcp 53 from {} in that chain", served.join(", "))
+                tr("plan.firewall.fix_generic", &[("ifaces", arg(served.join(", ")))]).text
             };
-            cx.warn(
-                "firewall",
-                format!(
-                    "the base chain {f} drops what our clients send the host (DHCP, DNS): they would get no address. Our rules cannot override another table's drop. Run: {fix}"
-                ),
-            );
+            cx.warn("firewall", tr("plan.firewall.input_drop", &[("chain", arg(f)), ("fix", arg(&fix))]));
         }
     }
     // what the helper watches after the apply
@@ -1050,7 +1036,13 @@ pub fn plan(
     needed.dedup();
     for prog in needed {
         if host.missing_programs.iter().any(|m| m == prog) {
-            cx.err("host", format!("{prog} is not installed: install the package {}", crate::host::package_hint(prog)));
+            cx.err(
+                "host",
+                tr(
+                    "plan.host.missing_program",
+                    &[("program", arg(prog)), ("package", arg(crate::host::package_hint(prog)))],
+                ),
+            );
         }
     }
     // a system dhcpcd manager starts DHCP on every new interface, ours too
@@ -1059,18 +1051,12 @@ pub fn plan(
     // hand its interface over to it (dhcpcd's paths are compiled in)
     if host.dhcpcd_manager && !plan.interfaces.is_empty() {
         if !host.dhcpcd_denies_axw {
-            cx.err(
-                "host",
-                "dhcpcd runs as the system's manager and would also run DHCP on our interfaces (a Wi-Fi client could become this host's DHCP server, DNS and router): add `denyinterfaces axw*` to /etc/dhcpcd.conf and run `systemctl restart dhcpcd`",
-            );
+            cx.err("host", tr("plan.host.dhcpcd_manager", &[]));
         }
         for n in
             profile.networks.iter().filter(|n| n.enabled && n.role == Role::Station && n.client == ClientMode::Dhcpcd)
         {
-            cx.err(
-                format!("network:{}", n.id),
-                "dhcpcd runs as the system's manager: our hardened dhcpcd would hand this uplink over to it (and its hooks, routes and gateway); use client = \"networkd\" or \"static\"",
-            );
+            cx.err(format!("network:{}", n.id), tr("plan.host.dhcpcd_uplink", &[]));
         }
     }
     let Ctx { diags, .. } = cx;
@@ -1094,7 +1080,7 @@ fn cx_view<'a>(cx: &'a mut Ctx<'_>) -> GenCtx<'a> {
 fn check_structure(cx: &mut Ctx<'_>) {
     let p = cx.profile;
     if !valid_profile_name(&p.name) {
-        cx.err("profile", format!("name {:?}: lower-case letters, digits and '-', at most 31", p.name));
+        cx.err("profile", tr("plan.profile.name", &[("name", arg(format!("{:?}", p.name)))]));
     }
     let mut seen = BTreeSet::new();
     for (kind, id) in p
@@ -1105,72 +1091,82 @@ fn check_structure(cx: &mut Ctx<'_>) {
         .chain(p.zones.iter().map(|z| ("zone", &z.id)))
     {
         if !valid_id(id) {
-            cx.err(format!("{kind}:{id}"), "ids are lower-case letters, digits and '-', at most 31");
+            cx.err(format!("{kind}:{id}"), tr("plan.profile.id", &[]));
         }
         if !seen.insert((kind, id.clone())) {
-            cx.err(format!("{kind}:{id}"), format!("two {kind}s with this id"));
+            cx.err(
+                format!("{kind}:{id}"),
+                tr(
+                    match kind {
+                        "radio" => "plan.profile.id_twice_radio",
+                        "network" => "plan.profile.id_twice_network",
+                        _ => "plan.profile.id_twice_zone",
+                    },
+                    &[],
+                ),
+            );
         }
     }
     if p.radios.len() > 10 {
-        cx.err("profile", "at most 10 radios");
+        cx.err("profile", tr("plan.profile.radios_max", &[]));
     }
     for n in &p.networks {
         let s = format!("network:{}", n.id);
         if p.radio(&n.radio).is_none() {
-            cx.err(&s, format!("no radio {:?}", n.radio));
+            cx.err(&s, tr("plan.net.no_radio", &[("radio", arg(format!("{:?}", n.radio)))]));
         }
         if p.zone(&n.zone).is_none() {
-            cx.err(&s, format!("no zone {:?}", n.zone));
+            cx.err(&s, tr("plan.net.no_zone", &[("zone", arg(format!("{:?}", n.zone)))]));
         }
         let len = n.ssid.len();
         if !(1..=32).contains(&len) {
-            cx.err(&s, format!("the SSID has {len} bytes: 1 to 32"));
+            cx.err(&s, tr("plan.net.ssid_len", &[("len", arg(len))]));
         }
         if n.security.mode == SecMode::OweTransition {
             let owe = n.security.owe_ssid.clone().unwrap_or_else(|| format!("{}-owe", n.ssid));
             if !(1..=32).contains(&owe.len()) {
-                cx.err(&s, format!("the OWE SSID {owe:?} has {} bytes: 1 to 32 (set security.owe_ssid)", owe.len()));
+                cx.err(&s, tr("plan.net.owe_ssid_len", &[("ssid", arg(format!("{owe:?}"))), ("len", arg(owe.len()))]));
             }
         }
         if let SubnetSel::Fixed(f) = n.ipv4
             && let Some(e) = subnet_problem(&f)
         {
-            cx.err(&s, format!("{f}: {e}"));
+            cx.err(&s, tr("plan.net.subnet", &[("subnet", arg(f)), ("problem", arg(e))]));
         }
         if let Some(e) = &n.security.eap
             && e.server_domain.is_none()
             && n.role == Role::Station
             && n.security.mode.enterprise()
         {
-            cx.warn(&s, "no eap.server_domain: any certificate of the CA is accepted (an impostor with a certificate from the same CA could collect the password)");
+            cx.warn(&s, tr("plan.net.eap_no_domain", &[]));
         }
         if let Some(e) = &n.security.eap
             && let Some(d) = &e.server_domain
             && !valid_domain(d)
         {
-            cx.err(&s, format!("eap.server_domain {d:?} is not a domain name"));
+            cx.err(&s, tr("plan.net.eap_domain", &[("domain", arg(format!("{d:?}")))]));
         }
         if n.ssid.chars().any(char::is_control) {
-            cx.warn(&s, "the SSID contains control characters; it is written as hex, but clients may show it oddly");
+            cx.warn(&s, tr("plan.net.ssid_control", &[]));
         }
         if let Some(b) = n.beacon_interval
             && !(15..=65535).contains(&b)
         {
-            cx.err(&s, "beacon_interval: 15 to 65535 TU");
+            cx.err(&s, tr("plan.net.beacon_interval", &[]));
         }
         if let Some(m) = n.max_stations
             && !(1..=2007).contains(&m)
         {
-            cx.err(&s, "max_stations: 1 to 2007");
+            cx.err(&s, tr("plan.net.max_stations", &[]));
         }
         if n.role == Role::Station {
             if let Some(z) = p.zone(&n.zone)
                 && z.kind != ZoneKind::Uplink
             {
-                cx.warn(&s, "a station is an uplink: put it in a zone of kind \"uplink\"");
+                cx.warn(&s, tr("plan.net.station_zone", &[]));
             }
             if n.client == ClientMode::Static && n.static_ipv4.is_none() {
-                cx.err(&s, "client = \"static\" needs static_ipv4");
+                cx.err(&s, tr("plan.net.static_needs", &[]));
             }
             if let Some(st) = &n.static_ipv4 {
                 let ok = st
@@ -1179,56 +1175,56 @@ fn check_structure(cx: &mut Ctx<'_>) {
                     .and_then(|(a, l)| Some((a.parse::<Ipv4Addr>().ok()?, l.parse::<u8>().ok()?)))
                     .is_some_and(|(_, l)| (1..=32).contains(&l));
                 if !ok {
-                    cx.err(&s, format!("static_ipv4.address {:?}: ADDRESS/LENGTH", st.address));
+                    cx.err(&s, tr("plan.net.static_address", &[("address", arg(format!("{:?}", st.address)))]));
                 }
             }
         } else if n.default_route {
-            cx.err(&s, "default_route is for stations");
+            cx.err(&s, tr("plan.net.default_route", &[]));
         }
     }
     for z in &p.zones {
         let s = format!("zone:{}", z.id);
         for i in &z.interfaces {
             if !crate::net::valid_system_ifname(i) {
-                cx.err(&s, format!("{i:?} is not a system interface name (not all, default, lo, nor one of ours)"));
+                cx.err(&s, tr("plan.zone.bad_ifname", &[("ifname", arg(format!("{i:?}")))]));
             } else if !cx.host.links.is_empty() && cx.host.link(i).is_none() {
-                cx.err(&s, format!("there is no interface {i} on this host"));
+                cx.err(&s, tr("plan.iface.missing", &[("ifname", arg(i))]));
             }
         }
         let has_net = p.networks.iter().any(|n| n.enabled && n.zone == z.id);
         if !has_net && z.interfaces.is_empty() {
-            cx.info(&s, "the zone is empty");
+            cx.info(&s, tr("plan.zone.empty", &[]));
         }
     }
     let mut pairs = BTreeSet::new();
     for pol in &p.policies {
         let s = format!("policy:{}->{}", pol.from, pol.to);
         let (Some(from), Some(to)) = (p.zone(&pol.from), p.zone(&pol.to)) else {
-            cx.err(&s, "both ends must be zones of the profile");
+            cx.err(&s, tr("plan.policy.ends", &[]));
             continue;
         };
         if pol.from == pol.to {
-            cx.err(&s, "a policy joins two different zones (networks in one zone reach each other anyway)");
+            cx.err(&s, tr("plan.policy.same_zone", &[]));
         }
         if !pairs.insert((pol.from.clone(), pol.to.clone())) {
-            cx.err(&s, "two policies for the same direction");
+            cx.err(&s, tr("plan.policy.twice", &[]));
         }
         if matches!(pol.action, Action::Internet | Action::Nat) && to.kind != ZoneKind::Uplink {
-            cx.err(&s, format!("{} (NAT) only goes to an uplink zone", pol.action.label()));
+            cx.err(&s, tr("plan.policy.nat_uplink", &[("action", arg(pol.action.label()))]));
         }
         if from.kind == ZoneKind::Uplink && matches!(pol.action, Action::Allow | Action::Nat | Action::Internet) {
-            cx.warn(&s, "this opens an internal zone to connections from the uplink");
+            cx.warn(&s, tr("plan.policy.opens_internal", &[]));
         }
     }
     let c = p.settings.confirm_seconds;
     if !(10..=300).contains(&c) {
-        cx.warn("profile", format!("confirm_seconds {c}: used as {}", c.clamp(10, 300)));
+        cx.warn("profile", tr("plan.profile.confirm_seconds", &[("value", arg(c)), ("used", arg(c.clamp(10, 300)))]));
     }
     if !(8..=30).contains(&p.settings.ipv4_subnet_len) {
-        cx.err("profile", "ipv4_subnet_len: 8 to 30");
+        cx.err("profile", tr("plan.profile.subnet_len", &[]));
     }
     if let Some(e) = subnet_problem(&p.settings.ipv4_pool) {
-        cx.err("profile", format!("ipv4_pool {}: {e}", p.settings.ipv4_pool));
+        cx.err("profile", tr("plan.profile.pool", &[("pool", arg(p.settings.ipv4_pool)), ("problem", arg(e))]));
     }
 }
 
@@ -1239,10 +1235,10 @@ pub fn subnet_problem(n: &V4Net) -> Option<String> {
     let private: [V4Net; 4] =
         [crate::net::PRIVATE_V4[0], crate::net::PRIVATE_V4[1], crate::net::PRIVATE_V4[2], crate::net::PRIVATE_V4[3]];
     if !(8..=30).contains(&n.len) {
-        return Some("the prefix length must be 8 to 30".into());
+        return Some(tr("plan.subnet.len", &[]).text);
     }
     if !private.iter().any(|p| p.len <= n.len && p.contains(n.addr)) {
-        return Some("not private address space (10/8, 172.16/12, 192.168/16, 100.64/10)".into());
+        return Some(tr("plan.subnet.private", &[]).text);
     }
     None
 }
@@ -1264,11 +1260,11 @@ fn check_security(cx: &mut Ctx<'_>, n: &Network, a: &crate::caps::Assessment, ra
     let sec = &n.security;
     let need = |cx: &mut Ctx<'_>, what: &Support, label: &str| {
         if let Support::No(why) = what {
-            cx.err(&s, format!("the radio cannot do {label}: {why}"));
+            cx.err(&s, tr("plan.sec.radio_cannot", &[("what", arg(label)), ("why", arg(why))]));
         }
     };
     match sec.mode {
-        SecMode::Open => cx.warn(&s, "unencrypted: anyone nearby can read the traffic"),
+        SecMode::Open => cx.warn(&s, tr("plan.sec.open", &[])),
         SecMode::Owe | SecMode::OweTransition => need(cx, &a.owe, "OWE"),
         SecMode::Wpa2 => need(cx, &a.wpa2_psk, "WPA2"),
         SecMode::Wpa3 | SecMode::Wpa2Wpa3 => need(cx, &a.wpa3_sae, "WPA3-SAE"),
@@ -1276,9 +1272,9 @@ fn check_security(cx: &mut Ctx<'_>, n: &Network, a: &crate::caps::Assessment, ra
         SecMode::Wep => {
             need(cx, &a.wep, "WEP");
             if !sec.accept_broken_wep {
-                cx.err(&s, "WEP is broken (keys are recovered in minutes): set accept_broken_wep = true only if a legacy device needs it");
+                cx.err(&s, tr("plan.sec.wep_refused", &[]));
             } else {
-                cx.warn(&s, "WEP is broken: treat this network as open; hostapd must be built with CONFIG_WEP");
+                cx.warn(&s, tr("plan.sec.wep_accepted", &[]));
             }
         }
     }
@@ -1289,43 +1285,43 @@ fn check_security(cx: &mut Ctx<'_>, n: &Network, a: &crate::caps::Assessment, ra
         Role::Ibss => matches!(sec.mode, SecMode::Open | SecMode::Wpa2),
     };
     if !allowed {
-        cx.err(&s, format!("a {} cannot use {}", n.role.label(), sec.mode.label()));
+        cx.err(&s, tr("plan.sec.role_mode", &[("role", arg(n.role.label())), ("mode", arg(sec.mode.label()))]));
     }
     if n.role == Role::Ap
         && radio.band == Band::G6
         && !matches!(sec.mode, SecMode::Wpa3 | SecMode::Owe | SecMode::Wpa3Enterprise)
     {
-        cx.err(&s, "6 GHz allows only WPA3, OWE and WPA3-Enterprise");
+        cx.err(&s, tr("plan.sec.six_ghz", &[]));
     }
     if sec.mode.enterprise() {
         match n.role {
             Role::Ap => match &sec.eap_server {
-                None => cx.err(&s, "Enterprise needs eap_server (users and certificates, or radius)"),
+                None => cx.err(&s, tr("plan.sec.eap_server", &[])),
                 Some(e) if e.radius.is_none() => {
                     if e.server_cert.is_none() || e.private_key.is_none() {
-                        cx.err(&s, "the internal EAP server needs server_cert and private_key");
+                        cx.err(&s, tr("plan.sec.eap_cert", &[]));
                     }
                     if e.users.is_empty() {
-                        cx.err(&s, "the internal EAP server needs at least one user");
+                        cx.err(&s, tr("plan.sec.eap_user", &[]));
                     }
                     if e.users.iter().any(|u| u.method == crate::profile::EapMethod::Tls) && e.ca_cert.is_none() {
-                        cx.err(&s, "TLS users need ca_cert (the CA of their certificates)");
+                        cx.err(&s, tr("plan.sec.eap_ca", &[]));
                     }
                 }
                 Some(_) => {}
             },
             Role::Station if sec.eap.is_none() => {
-                cx.err(&s, "Enterprise needs eap (method, identity, CA)");
+                cx.err(&s, tr("plan.sec.eap_client", &[]));
             }
             _ => {}
         }
     }
     if let Some(secrets) = cx.secrets {
         for problem in secrets_check::check_network(n, secrets) {
-            cx.err(&s, problem);
+            cx.err(&s, tr("plan.detail", &[("detail", arg(problem))]));
         }
     } else if sec.mode.needs_passphrase() && sec.secret.is_none() {
-        cx.err(&s, format!("{} needs a secret", sec.mode.label()));
+        cx.err(&s, tr("plan.sec.needs_secret", &[("mode", arg(sec.mode.label()))]));
     }
 }
 
@@ -1340,26 +1336,23 @@ fn plan_bridges(cx: &mut Ctx<'_>, plan: &mut Plan) {
         let Some(target) = n.bridge.clone() else { continue };
         let s = format!("network:{}", n.id);
         if !matches!(n.role, Role::Ap | Role::Station) {
-            cx.err(&s, "only an access point or a station can be bridged");
+            cx.err(&s, tr("plan.bridge.role", &[]));
             continue;
         }
         if !crate::net::valid_system_ifname(&target) {
-            cx.err(&s, format!("bridge {target:?}: a system interface name (a bridge such as br0, or a wired port)"));
+            cx.err(&s, tr("plan.bridge.name", &[("bridge", arg(format!("{target:?}")))]));
             continue;
         }
         if p.zone(&n.zone).is_some_and(|z| z.kind != ZoneKind::Uplink) {
-            cx.err(&s, "a bridged network belongs to the LAN it is bridged into: put it in an uplink zone (zone policies do not apply to it)");
+            cx.err(&s, tr("plan.bridge.zone", &[]));
         }
         if matches!(n.ipv4, SubnetSel::Fixed(_)) || n.dhcp == DhcpServer::Networkd {
-            cx.info(&s, "bridged: the LAN's own DHCP serves it; ipv4, ipv6 and dhcp are not used");
+            cx.info(&s, tr("plan.bridge.info", &[]));
         }
         let members: Vec<String> =
             plan.interfaces.iter().filter(|i| i.network == n.id).map(|i| i.name.clone()).collect();
         if n.role == Role::Station {
-            cx.warn(
-                &s,
-                "a client bridge needs an access point that accepts 4-address frames (WDS); most home routers do not",
-            );
+            cx.warn(&s, tr("plan.bridge.client", &[]));
         }
         let links_known = !cx.host.links.is_empty();
         let link = cx.host.link(&target).cloned();
@@ -1367,11 +1360,11 @@ fn plan_bridges(cx: &mut Ctx<'_>, plan: &mut Plan) {
             Some(l) if l.bridge => (target.clone(), false, None),
             Some(l) => {
                 if l.phy.is_some() {
-                    cx.err(&s, format!("{target} is a wireless interface: bridge into a wired port or a bridge"));
+                    cx.err(&s, tr("plan.bridge.wireless", &[("ifname", arg(&target))]));
                     continue;
                 }
                 if let Some(m) = &l.master {
-                    cx.err(&s, format!("{target} is already in the bridge {m}: name that bridge"));
+                    cx.err(&s, tr("plan.bridge.already", &[("ifname", arg(&target)), ("bridge", arg(m))]));
                     continue;
                 }
                 // (link-local addresses do not count: an up port always has
@@ -1384,18 +1377,13 @@ fn plan_bridges(cx: &mut Ctx<'_>, plan: &mut Plan) {
                         }
                 });
                 if addressed || cx.host.session_ifaces.contains(&target) {
-                    cx.err(
-                        &s,
-                        format!(
-                            "{target} has addresses: putting it into a bridge would move its network (and could cut your connection). Make a bridge with it yourself (e.g. br0) and name the bridge"
-                        ),
-                    );
+                    cx.err(&s, tr("plan.bridge.addressed", &[("ifname", arg(&target))]));
                     continue;
                 }
                 let mut refused = false;
                 for m in cx.host.manager_of(&target) {
                     if let Manager::Process(pr) = m {
-                        cx.err(&s, format!("{target} is used by {pr}; stop it first"));
+                        cx.err(&s, tr("plan.iface.in_use_by", &[("ifname", arg(&target)), ("process", arg(pr))]));
                         refused = true;
                     }
                 }
@@ -1412,7 +1400,7 @@ fn plan_bridges(cx: &mut Ctx<'_>, plan: &mut Plan) {
                 }
             }
             None if links_known => {
-                cx.err(&s, format!("there is no interface {target} on this host"));
+                cx.err(&s, tr("plan.iface.missing", &[("ifname", arg(&target))]));
                 continue;
             }
             None => (target.clone(), false, None),
@@ -1436,10 +1424,7 @@ fn plan_bridges(cx: &mut Ctx<'_>, plan: &mut Plan) {
         }
     }
     if !plan.bridges.is_empty() && cx.host.br_netfilter {
-        cx.warn(
-            "host",
-            "br_netfilter is loaded: bridged IPv4 also passes the IP firewall hooks of every table (ours leaves bridged ports alone; another firewall's drop rules may block the bridged clients)",
-        );
+        cx.warn("host", tr("plan.bridge.br_netfilter", &[]));
     }
 }
 
@@ -1495,7 +1480,7 @@ fn plan_addresses(cx: &mut Ctx<'_>, plan: &mut Plan) {
                     SubnetSel::None => None,
                     SubnetSel::Fixed(f) if j == 0 => {
                         if let Some(clash) = taken.iter().find(|t| t.overlaps(&f)) {
-                            cx.err(&s, format!("{f} overlaps {clash}, which is already in use"));
+                            cx.err(&s, tr("plan.addr.overlap", &[("subnet", arg(f)), ("other", arg(clash))]));
                         }
                         Some(f)
                     }
@@ -1515,7 +1500,7 @@ fn plan_addresses(cx: &mut Ctx<'_>, plan: &mut Plan) {
                             }
                         }
                         if found.is_none() {
-                            cx.err(&s, format!("no free /{len} left in {pool}"));
+                            cx.err(&s, tr("plan.addr.no_free", &[("len", arg(len)), ("pool", arg(pool))]));
                         }
                         found
                     }
@@ -1540,10 +1525,7 @@ fn plan_addresses(cx: &mut Ctx<'_>, plan: &mut Plan) {
                                 });
                             }
                         }
-                        None => cx.warn(
-                            &s,
-                            "no ula_prefix in the profile yet (it is set when the profile is saved): IPv6 is skipped",
-                        ),
+                        None => cx.warn(&s, tr("plan.addr.no_ula", &[])),
                     }
                 }
             }
@@ -1558,10 +1540,10 @@ fn plan_addresses(cx: &mut Ctx<'_>, plan: &mut Plan) {
             plan.addresses.push(AddrPlan { ifname: ifaces[0].clone(), addr: IfAddr::V4 { addr: a, len: l } });
         }
         if n.serves() && np.v4.is_empty() && n.dhcp != DhcpServer::None && n.ipv4 != SubnetSel::None {
-            cx.err(&s, "a DHCP server needs an IPv4 subnet");
+            cx.err(&s, tr("plan.addr.dhcp_needs_subnet", &[]));
         }
         if n.serves() && n.ipv4 == SubnetSel::None && n.dhcp != DhcpServer::None {
-            cx.err(&s, "ipv4 = \"none\" with a DHCP server: set dhcp = \"none\" too");
+            cx.err(&s, tr("plan.addr.none_with_dhcp", &[]));
         }
         plan.networks.push(np);
     }
@@ -1584,7 +1566,7 @@ fn plan_zones(cx: &mut Ctx<'_>, plan: &mut Plan) {
     }
     for z in p.zones.iter().filter(|z| z.kind == ZoneKind::Uplink) {
         if plan.zones.get(&z.id).is_none_or(|v| v.is_empty()) && p.policies.iter().any(|pol| pol.to == z.id) {
-            cx.warn(format!("zone:{}", z.id), "this uplink zone has no interface: nothing gets out");
+            cx.warn(format!("zone:{}", z.id), tr("plan.zone.uplink_empty", &[]));
         }
     }
 }
@@ -1634,7 +1616,7 @@ fn plan_forwarding_and_routes(cx: &mut Ctx<'_>, plan: &mut Plan) {
             Some(t) => *t,
             None => {
                 if next_table > TABLE_LAST {
-                    cx.err("routing", "too many uplinks for policy routing");
+                    cx.err("routing", tr("plan.route.too_many", &[]));
                     continue;
                 }
                 let t = next_table;
@@ -1672,10 +1654,7 @@ fn plan_forwarding_and_routes(cx: &mut Ctx<'_>, plan: &mut Plan) {
         for np in plan.networks.iter().filter(|n| n.zone == pol.from) {
             for (_, sn, _) in &np.v4 {
                 if plan.rules.iter().any(|r| r.src == sn.to_string()) {
-                    cx.warn(
-                        format!("network:{}", np.id),
-                        "policies send this network to two uplinks: the first one is used",
-                    );
+                    cx.warn(format!("network:{}", np.id), tr("plan.route.two_uplinks", &[]));
                     continue;
                 }
                 plan.rules.push(RulePlan {
@@ -1697,9 +1676,9 @@ fn plan_forwarding_and_routes(cx: &mut Ctx<'_>, plan: &mut Plan) {
         }
         cx.info(
             format!("policy:{}->{}", pol.from, pol.to),
-            format!(
-                "{} is not the host's default uplink: {} leaves through it by policy routing (table {table})",
-                uplink_dev, pol.from
+            tr(
+                "plan.route.policy_routing",
+                &[("ifname", arg(&uplink_dev)), ("zone", arg(&pol.from)), ("table", arg(table))],
             ),
         );
     }

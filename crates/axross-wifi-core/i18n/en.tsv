@@ -1,0 +1,269 @@
+# axross-wifi-manager texts (en). Generated order: sorted by key.
+combo.beacon_equal	all beacon intervals must be equal
+combo.beacon_gcd	beacon intervals need a common divisor of at least {min} TU
+combo.channels.one	{count} channel, at most {max}
+combo.channels.other	{count} different channels, at most {max}
+combo.group_limit.one	at most {count} {type} interface in that group, {wanted} wanted
+combo.group_limit.other	at most {count} {type} interfaces in that group, {wanted} wanted
+combo.missing_types	does not include {types}
+combo.no_radar_region	no radar detection in the {region} region
+combo.no_radar_width	no radar detection at {width}
+combo.no_radio_serves	no radio of {phy} serves {mhz} MHz
+combo.no_type	{phy} does not support the {type} type
+combo.none	{phy} advertises no interface combinations: one interface at a time
+combo.none_radar	{phy} advertises no interface combinations: one interface at a time, and no radar detection beside another interface
+combo.prefix	combination {index}: {reason}
+combo.radio_prefix	radio {radio} combination {index}: {reason}
+combo.too_many.one	{count} interface, at most {max} at once
+combo.too_many.other	{count} interfaces, at most {max} at once
+gen.unsafe_identity	an EAP identity is not safe to write
+gen.unsafe_value	internal: the value of {key} in {file} is not safe to write
+host.package.either	{deb} (Debian/Ubuntu) or {rpm} (Fedora/Arch)
+host.package.its_own	its package
+label.action.allow	allow
+label.action.deny	deny
+label.action.internet	internet only (NAT, no private destinations)
+label.action.nat	allow + NAT
+label.dfs.unset	unset
+label.manager.process	the process {name}
+label.role.ap	access point
+label.role.ibss	ad-hoc (IBSS)
+label.role.mesh	mesh
+label.role.station	station
+label.sec.open	open (unencrypted)
+label.sec.owe	OWE (Enhanced Open)
+label.sec.owe_transition	OWE transition (open + OWE)
+label.sec.wep	WEP (broken, legacy)
+label.sec.wpa2	WPA2-Personal
+label.sec.wpa2_enterprise	WPA2-Enterprise
+label.sec.wpa2_wpa3	WPA2/WPA3-Personal transition
+label.sec.wpa3	WPA3-Personal (SAE)
+label.sec.wpa3_enterprise	WPA3-Enterprise
+net.bad_len	{text}: bad prefix length
+net.needs_len	{text}: a prefix needs /LENGTH
+net.not_v4	{text}: not an IPv4 address
+net.not_v6	{text}: not an IPv6 address
+net.v4_host_bits	{addr}/{len} has host bits set (did you mean {net}?)
+net.v4_len	/{len} is not an IPv4 prefix length
+net.v6_host_bits	{addr}/{len} has host bits set
+net.v6_len	/{len} is not an IPv6 prefix length
+plan.addr.dhcp_needs_subnet	a DHCP server needs an IPv4 subnet
+plan.addr.no_free	no free /{len} left in {pool}
+plan.addr.no_ula	no ula_prefix in the profile yet (it is set when the profile is saved): IPv6 is skipped
+plan.addr.none_with_dhcp	ipv4 = "none" with a DHCP server: set dhcp = "none" too
+plan.addr.overlap	{subnet} overlaps {other}, which is already in use
+plan.bridge.addressed	{ifname} has addresses: putting it into a bridge would move its network (and could cut your connection). Make a bridge with it yourself (e.g. br0) and name the bridge
+plan.bridge.already	{ifname} is already in the bridge {bridge}: name that bridge
+plan.bridge.br_netfilter	br_netfilter is loaded: bridged IPv4 also passes the IP firewall hooks of every table (ours leaves bridged ports alone; another firewall's drop rules may block the bridged clients)
+plan.bridge.client	a client bridge needs an access point that accepts 4-address frames (WDS); most home routers do not
+plan.bridge.info	bridged: the LAN's own DHCP serves it; ipv4, ipv6 and dhcp are not used
+plan.bridge.name	bridge {bridge}: a system interface name (a bridge such as br0, or a wired port)
+plan.bridge.role	only an access point or a station can be bridged
+plan.bridge.wireless	{ifname} is a wireless interface: bridge into a wired port or a bridge
+plan.bridge.zone	a bridged network belongs to the LAN it is bridged into: put it in an uplink zone (zone policies do not apply to it)
+plan.chan.bad_block	channel {channel} cannot be used with {width} MHz
+plan.chan.bad_width	{width} MHz is not a width for {band}
+plan.chan.dfs_needed	channel {channel} is a DFS (radar) channel: set dfs = true to allow it (the AP waits for the radar check)
+plan.chan.disabled	channel {channel} is disabled in the current regulatory domain
+plan.chan.no_160	channel {channel} does not allow 160 MHz
+plan.chan.no_80	channel {channel} does not allow 80 MHz
+plan.chan.no_band	{phy} has no {band} band
+plan.chan.no_ht40_minus	channel {channel} does not allow HT40-
+plan.chan.no_ht40_plus	channel {channel} does not allow HT40+
+plan.chan.no_ir	channel {channel} does not allow an AP here (no-IR in the regulatory domain; set the radio's country)
+plan.chan.none_usable	no usable channel for an AP in {band}
+plan.chan.not_in_band	channel {channel} is not in {phy}'s {band} band
+plan.chan.part_missing	channel {channel} (part of the {width} MHz channel) is missing
+plan.chan.width_unsupported	{phy} cannot do {width} MHz on {band}
+plan.detail	{detail}
+plan.firewall.fix_firewalld_zone	(or a zone of your own with the services dhcp, dhcpv6 and dns)
+plan.firewall.fix_generic	allow udp 67, 547 and udp/tcp 53 from {ifaces} in that chain
+plan.firewall.forward_drop	the base chain {chain} drops forwarded traffic: our rules cannot override it (nftables runs every base chain); allow our interfaces (axw*) there yourself
+plan.firewall.input_drop	the base chain {chain} drops what our clients send the host (DHCP, DNS): they would get no address. Our rules cannot override another table's drop. Run: {fix}
+plan.host.dhcpcd_manager	dhcpcd runs as the system's manager and would also run DHCP on our interfaces (a Wi-Fi client could become this host's DHCP server, DNS and router): add `denyinterfaces axw*` to /etc/dhcpcd.conf and run `systemctl restart dhcpcd`
+plan.host.dhcpcd_uplink	dhcpcd runs as the system's manager: our hardened dhcpcd would hand this uplink over to it (and its hooks, routes and gateway); use client = "networkd" or "static"
+plan.host.missing_program	{program} is not installed: install the package {package}
+plan.iface.in_use_by	{ifname} is used by {process}; stop it first
+plan.iface.missing	there is no interface {ifname} on this host
+plan.match.exactly_one	give exactly one of match.mac, match.phy, match.usb, match.pci
+plan.match.many	more than one radio matches; use match.mac
+plan.match.none	no radio matches (is the stick plugged in?)
+plan.net.beacon_interval	beacon_interval: 15 to 65535 TU
+plan.net.default_route	default_route is for stations
+plan.net.eap_domain	eap.server_domain {domain} is not a domain name
+plan.net.eap_no_domain	no eap.server_domain: any certificate of the CA is accepted (an impostor with a certificate from the same CA could collect the password)
+plan.net.max_stations	max_stations: 1 to 2007
+plan.net.no_radio	no radio {radio}
+plan.net.no_zone	no zone {zone}
+plan.net.owe_ssid_len	the OWE SSID {ssid} has {len} bytes: 1 to 32 (set security.owe_ssid)
+plan.net.ssid_control	the SSID contains control characters; it is written as hex, but clients may show it oddly
+plan.net.ssid_len	the SSID has {len} bytes: 1 to 32
+plan.net.static_address	static_ipv4.address {address}: ADDRESS/LENGTH
+plan.net.static_needs	client = "static" needs static_ipv4
+plan.net.station_zone	a station is an uplink: put it in a zone of kind "uplink"
+plan.net.subnet	{subnet}: {problem}
+plan.policy.ends	both ends must be zones of the profile
+plan.policy.nat_uplink	{action} (NAT) only goes to an uplink zone
+plan.policy.opens_internal	this opens an internal zone to connections from the uplink
+plan.policy.same_zone	a policy joins two different zones (networks in one zone reach each other anyway)
+plan.policy.twice	two policies for the same direction
+plan.preview.no_secrets	preview without secrets: generated files show placeholders
+plan.profile.confirm_seconds	confirm_seconds {value}: used as {used}
+plan.profile.id	ids are lower-case letters, digits and '-', at most 31
+plan.profile.id_twice_network	two networks with this id
+plan.profile.id_twice_radio	two radios with this id
+plan.profile.id_twice_zone	two zones with this id
+plan.profile.name	name {name}: lower-case letters, digits and '-', at most 31
+plan.profile.pool	ipv4_pool {pool}: {problem}
+plan.profile.radios_max	at most 10 radios
+plan.profile.subnet_len	ipv4_subnet_len: 8 to 30
+plan.radio.cannot_role	{phy} cannot be a {role}: {why}
+plan.radio.combo	{phy} cannot run these interfaces together: {reasons}
+plan.radio.country	country {country}: two upper-case letters (ISO 3166)
+plan.radio.default_forced	{ifname} carries the host's default route: the connection through it may drop while the card is ours
+plan.radio.default_refused	{ifname} carries the host's default route: the uplink card stays with the system (set allow_uplink_takeover = true to take it anyway; the connection through it may drop)
+plan.radio.dfs	channel {channel} is a radar channel: the AP starts only after the availability check (at least 60 s) and moves when a radar appears
+plan.radio.iwd_blocks	iwd manages {ifname} and cannot release it while running: allow the helper to restart iwd without {phy} (release_from_iwd = true; it is undone on stop), or add `-P {phy}` to iwd yourself
+plan.radio.iwd_release	iwd manages {ifname}: it is restarted without {phy} (its other connections drop for a moment) and restarted again on stop
+plan.radio.one_channel	a station and an AP/mesh on one radio with one channel: the AP must use the channel of the network the station joins
+plan.radio.session_forced	{ifname} carries a connection from another machine right now (an SSH session?): it drops when the card is taken; unless you keep the change in time, the card is handed back
+plan.radio.session_refused	{ifname} carries a connection from another machine right now (an SSH session?): taking the card would cut it (set force_session_takeover = true to take it anyway, with the keep-or-revert confirmation)
+plan.radio.too_many_ifaces	too many interfaces on this radio ({ifname})
+plan.radio.unused	no enabled network uses this radio: it is left alone
+plan.radio.used_twice	{phy} is already used by radio {other}
+plan.route.policy_routing	{ifname} is not the host's default uplink: {zone} leaves through it by policy routing (table {table})
+plan.route.too_many	too many uplinks for policy routing
+plan.route.two_uplinks	policies send this network to two uplinks: the first one is used
+plan.sec.eap_ca	TLS users need ca_cert (the CA of their certificates)
+plan.sec.eap_cert	the internal EAP server needs server_cert and private_key
+plan.sec.eap_client	Enterprise needs eap (method, identity, CA)
+plan.sec.eap_server	Enterprise needs eap_server (users and certificates, or radius)
+plan.sec.eap_user	the internal EAP server needs at least one user
+plan.sec.needs_secret	{mode} needs a secret
+plan.sec.open	unencrypted: anyone nearby can read the traffic
+plan.sec.radio_cannot	the radio cannot do {what}: {why}
+plan.sec.role_mode	a {role} cannot use {mode}
+plan.sec.six_ghz	6 GHz allows only WPA3, OWE and WPA3-Enterprise
+plan.sec.wep_accepted	WEP is broken: treat this network as open; hostapd must be built with CONFIG_WEP
+plan.sec.wep_refused	WEP is broken (keys are recovered in minutes): set accept_broken_wep = true only if a legacy device needs it
+plan.subnet.len	the prefix length must be 8 to 30
+plan.subnet.private	not private address space (10/8, 172.16/12, 192.168/16, 100.64/10)
+plan.zone.bad_ifname	{ifname} is not a system interface name (not all, default, lo, nor one of ours)
+plan.zone.empty	the zone is empty
+plan.zone.uplink_empty	this uplink zone has no interface: nothing gets out
+profile.format	profile format {found} (this program reads {wanted})
+profile.parse	profile: {detail}
+profile.too_large	profile larger than {kib} KiB
+report.address	address: {mac}
+report.band	band {band}: {total} channels ({enabled} enabled, {initiate} for AP/mesh/IBSS, {dfs} DFS); {standards}
+report.beacon_gcd	beacon interval GCD >= {gcd} TU
+report.can.ap	access point (max {max})
+report.can.ap_sta	AP + station at once
+report.can.dfs	DFS channels
+report.can.enterprise	WPA2/3-Enterprise
+report.can.ibss	ad-hoc (IBSS)
+report.can.mesh	mesh (802.11s)
+report.can.monitor	monitor (scan only)
+report.can.station	station (max {max})
+report.can.wep	WEP (legacy)
+report.can_do	what it can do:
+report.ciphers	ciphers: {ciphers}
+report.combination	combination {index}: {limits}, total <= {total}, #channels <= {channels}{beacons}{radar}
+report.combination.beacons	, STA/AP beacon intervals must match
+report.combination.radar	, radar detect widths: {widths}
+report.combos_none	combinations: none advertised (one interface at a time)
+report.commands	commands: {list}
+report.device	device: {device}
+report.ext_features	extended features: {list}
+report.feature_flags	feature flags: {list}
+report.flag.disabled	disabled
+report.flag.indoor	indoor
+report.he	{standard} for {types}{widths}
+report.ht	HT: {flags}, {streams} rx streams
+report.iftypes	interface types: {types}
+report.interface	{name} ({type}, ifindex {ifindex})
+report.interfaces	interfaces:
+report.max_scan_ssids	max SSIDs per scan: {n}
+report.max_stations	max stations per AP: {n}
+report.mbssid	multiple BSSID: up to {max} interfaces
+report.no_radios	No Wi-Fi radios found.
+report.note	note: {note}
+report.phy_driver	, driver {driver}
+report.phy_title	{name} (wiphy {index})
+report.radio.one	radio {index}: {ranges}; {count} combination of its own (checked as well)
+report.radio.other	radio {index}: {ranges}; {count} combinations of its own (checked as well)
+report.reg_line.one	{alpha2} (DFS region {region}), {count} rule
+report.reg_line.other	{alpha2} (DFS region {region}), {count} rules
+report.regulatory	Regulatory domain: {line}
+report.self_managed	regulatory: self-managed{line}
+report.software_types	software types (no slot needed): {types}
+report.support.likely	likely - {why}
+report.support.no	no - {why}
+report.vht	VHT: {flags}, {streams} rx streams
+sec.eap_identity	EAP identity: {rule}
+sec.eap_user_identity	EAP user identity: {rule}
+sec.no_name	{what}: no secret named
+sec.not_set	{what}: the secret {name} is not set (axross-wifi secret set {bare})
+sec.rule	{what} (secret {name}): {rule}
+sec.rule.eap_identity	1 to 128 printable ASCII characters without '"'
+sec.rule.eap_password	8 to 128 characters
+sec.rule.key_password	4 to 128 printable ASCII characters
+sec.rule.passphrase	8 to 63 printable ASCII characters
+sec.rule.pem	a PEM text (-----BEGIN ...) of at most 64 KiB
+sec.rule.sae	8 to 128 printable ASCII characters
+sec.rule.sae_bar	no '|' (hostapd reads it as the start of an option)
+sec.rule.wep	5 or 13 characters, or 10 or 26 hex digits
+sec.what.ca_cert	the CA certificate
+sec.what.client_cert	the client certificate
+sec.what.client_key	the client key
+sec.what.eap_password	the EAP password
+sec.what.eap_user_password	the password of EAP user {identity}
+sec.what.key_password	the key password
+sec.what.passphrase	the passphrase
+sec.what.radius	the RADIUS secret
+sec.what.sae	the SAE password
+sec.what.server_cert	the server certificate
+sec.what.server_key	the server key
+sec.what.wep	the WEP key
+secrets.not_table	secrets: not a TOML table of names to strings
+secrets.too_large	secrets larger than {kib} KiB
+suggest.default.text	The host reaches the internet through {dev}. This adds an uplink zone {uplink} holding {dev} and the policy {zone} -> {uplink} "{internet}". {dev} itself stays with the system: only the forwarding and NAT rules are ours.
+suggest.default.title	Use {dev} (the host's default route) as the uplink for {zone}
+suggest.err.no_network	no network {network}
+suggest.err.policy_exists	there is already a policy {from} -> {to}
+suggest.err.zone_exists	there is already a zone {zone}
+suggest.foreign.text	Another firewall's chain ({chain}) has policy drop on the forward hook. nftables evaluates every base chain and a drop is final, so our accept cannot pass traffic through it. Allow the axw* interfaces there yourself (for firewalld: put them in a zone with forwarding; for ufw: `ufw route allow in on axw0a0`). axross-wifi-manager never changes other tables.
+suggest.foreign.title	{chain} drops forwarded traffic
+suggest.nat.text	Clients in {zone} have no way out: no policy leads to an uplink. This adds {zone} -> {uplink} as "{internet}": forwarded with NAT (masquerade), but never to private addresses (10/8, 172.16/12, 192.168/16, 100.64/10, link-local) or the uplink's own LAN. Choose "{nat}" instead if they should also reach the uplink's LAN.
+suggest.nat.title	Let {zone} reach the internet through {uplink}
+suggest.routing.default_is	({dev} is)
+suggest.routing.gw_lease	(its gateway is taken from its DHCP lease and followed; dhcpcd itself installs no routes)
+suggest.routing.gw_main	(its gateway is taken from the main table and followed)
+suggest.routing.text	{dev} is not the host's default uplink{default}. So traffic from {users} is routed by its source: a rule "from SUBNET lookup main suppress_prefixlength 0" keeps local routes, then "from SUBNET lookup {table}" sends the rest to a table whose only route is the default via {dev}{gateway}. The host's own traffic is unchanged.
+suggest.routing.title	{users} leaves through {dev} by policy routing
+suggest.second_card.text	{phy} has one channel at a time: the AP has to sit on the channel of the network the station joins, and restarts when that changes (roaming, DFS). A second stick for the uplink keeps the AP stable.
+suggest.second_card.title	Use a second card for the uplink on {radio}
+suggest.subnet.text	{problem} This sets its subnet to "auto": the next free one from the pool {pool}.
+suggest.subnet.title	Give {network} a free subnet
+suggest.v6.text	The host has IPv6 to the internet, the networks get unique local addresses (ULA), and nothing gives them a public prefix. As it is, their IPv6 stays local and internet traffic goes over IPv4 (clients prefer IPv4 for public destinations when they only have ULA). Alternatively NAT66 masquerades their IPv6 behind the uplink's address: it works, but hides the clients and breaks end-to-end IPv6. This change switches NAT66 on.
+suggest.v6.title	IPv6 inside reaches only the local networks
+support.likely	likely
+support.likely_8021x	hardware SME: 802.1X depends on the firmware
+support.likely_cac	radar channels need a channel availability check (CAC) before an AP starts
+support.likely_one_channel	both must share one channel: the AP follows the uplink's channel
+support.likely_owe	hardware SME: OWE depends on the firmware
+support.likely_sae	SAE runs in hostapd/wpa_supplicant; the driver does not set the SAE feature flag
+support.likely_wep	WEP is broken; offered only with a warning, and hostapd must be built with CONFIG_WEP
+support.no	no
+support.no_ap_sta_combo	no interface combination has an AP and a station together
+support.no_bip	no BIP cipher (management frame protection)
+support.no_both_types	needs both AP and station types
+support.no_ccmp	no CCMP-128 cipher
+support.no_owe_pmf	OWE needs management frame protection (no BIP cipher)
+support.no_radar_channels	no radar channels in the current regulatory domain
+support.no_radar_combo	no interface combination allows radar detection
+support.no_sme_sae	hardware SME without SAE support
+support.no_type	the driver does not offer the {type} type
+support.no_wep	no WEP cipher
+support.no_wpa3_pmf	WPA3 needs management frame protection (no BIP cipher)
+support.yes	yes

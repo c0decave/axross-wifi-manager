@@ -7,6 +7,7 @@ use std::net::IpAddr;
 use serde::{Deserialize, Serialize};
 
 use crate::net::{Mac, V4Net, V6Net};
+use crate::text::{arg, tr};
 
 /// The format version this program writes and reads.
 pub const FORMAT: u32 = 1;
@@ -229,12 +230,12 @@ pub enum Role {
 }
 
 impl Role {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Role::Ap => "access point",
-            Role::Station => "station",
-            Role::Mesh => "mesh",
-            Role::Ibss => "ad-hoc (IBSS)",
+            Role::Ap => tr("label.role.ap", &[]).text,
+            Role::Station => tr("label.role.station", &[]).text,
+            Role::Mesh => tr("label.role.mesh", &[]).text,
+            Role::Ibss => tr("label.role.ibss", &[]).text,
         }
     }
 
@@ -266,17 +267,17 @@ pub enum SecMode {
 }
 
 impl SecMode {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            SecMode::Open => "open (unencrypted)",
-            SecMode::Owe => "OWE (Enhanced Open)",
-            SecMode::OweTransition => "OWE transition (open + OWE)",
-            SecMode::Wpa2 => "WPA2-Personal",
-            SecMode::Wpa3 => "WPA3-Personal (SAE)",
-            SecMode::Wpa2Wpa3 => "WPA2/WPA3-Personal transition",
-            SecMode::Wpa2Enterprise => "WPA2-Enterprise",
-            SecMode::Wpa3Enterprise => "WPA3-Enterprise",
-            SecMode::Wep => "WEP (broken, legacy)",
+            SecMode::Open => tr("label.sec.open", &[]).text,
+            SecMode::Owe => tr("label.sec.owe", &[]).text,
+            SecMode::OweTransition => tr("label.sec.owe_transition", &[]).text,
+            SecMode::Wpa2 => tr("label.sec.wpa2", &[]).text,
+            SecMode::Wpa3 => tr("label.sec.wpa3", &[]).text,
+            SecMode::Wpa2Wpa3 => tr("label.sec.wpa2_wpa3", &[]).text,
+            SecMode::Wpa2Enterprise => tr("label.sec.wpa2_enterprise", &[]).text,
+            SecMode::Wpa3Enterprise => tr("label.sec.wpa3_enterprise", &[]).text,
+            SecMode::Wep => tr("label.sec.wep", &[]).text,
         }
     }
 
@@ -632,12 +633,12 @@ pub enum Action {
 }
 
 impl Action {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Action::Allow => "allow",
-            Action::Nat => "allow + NAT",
-            Action::Internet => "internet only (NAT, no private destinations)",
-            Action::Deny => "deny",
+            Action::Allow => tr("label.action.allow", &[]).text,
+            Action::Nat => tr("label.action.nat", &[]).text,
+            Action::Internet => tr("label.action.internet", &[]).text,
+            Action::Deny => tr("label.action.deny", &[]).text,
         }
     }
 }
@@ -668,11 +669,11 @@ impl Profile {
 
     pub fn from_toml(text: &str) -> Result<Profile, String> {
         if text.len() > MAX_FILE_BYTES {
-            return Err(format!("profile larger than {} KiB", MAX_FILE_BYTES / 1024));
+            return Err(tr("profile.too_large", &[("kib", arg(MAX_FILE_BYTES / 1024))]).text);
         }
-        let p: Profile = toml::from_str(text).map_err(|e| format!("profile: {e}"))?;
+        let p: Profile = toml::from_str(text).map_err(|e| tr("profile.parse", &[("detail", arg(e))]).text)?;
         if p.format != FORMAT {
-            return Err(format!("profile format {} (this program reads {FORMAT})", p.format));
+            return Err(tr("profile.format", &[("found", arg(p.format)), ("wanted", arg(FORMAT))]).text);
         }
         Ok(p)
     }
@@ -760,10 +761,10 @@ impl Secrets {
 
     pub fn from_toml(text: &str) -> Result<Secrets, String> {
         if text.len() > MAX_FILE_BYTES {
-            return Err(format!("secrets larger than {} KiB", MAX_FILE_BYTES / 1024));
+            return Err(tr("secrets.too_large", &[("kib", arg(MAX_FILE_BYTES / 1024))]).text);
         }
         // the parser's message would quote the offending line: never a value
-        toml::from_str(text).map_err(|_| "secrets: not a TOML table of names to strings".to_string())
+        toml::from_str(text).map_err(|_| tr("secrets.not_table", &[]).text)
     }
 
     pub fn to_toml(&self) -> String {

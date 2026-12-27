@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::host::HostState;
 use crate::plan::{Level, Plan};
 use crate::profile::{Action, HostAccess, Policy, Profile, Role, SubnetSel, Zone, ZoneKind};
+use crate::text::{arg, tr};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", tag = "change")]
@@ -59,22 +60,34 @@ pub fn suggest(profile: &Profile, plan: &Plan, host: &HostState) -> Vec<Suggesti
         if let Some(u) = uplinks.first() {
             out.push(Suggestion {
                 id: format!("nat-{}-{}", z.id, u.id),
-                title: format!("Let {} reach the internet through {}", z.id, u.id),
-                explanation: format!(
-                    "Clients in {} have no way out: no policy leads to an uplink. This adds {} -> {} as \"internet only\": forwarded with NAT (masquerade), but never to private addresses (10/8, 172.16/12, 192.168/16, 100.64/10, link-local) or the uplink's own LAN. Choose \"allow + NAT\" instead if they should also reach the uplink's LAN.",
-                    z.id, z.id, u.id
-                ),
+                title: tr("suggest.nat.title", &[("zone", arg(&z.id)), ("uplink", arg(&u.id))]).text,
+                explanation: tr(
+                    "suggest.nat.text",
+                    &[
+                        ("zone", arg(&z.id)),
+                        ("uplink", arg(&u.id)),
+                        ("internet", arg(Action::Internet.label())),
+                        ("nat", arg(Action::Nat.label())),
+                    ],
+                )
+                .text,
                 change: Change::AddPolicy { from: z.id.clone(), to: u.id.clone(), action: Action::Internet },
             });
         } else if let Some(dev) = &default_dev {
             let zone = if profile.zone("wan").is_none() { "wan".to_string() } else { format!("wan-{dev}") };
             out.push(Suggestion {
                 id: format!("nat-{}-{dev}", z.id),
-                title: format!("Use {dev} (the host's default route) as the uplink for {}", z.id),
-                explanation: format!(
-                    "The host reaches the internet through {dev}. This adds an uplink zone {zone} holding {dev} and the policy {} -> {zone} \"internet only\" (NAT, no private destinations). {dev} itself stays with the system: only the forwarding and NAT rules are ours.",
-                    z.id
-                ),
+                title: tr("suggest.default.title", &[("dev", arg(dev)), ("zone", arg(&z.id))]).text,
+                explanation: tr(
+                    "suggest.default.text",
+                    &[
+                        ("dev", arg(dev)),
+                        ("uplink", arg(&zone)),
+                        ("zone", arg(&z.id)),
+                        ("internet", arg(Action::Internet.label())),
+                    ],
+                )
+                .text,
                 change: Change::AddUplink { zone, ifname: dev.clone(), from: z.id.clone(), action: Action::Internet },
             });
         }
@@ -84,20 +97,31 @@ pub fn suggest(profile: &Profile, plan: &Plan, host: &HostState) -> Vec<Suggesti
         let users: Vec<&str> = plan.rules.iter().filter(|x| x.table == r.table).map(|x| x.src.as_str()).collect();
         out.push(Suggestion {
             id: format!("policy-routing-{}", r.dev),
-            title: format!("{} leaves through {} by policy routing", users.join(", "), r.dev),
-            explanation: format!(
-                "{} is not the host's default uplink{}. So traffic from {} is routed by its source: a rule \"from SUBNET lookup main suppress_prefixlength 0\" keeps local routes, then \"from SUBNET lookup {}\" sends the rest to a table whose only route is the default via {}{}. The host's own traffic is unchanged.",
-                r.dev,
-                default_dev.as_ref().map(|d| format!(" ({d} is)")).unwrap_or_default(),
-                users.join(", "),
-                r.table,
-                r.dev,
-                match r.gateway {
-                    crate::plan::Gateway::FromLease => " (its gateway is taken from its DHCP lease and followed; dhcpcd itself installs no routes)",
-                    crate::plan::Gateway::FromMain => " (its gateway is taken from the main table and followed)",
-                    _ => "",
-                }
-            ),
+            title: tr("suggest.routing.title", &[("users", arg(users.join(", "))), ("dev", arg(&r.dev))]).text,
+            explanation: tr(
+                "suggest.routing.text",
+                &[
+                    ("dev", arg(&r.dev)),
+                    (
+                        "default",
+                        arg(default_dev
+                            .as_ref()
+                            .map(|d| format!(" {}", tr("suggest.routing.default_is", &[("dev", arg(d))]).text))
+                            .unwrap_or_default()),
+                    ),
+                    ("users", arg(users.join(", "))),
+                    ("table", arg(r.table)),
+                    (
+                        "gateway",
+                        arg(match r.gateway {
+                            crate::plan::Gateway::FromLease => format!(" {}", tr("suggest.routing.gw_lease", &[]).text),
+                            crate::plan::Gateway::FromMain => format!(" {}", tr("suggest.routing.gw_main", &[]).text),
+                            _ => String::new(),
+                        }),
+                    ),
+                ],
+            )
+            .text,
             change: Change::None,
         });
     }
@@ -109,32 +133,28 @@ pub fn suggest(profile: &Profile, plan: &Plan, host: &HostState) -> Vec<Suggesti
             .filter(|i| i.phy == rp.phy)
             .filter_map(|i| profile.network(&i.network).map(|n| n.role))
             .collect();
-        let one_channel = plan
-            .diags
-            .iter()
-            .any(|d| d.subject == format!("radio:{}", rp.id) && d.message.contains("must use the channel"));
+        let one_channel =
+            plan.diags.iter().any(|d| d.subject == format!("radio:{}", rp.id) && d.key == "plan.radio.one_channel");
         if roles.contains(&Role::Station) && roles.iter().any(|r| *r != Role::Station) && one_channel {
             out.push(Suggestion {
                 id: format!("separate-uplink-{}", rp.id),
-                title: format!("Use a second card for the uplink on {}", rp.id),
-                explanation: format!(
-                    "{} has one channel at a time: the AP has to sit on the channel of the network the station joins, and restarts when that changes (roaming, DFS). A second stick for the uplink keeps the AP stable.",
-                    rp.phy_name
-                ),
+                title: tr("suggest.second_card.title", &[("radio", arg(&rp.id))]).text,
+                explanation: tr("suggest.second_card.text", &[("phy", arg(&rp.phy_name))]).text,
                 change: Change::None,
             });
         }
     }
     // subnet clashes
-    for d in plan.diags.iter().filter(|d| d.level == Level::Error && d.message.contains("overlaps")) {
+    for d in plan.diags.iter().filter(|d| d.level == Level::Error && d.key == "plan.addr.overlap") {
         if let Some(net) = d.subject.strip_prefix("network:") {
             out.push(Suggestion {
                 id: format!("subnet-auto-{net}"),
-                title: format!("Give {net} a free subnet"),
-                explanation: format!(
-                    "{} This sets its subnet to \"auto\": the next free one from the pool {}.",
-                    d.message, profile.settings.ipv4_pool
-                ),
+                title: tr("suggest.subnet.title", &[("network", arg(net))]).text,
+                explanation: tr(
+                    "suggest.subnet.text",
+                    &[("problem", arg(&d.message)), ("pool", arg(profile.settings.ipv4_pool))],
+                )
+                .text,
                 change: Change::SetSubnetAuto { network: net.to_string() },
             });
         }
@@ -146,18 +166,16 @@ pub fn suggest(profile: &Profile, plan: &Plan, host: &HostState) -> Vec<Suggesti
     if v6_uplink && v6_inside && nat_edges && !profile.settings.nat66 {
         out.push(Suggestion {
             id: "ipv6-internet".into(),
-            title: "IPv6 inside reaches only the local networks".into(),
-            explanation: "The host has IPv6 to the internet, the networks get unique local addresses (ULA), and nothing gives them a public prefix. As it is, their IPv6 stays local and internet traffic goes over IPv4 (clients prefer IPv4 for public destinations when they only have ULA). Alternatively NAT66 masquerades their IPv6 behind the uplink's address: it works, but hides the clients and breaks end-to-end IPv6. This change switches NAT66 on.".into(),
+            title: tr("suggest.v6.title", &[]).text,
+            explanation: tr("suggest.v6.text", &[]).text,
             change: Change::EnableNat66,
         });
     }
     for f in &host.foreign_forward_drop {
         out.push(Suggestion {
             id: format!("foreign-firewall-{}", f.replace(' ', "-")),
-            title: format!("{f} drops forwarded traffic"),
-            explanation: format!(
-                "Another firewall's chain ({f}) has policy drop on the forward hook. nftables evaluates every base chain and a drop is final, so our accept cannot pass traffic through it. Allow the axw* interfaces there yourself (for firewalld: put them in a zone with forwarding; for ufw: `ufw route allow in on axw0a0`). axross-wifi-manager never changes other tables."
-            ),
+            title: tr("suggest.foreign.title", &[("chain", arg(f))]).text,
+            explanation: tr("suggest.foreign.text", &[("chain", arg(f))]).text,
             change: Change::None,
         });
     }
@@ -170,13 +188,13 @@ pub fn apply(profile: &Profile, change: &Change) -> Result<Profile, String> {
     match change {
         Change::AddPolicy { from, to, action } => {
             if p.policies.iter().any(|x| &x.from == from && &x.to == to) {
-                return Err(format!("there is already a policy {from} -> {to}"));
+                return Err(tr("suggest.err.policy_exists", &[("from", arg(from)), ("to", arg(to))]).text);
             }
             p.policies.push(Policy { from: from.clone(), to: to.clone(), action: *action });
         }
         Change::AddUplink { zone, ifname, from, action } => {
             if p.zone(zone).is_some() {
-                return Err(format!("there is already a zone {zone}"));
+                return Err(tr("suggest.err.zone_exists", &[("zone", arg(zone))]).text);
             }
             p.zones.push(Zone {
                 id: zone.clone(),
@@ -187,7 +205,11 @@ pub fn apply(profile: &Profile, change: &Change) -> Result<Profile, String> {
             p.policies.push(Policy { from: from.clone(), to: zone.clone(), action: *action });
         }
         Change::SetSubnetAuto { network } => {
-            let n = p.networks.iter_mut().find(|n| &n.id == network).ok_or_else(|| format!("no network {network}"))?;
+            let n = p
+                .networks
+                .iter_mut()
+                .find(|n| &n.id == network)
+                .ok_or_else(|| tr("suggest.err.no_network", &[("network", arg(network))]).text)?;
             n.ipv4 = SubnetSel::Auto;
         }
         Change::EnableNat66 => p.settings.nat66 = true,

@@ -1,0 +1,269 @@
+# axross-wifi-manager texts (es). Generated order: sorted by key.
+combo.beacon_equal	todos los intervalos de beacon deben ser iguales
+combo.beacon_gcd	los intervalos de beacon necesitan un divisor común de al menos {min} TU
+combo.channels.one	{count} canal, como máximo {max}
+combo.channels.other	{count} canales distintos, como máximo {max}
+combo.group_limit.one	como máximo {count} interfaz de tipo {type} en ese grupo, se piden {wanted}
+combo.group_limit.other	como máximo {count} interfaces de tipo {type} en ese grupo, se piden {wanted}
+combo.missing_types	no incluye {types}
+combo.no_radar_region	sin detección de radar en la región {region}
+combo.no_radar_width	sin detección de radar en {width}
+combo.no_radio_serves	ningún radio de {phy} sirve {mhz} MHz
+combo.no_type	{phy} no admite el tipo {type}
+combo.none	{phy} no anuncia combinaciones de interfaces: una interfaz a la vez
+combo.none_radar	{phy} no anuncia combinaciones de interfaces: una interfaz a la vez, y sin detección de radar junto a otra interfaz
+combo.prefix	combinación {index}: {reason}
+combo.radio_prefix	radio {radio}, combinación {index}: {reason}
+combo.too_many.one	{count} interfaz, como máximo {max} a la vez
+combo.too_many.other	{count} interfaces, como máximo {max} a la vez
+gen.unsafe_identity	una identidad EAP no es segura para escribirse
+gen.unsafe_value	interno: el valor de {key} en {file} no es seguro para escribirse
+host.package.either	{deb} (Debian/Ubuntu) o {rpm} (Fedora/Arch)
+host.package.its_own	su paquete
+label.action.allow	permitir
+label.action.deny	denegar
+label.action.internet	solo internet (NAT, sin destinos privados)
+label.action.nat	permitir + NAT
+label.dfs.unset	sin definir
+label.manager.process	el proceso {name}
+label.role.ap	punto de acceso
+label.role.ibss	ad hoc (IBSS)
+label.role.mesh	mesh
+label.role.station	estación
+label.sec.open	abierta (sin cifrar)
+label.sec.owe	OWE (Enhanced Open)
+label.sec.owe_transition	transición OWE (abierta + OWE)
+label.sec.wep	WEP (roto, obsoleto)
+label.sec.wpa2	WPA2-Personal
+label.sec.wpa2_enterprise	WPA2-Enterprise
+label.sec.wpa2_wpa3	transición WPA2/WPA3-Personal
+label.sec.wpa3	WPA3-Personal (SAE)
+label.sec.wpa3_enterprise	WPA3-Enterprise
+net.bad_len	{text}: longitud de prefijo no válida
+net.needs_len	{text}: un prefijo necesita /LONGITUD
+net.not_v4	{text}: no es una dirección IPv4
+net.not_v6	{text}: no es una dirección IPv6
+net.v4_host_bits	{addr}/{len} tiene bits de host activados (¿querías decir {net}?)
+net.v4_len	/{len} no es una longitud de prefijo IPv4
+net.v6_host_bits	{addr}/{len} tiene bits de host activados
+net.v6_len	/{len} no es una longitud de prefijo IPv6
+plan.addr.dhcp_needs_subnet	un servidor DHCP necesita una subred IPv4
+plan.addr.no_free	no queda ningún /{len} libre en {pool}
+plan.addr.no_ula	el perfil aún no tiene ula_prefix (se define al guardar el perfil): se omite IPv6
+plan.addr.none_with_dhcp	ipv4 = "none" con un servidor DHCP: pon también dhcp = "none"
+plan.addr.overlap	{subnet} se solapa con {other}, que ya está en uso
+plan.bridge.addressed	{ifname} tiene direcciones: ponerla en un puente movería su red (y podría cortar tu conexión). Crea tú mismo un puente con ella (p. ej. br0) e indica ese puente
+plan.bridge.already	{ifname} ya está en el puente {bridge}: indica ese puente
+plan.bridge.br_netfilter	br_netfilter está cargado: el IPv4 puenteado también pasa por los ganchos del cortafuegos IP de todas las tablas (el nuestro deja en paz los puertos puenteados; las reglas de descarte de otro cortafuegos pueden bloquear a los clientes puenteados)
+plan.bridge.client	un puente de cliente necesita un punto de acceso que acepte tramas de 4 direcciones (WDS); la mayoría de los routers domésticos no lo hace
+plan.bridge.info	puenteada: la atiende el DHCP de la propia LAN; ipv4, ipv6 y dhcp no se usan
+plan.bridge.name	bridge {bridge}: el nombre de una interfaz del sistema (un puente como br0 o un puerto cableado)
+plan.bridge.role	solo un punto de acceso o una estación pueden puentearse
+plan.bridge.wireless	{ifname} es una interfaz inalámbrica: puentea hacia un puerto cableado o un puente
+plan.bridge.zone	una red puenteada pertenece a la LAN en la que está puenteada: ponla en una zona de uplink (las políticas de zona no se aplican)
+plan.chan.bad_block	el canal {channel} no se puede usar con {width} MHz
+plan.chan.bad_width	{width} MHz no es un ancho válido para {band}
+plan.chan.dfs_needed	el canal {channel} es un canal DFS (de radar): pon dfs = true para permitirlo (el punto de acceso espera la comprobación de radar)
+plan.chan.disabled	el canal {channel} está desactivado en el dominio regulatorio actual
+plan.chan.no_160	el canal {channel} no permite 160 MHz
+plan.chan.no_80	el canal {channel} no permite 80 MHz
+plan.chan.no_band	{phy} no tiene banda de {band}
+plan.chan.no_ht40_minus	el canal {channel} no permite HT40-
+plan.chan.no_ht40_plus	el canal {channel} no permite HT40+
+plan.chan.no_ir	el canal {channel} no permite aquí un punto de acceso (no-IR en el dominio regulatorio; define el país del radio)
+plan.chan.none_usable	no hay ningún canal utilizable para un punto de acceso en {band}
+plan.chan.not_in_band	el canal {channel} no está en la banda de {band} de {phy}
+plan.chan.part_missing	falta el canal {channel} (parte del canal de {width} MHz)
+plan.chan.width_unsupported	{phy} no puede usar {width} MHz en {band}
+plan.detail	{detail}
+plan.firewall.fix_firewalld_zone	(o una zona propia con los servicios dhcp, dhcpv6 y dns)
+plan.firewall.fix_generic	permite udp 67, 547 y udp/tcp 53 desde {ifaces} en esa cadena
+plan.firewall.forward_drop	la cadena base {chain} descarta el tráfico reenviado: nuestras reglas no pueden anularlo (nftables evalúa todas las cadenas base); permite tú mismo nuestras interfaces (axw*) allí
+plan.firewall.input_drop	la cadena base {chain} descarta lo que nuestros clientes envían al equipo (DHCP, DNS): no obtendrían dirección. Nuestras reglas no pueden anular el descarte de otra tabla. Ejecuta: {fix}
+plan.host.dhcpcd_manager	dhcpcd funciona como gestor del sistema y también ejecutaría DHCP en nuestras interfaces (un cliente Wi-Fi podría convertirse en el servidor DHCP, DNS y router de este equipo): añade `denyinterfaces axw*` a /etc/dhcpcd.conf y ejecuta `systemctl restart dhcpcd`
+plan.host.dhcpcd_uplink	dhcpcd funciona como gestor del sistema: nuestro dhcpcd reforzado le cedería este uplink (con sus hooks, rutas y puerta de enlace); usa client = "networkd" o "static"
+plan.host.missing_program	{program} no está instalado: instala el paquete {package}
+plan.iface.in_use_by	{ifname} lo usa {process}; páralo primero
+plan.iface.missing	en este equipo no hay ninguna interfaz {ifname}
+plan.match.exactly_one	indica exactamente uno de match.mac, match.phy, match.usb, match.pci
+plan.match.many	coincide más de un radio; usa match.mac
+plan.match.none	ningún radio coincide (¿está conectada la tarjeta USB?)
+plan.net.beacon_interval	beacon_interval: de 15 a 65535 TU
+plan.net.default_route	default_route es solo para estaciones
+plan.net.eap_domain	eap.server_domain {domain} no es un nombre de dominio
+plan.net.eap_no_domain	sin eap.server_domain: se acepta cualquier certificado de la CA (un impostor con un certificado de la misma CA podría capturar la contraseña)
+plan.net.max_stations	max_stations: de 1 a 2007
+plan.net.no_radio	no hay radio {radio}
+plan.net.no_zone	no hay zona {zone}
+plan.net.owe_ssid_len	el SSID OWE {ssid} tiene {len} bytes: se permiten de 1 a 32 (define security.owe_ssid)
+plan.net.ssid_control	el SSID contiene caracteres de control; se escribe en hexadecimal, pero los clientes pueden mostrarlo de forma extraña
+plan.net.ssid_len	el SSID tiene {len} bytes: se permiten de 1 a 32
+plan.net.static_address	static_ipv4.address {address}: DIRECCIÓN/LONGITUD
+plan.net.static_needs	client = "static" necesita static_ipv4
+plan.net.station_zone	una estación es un uplink: ponla en una zona de tipo «uplink»
+plan.net.subnet	{subnet}: {problem}
+plan.policy.ends	ambos extremos deben ser zonas del perfil
+plan.policy.nat_uplink	{action} (NAT) solo va a una zona de uplink
+plan.policy.opens_internal	esto abre una zona interna a las conexiones desde el uplink
+plan.policy.same_zone	una política une dos zonas distintas (las redes de una misma zona ya se alcanzan entre sí)
+plan.policy.twice	dos políticas para la misma dirección
+plan.preview.no_secrets	vista previa sin secretos: los archivos generados muestran marcadores de posición
+plan.profile.confirm_seconds	confirm_seconds {value}: se usará {used}
+plan.profile.id	los identificadores son letras minúsculas, dígitos y «-», como máximo 31 caracteres
+plan.profile.id_twice_network	dos redes con este identificador
+plan.profile.id_twice_radio	dos radios con este identificador
+plan.profile.id_twice_zone	dos zonas con este identificador
+plan.profile.name	nombre {name}: letras minúsculas, dígitos y «-», como máximo 31 caracteres
+plan.profile.pool	ipv4_pool {pool}: {problem}
+plan.profile.radios_max	como máximo 10 radios
+plan.profile.subnet_len	ipv4_subnet_len: de 8 a 30
+plan.radio.cannot_role	{phy} no puede funcionar como {role}: {why}
+plan.radio.combo	{phy} no puede ejecutar estas interfaces a la vez: {reasons}
+plan.radio.country	país {country}: dos letras mayúsculas (ISO 3166)
+plan.radio.default_forced	{ifname} lleva la ruta predeterminada del equipo: la conexión a través de ella puede cortarse mientras la tarjeta sea nuestra
+plan.radio.default_refused	{ifname} lleva la ruta predeterminada del equipo: la tarjeta del uplink se queda con el sistema (pon allow_uplink_takeover = true para tomarla igualmente; la conexión a través de ella puede cortarse)
+plan.radio.dfs	el canal {channel} es un canal de radar: el punto de acceso arranca solo tras la comprobación de disponibilidad (al menos 60 s) y cambia de canal cuando aparece un radar
+plan.radio.iwd_blocks	iwd gestiona {ifname} y no puede liberarla mientras funciona: permite que el asistente reinicie iwd sin {phy} (release_from_iwd = true; se deshace al parar) o añade tú mismo `-P {phy}` a iwd
+plan.radio.iwd_release	iwd gestiona {ifname}: se reinicia sin {phy} (sus otras conexiones se cortan un momento) y se reinicia de nuevo al parar
+plan.radio.one_channel	una estación y un punto de acceso/mesh en un radio con un solo canal: el punto de acceso debe usar el canal de la red a la que se une la estación
+plan.radio.session_forced	{ifname} lleva ahora una conexión desde otro equipo (¿una sesión SSH?): se corta al tomar la tarjeta; si no conservas el cambio a tiempo, la tarjeta se devuelve
+plan.radio.session_refused	{ifname} lleva ahora una conexión desde otro equipo (¿una sesión SSH?): tomar la tarjeta la cortaría (pon force_session_takeover = true para tomarla igualmente, con la confirmación de conservar o revertir)
+plan.radio.too_many_ifaces	demasiadas interfaces en este radio ({ifname})
+plan.radio.unused	ninguna red activada usa este radio: se deja como está
+plan.radio.used_twice	{phy} ya lo usa el radio {other}
+plan.route.policy_routing	{ifname} no es el uplink predeterminado del equipo: {zone} sale por él mediante enrutamiento por políticas (tabla {table})
+plan.route.too_many	demasiados uplinks para el enrutamiento por políticas
+plan.route.two_uplinks	las políticas envían esta red a dos uplinks: se usa el primero
+plan.sec.eap_ca	los usuarios TLS necesitan ca_cert (la CA de sus certificados)
+plan.sec.eap_cert	el servidor EAP interno necesita server_cert y private_key
+plan.sec.eap_client	Enterprise necesita eap (método, identidad, CA)
+plan.sec.eap_server	Enterprise necesita eap_server (usuarios y certificados, o RADIUS)
+plan.sec.eap_user	el servidor EAP interno necesita al menos un usuario
+plan.sec.needs_secret	{mode} necesita un secreto
+plan.sec.open	sin cifrar: cualquiera cercano puede leer el tráfico
+plan.sec.radio_cannot	el radio no puede usar {what}: {why}
+plan.sec.role_mode	{role} no puede usar {mode}
+plan.sec.six_ghz	6 GHz solo permite WPA3, OWE y WPA3-Enterprise
+plan.sec.wep_accepted	WEP está roto: trata esta red como abierta; hostapd debe compilarse con CONFIG_WEP
+plan.sec.wep_refused	WEP está roto (las claves se recuperan en minutos): pon accept_broken_wep = true solo si un dispositivo antiguo lo necesita
+plan.subnet.len	la longitud del prefijo debe ser de 8 a 30
+plan.subnet.private	no es espacio de direcciones privado (10/8, 172.16/12, 192.168/16, 100.64/10)
+plan.zone.bad_ifname	{ifname} no es el nombre de una interfaz del sistema (ni all, default, lo, ni una nuestra)
+plan.zone.empty	la zona está vacía
+plan.zone.uplink_empty	esta zona de uplink no tiene interfaz: nada sale
+profile.format	formato de perfil {found} (este programa lee {wanted})
+profile.parse	perfil: {detail}
+profile.too_large	el perfil supera los {kib} KiB
+report.address	dirección: {mac}
+report.band	banda {band}: {total} canales ({enabled} activados, {initiate} para AP/mesh/IBSS, {dfs} DFS); {standards}
+report.beacon_gcd	MCD del intervalo de beacon >= {gcd} TU
+report.can.ap	punto de acceso (máx. {max})
+report.can.ap_sta	AP + estación a la vez
+report.can.dfs	canales DFS
+report.can.enterprise	WPA2/3-Enterprise
+report.can.ibss	ad hoc (IBSS)
+report.can.mesh	mesh (802.11s)
+report.can.monitor	monitor (solo escaneo)
+report.can.station	estación (máx. {max})
+report.can.wep	WEP (obsoleto)
+report.can_do	qué puede hacer:
+report.ciphers	cifrados: {ciphers}
+report.combination	combinación {index}: {limits}, total <= {total}, #canales <= {channels}{beacons}{radar}
+report.combination.beacons	, los intervalos de beacon de STA/AP deben coincidir
+report.combination.radar	, anchos de detección de radar: {widths}
+report.combos_none	combinaciones: ninguna anunciada (una interfaz a la vez)
+report.commands	comandos: {list}
+report.device	dispositivo: {device}
+report.ext_features	funciones extendidas: {list}
+report.feature_flags	indicadores de función: {list}
+report.flag.disabled	desactivado
+report.flag.indoor	solo interior
+report.he	{standard} para {types}{widths}
+report.ht	HT: {flags}, {streams} flujos rx
+report.iftypes	tipos de interfaz: {types}
+report.interface	{name} ({type}, ifindex {ifindex})
+report.interfaces	interfaces:
+report.max_scan_ssids	máximo de SSID por escaneo: {n}
+report.max_stations	máximo de estaciones por punto de acceso: {n}
+report.mbssid	BSSID múltiple: hasta {max} interfaces
+report.no_radios	No se encontraron radios Wi-Fi.
+report.note	nota: {note}
+report.phy_driver	, controlador {driver}
+report.phy_title	{name} (wiphy {index})
+report.radio.one	radio {index}: {ranges}; {count} combinación propia (también se comprueba)
+report.radio.other	radio {index}: {ranges}; {count} combinaciones propias (también se comprueban)
+report.reg_line.one	{alpha2} (región DFS {region}), {count} regla
+report.reg_line.other	{alpha2} (región DFS {region}), {count} reglas
+report.regulatory	Dominio regulatorio: {line}
+report.self_managed	regulación: autogestionada{line}
+report.software_types	tipos por software (no necesitan ranura): {types}
+report.support.likely	probable - {why}
+report.support.no	no - {why}
+report.vht	VHT: {flags}, {streams} flujos rx
+sec.eap_identity	identidad EAP: {rule}
+sec.eap_user_identity	identidad de usuario EAP: {rule}
+sec.no_name	{what}: no se indicó ningún secreto
+sec.not_set	{what}: el secreto {name} no está definido (axross-wifi secret set {bare})
+sec.rule	{what} (secreto {name}): {rule}
+sec.rule.eap_identity	de 1 a 128 caracteres ASCII imprimibles sin «"»
+sec.rule.eap_password	de 8 a 128 caracteres
+sec.rule.key_password	de 4 a 128 caracteres ASCII imprimibles
+sec.rule.passphrase	de 8 a 63 caracteres ASCII imprimibles
+sec.rule.pem	un texto PEM (-----BEGIN ...) de como máximo 64 KiB
+sec.rule.sae	de 8 a 128 caracteres ASCII imprimibles
+sec.rule.sae_bar	sin «|» (hostapd lo lee como el inicio de una opción)
+sec.rule.wep	5 o 13 caracteres, o 10 o 26 dígitos hexadecimales
+sec.what.ca_cert	el certificado de la CA
+sec.what.client_cert	el certificado del cliente
+sec.what.client_key	la clave del cliente
+sec.what.eap_password	la contraseña EAP
+sec.what.eap_user_password	la contraseña del usuario EAP {identity}
+sec.what.key_password	la contraseña de la clave
+sec.what.passphrase	la contraseña
+sec.what.radius	el secreto RADIUS
+sec.what.sae	la contraseña SAE
+sec.what.server_cert	el certificado del servidor
+sec.what.server_key	la clave del servidor
+sec.what.wep	la clave WEP
+secrets.not_table	secretos: no es una tabla TOML de nombres a cadenas
+secrets.too_large	los secretos superan los {kib} KiB
+suggest.default.text	El equipo llega a internet a través de {dev}. Esto añade una zona de uplink {uplink} con {dev} y la política {zone} -> {uplink} «{internet}». {dev} sigue en manos del sistema: solo las reglas de reenvío y NAT son nuestras.
+suggest.default.title	Usar {dev} (la ruta predeterminada del equipo) como uplink para {zone}
+suggest.err.no_network	no hay red {network}
+suggest.err.policy_exists	ya existe una política {from} -> {to}
+suggest.err.zone_exists	ya existe una zona {zone}
+suggest.foreign.text	La cadena de otro cortafuegos ({chain}) tiene la política drop en el gancho forward. nftables evalúa todas las cadenas base y un descarte es definitivo, así que nuestro accept no puede dejar pasar tráfico por ella. Permite tú mismo las interfaces axw* allí (en firewalld: ponlas en una zona con reenvío; en ufw: `ufw route allow in on axw0a0`). axross-wifi-manager nunca modifica otras tablas.
+suggest.foreign.title	{chain} descarta el tráfico reenviado
+suggest.nat.text	Los clientes de {zone} no tienen salida: ninguna política lleva a un uplink. Esto añade {zone} -> {uplink} como «{internet}»: reenviado con NAT (enmascaramiento), pero nunca hacia direcciones privadas (10/8, 172.16/12, 192.168/16, 100.64/10, link-local) ni hacia la propia LAN del uplink. Elige «{nat}» en su lugar si también deben llegar a la LAN del uplink.
+suggest.nat.title	Dejar que {zone} llegue a internet a través de {uplink}
+suggest.routing.default_is	(lo es {dev})
+suggest.routing.gw_lease	(su puerta de enlace se toma de su concesión DHCP y se sigue; dhcpcd en sí no instala rutas)
+suggest.routing.gw_main	(su puerta de enlace se toma de la tabla principal y se sigue)
+suggest.routing.text	{dev} no es el uplink predeterminado del equipo{default}. Por eso el tráfico de {users} se encamina según su origen: una regla «from SUBNET lookup main suppress_prefixlength 0» conserva las rutas locales y luego «from SUBNET lookup {table}» envía el resto a una tabla cuya única ruta es la predeterminada por {dev}{gateway}. El tráfico del propio equipo no cambia.
+suggest.routing.title	{users} sale por {dev} mediante enrutamiento por políticas
+suggest.second_card.text	{phy} tiene un solo canal a la vez: el punto de acceso debe estar en el canal de la red a la que se une la estación y se reinicia cuando este cambia (roaming, DFS). Una segunda tarjeta USB para el uplink mantiene estable el punto de acceso.
+suggest.second_card.title	Usar una segunda tarjeta para el uplink en {radio}
+suggest.subnet.text	{problem} Esto pone su subred en «auto»: la siguiente libre del conjunto {pool}.
+suggest.subnet.title	Dar a {network} una subred libre
+suggest.v6.text	El equipo tiene IPv6 hacia internet, las redes reciben direcciones locales únicas (ULA) y nada les da un prefijo público. Tal como está, su IPv6 se queda local y el tráfico de internet va por IPv4 (los clientes prefieren IPv4 para destinos públicos cuando solo tienen ULA). Como alternativa, NAT66 enmascara su IPv6 tras la dirección del uplink: funciona, pero oculta a los clientes y rompe el IPv6 de extremo a extremo. Este cambio activa NAT66.
+suggest.v6.title	el IPv6 interno solo llega a las redes locales
+support.likely	probable
+support.likely_8021x	SME por hardware: 802.1X depende del firmware
+support.likely_cac	los canales de radar necesitan una comprobación de disponibilidad (CAC) antes de que arranque un punto de acceso
+support.likely_one_channel	ambos deben compartir un canal: el punto de acceso sigue el canal del uplink
+support.likely_owe	SME por hardware: OWE depende del firmware
+support.likely_sae	SAE se ejecuta en hostapd/wpa_supplicant; el controlador no activa el indicador de función SAE
+support.likely_wep	WEP está roto; se ofrece solo con una advertencia, y hostapd debe compilarse con CONFIG_WEP
+support.no	no
+support.no_ap_sta_combo	ninguna combinación de interfaces incluye un punto de acceso y una estación a la vez
+support.no_bip	sin cifrado BIP (protección de tramas de gestión)
+support.no_both_types	necesita los dos tipos, punto de acceso y estación
+support.no_ccmp	sin cifrado CCMP-128
+support.no_owe_pmf	OWE necesita protección de tramas de gestión (sin cifrado BIP)
+support.no_radar_channels	no hay canales de radar en el dominio regulatorio actual
+support.no_radar_combo	ninguna combinación de interfaces permite la detección de radar
+support.no_sme_sae	SME por hardware sin soporte de SAE
+support.no_type	el controlador no ofrece el tipo {type}
+support.no_wep	sin cifrado WEP
+support.no_wpa3_pmf	WPA3 necesita protección de tramas de gestión (sin cifrado BIP)
+support.yes	sí

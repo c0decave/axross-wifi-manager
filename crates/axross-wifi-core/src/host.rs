@@ -66,7 +66,7 @@ impl Manager {
             Manager::NetworkManager => "NetworkManager".into(),
             Manager::Networkd => "systemd-networkd".into(),
             Manager::Iwd => "iwd".into(),
-            Manager::Process(p) => format!("the process {p}"),
+            Manager::Process(p) => crate::text::tr("label.manager.process", &[("name", crate::text::arg(p))]).text,
         }
     }
 }
@@ -568,16 +568,18 @@ pub fn session_ifaces(tcp: &str, tcp6: &str, addrs: &[HostAddr]) -> Vec<String> 
 }
 
 /// The package that brings a program, by distribution family.
-pub fn package_hint(program: &str) -> &'static str {
+pub fn package_hint(program: &str) -> String {
+    use crate::text::{arg, tr};
+    let either = |deb: &str, rpm: &str| tr("host.package.either", &[("deb", arg(deb)), ("rpm", arg(rpm))]).text;
     match program {
-        "hostapd" => "hostapd",
-        "wpa_supplicant" => "wpasupplicant (Debian/Ubuntu) or wpa_supplicant (Fedora/Arch)",
-        "dnsmasq" => "dnsmasq-base (Debian/Ubuntu) or dnsmasq (Fedora/Arch)",
-        "dhcpcd" => "dhcpcd-base (Debian/Ubuntu) or dhcpcd (Fedora/Arch)",
-        "nft" => "nftables",
-        "iw" => "iw",
-        "udevadm" => "udev (systemd)",
-        _ => "its package",
+        "hostapd" => "hostapd".into(),
+        "wpa_supplicant" => either("wpasupplicant", "wpa_supplicant"),
+        "dnsmasq" => either("dnsmasq-base", "dnsmasq"),
+        "dhcpcd" => either("dhcpcd-base", "dhcpcd"),
+        "nft" => "nftables".into(),
+        "iw" => "iw".into(),
+        "udevadm" => "udev (systemd)".into(),
+        _ => tr("host.package.its_own", &[]).text,
     }
 }
 

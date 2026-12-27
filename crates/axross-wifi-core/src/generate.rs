@@ -13,6 +13,7 @@ use crate::caps::IfType;
 use crate::crypto::{hex, wpa_psk_hex};
 use crate::plan::{Arg, CreatedBy, Diag, GenCtx, GenFile, Level, Plan, RUN_DIR, Ready, RuntimeFile, Unit, UnitKind};
 use crate::profile::{ClientMode, DhcpServer, EapMethod, Ipv6Mode, Network, Pmf, Profile, Role, SecMode, Secrets};
+use crate::text::{arg, tr};
 
 /// A value we put after `key=` must hold no control character and stay
 /// short; a failure is a bug upstream (the checks run before) and stops the
@@ -66,11 +67,11 @@ impl File {
 
     fn finish(self, name: &str, diags: &mut Vec<Diag>, subject: &str) -> GenFile {
         for k in &self.bad {
-            diags.push(Diag {
-                level: Level::Error,
-                subject: subject.into(),
-                message: format!("internal: the value of {k} in {name} is not safe to write"),
-            });
+            diags.push(Diag::new(
+                Level::Error,
+                subject,
+                tr("gen.unsafe_value", &[("key", arg(k)), ("file", arg(name))]),
+            ));
         }
         GenFile { name: name.into(), content: self.text, secrets: self.secrets }
     }
@@ -435,11 +436,7 @@ fn eap_user_file(cx: &mut GenCtx<'_>, e: &crate::profile::EapServer, name: &str,
     let mut lines = Vec::new();
     for u in &e.users {
         if crate::secrets_check::eap_identity(&u.identity).is_err() {
-            cx.diags.push(Diag {
-                level: Level::Error,
-                subject: subject.into(),
-                message: "an EAP identity is not safe to write".into(),
-            });
+            cx.diags.push(Diag::new(Level::Error, subject, tr("gen.unsafe_identity", &[])));
             continue;
         }
         match u.method {

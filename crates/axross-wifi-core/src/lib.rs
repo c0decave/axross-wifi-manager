@@ -3,7 +3,20 @@
 //! hostapd, wpa_supplicant and dnsmasq configurations and of the nftables
 //! ruleset. Pure: no I/O, no processes, no sockets - everything here is
 //! tested without hardware or privileges.
-#![forbid(unsafe_code)]
+// (deny, not forbid: the shared i18n kit file declares its Windows locale calls
+// `unsafe`; the allow sits on its module declaration only)
+#![deny(unsafe_code)]
+
+// The texts the user reads come from `i18n/*.tsv` (de, en, pl, es): the kit's
+// runtime, kept byte-identical to axross-shared (kit.lock). The one catalog set
+// lives here because core is the one crate every other crate that shows text
+// (client, cli, gui) already depends on: their `t!` calls, and the findings and
+// reports core builds itself, read the same files and the same language.
+#[macro_use]
+#[allow(clippy::manual_range_contains, unsafe_code)]
+#[rustfmt::skip]
+pub mod i18n;
+pub mod text;
 
 pub mod caps;
 pub mod combo;

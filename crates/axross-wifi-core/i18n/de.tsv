@@ -1,0 +1,269 @@
+# axross-wifi-manager texts (de). Generated order: sorted by key.
+combo.beacon_equal	alle Beacon-Intervalle müssen gleich sein
+combo.beacon_gcd	Beacon-Intervalle brauchen einen gemeinsamen Teiler von mindestens {min} TU
+combo.channels.one	{count} Kanal, höchstens {max}
+combo.channels.other	{count} verschiedene Kanäle, höchstens {max}
+combo.group_limit.one	höchstens {count} Schnittstelle vom Typ {type} in dieser Gruppe, {wanted} gewünscht
+combo.group_limit.other	höchstens {count} Schnittstellen vom Typ {type} in dieser Gruppe, {wanted} gewünscht
+combo.missing_types	enthält {types} nicht
+combo.no_radar_region	keine Radarerkennung in der Region {region}
+combo.no_radar_width	keine Radarerkennung bei {width}
+combo.no_radio_serves	kein Radio von {phy} bedient {mhz} MHz
+combo.no_type	{phy} unterstützt den Typ {type} nicht
+combo.none	{phy} meldet keine Schnittstellenkombinationen: nur eine Schnittstelle gleichzeitig
+combo.none_radar	{phy} meldet keine Schnittstellenkombinationen: nur eine Schnittstelle gleichzeitig, und keine Radarerkennung neben einer anderen Schnittstelle
+combo.prefix	Kombination {index}: {reason}
+combo.radio_prefix	Radio {radio}, Kombination {index}: {reason}
+combo.too_many.one	{count} Schnittstelle, höchstens {max} gleichzeitig
+combo.too_many.other	{count} Schnittstellen, höchstens {max} gleichzeitig
+gen.unsafe_identity	Eine EAP-Kennung ist nicht sicher zu schreiben
+gen.unsafe_value	intern: Der Wert von {key} in {file} ist nicht sicher zu schreiben
+host.package.either	{deb} (Debian/Ubuntu) oder {rpm} (Fedora/Arch)
+host.package.its_own	sein Paket
+label.action.allow	erlauben
+label.action.deny	verbieten
+label.action.internet	nur Internet (NAT, keine privaten Ziele)
+label.action.nat	erlauben + NAT
+label.dfs.unset	nicht gesetzt
+label.manager.process	der Prozess {name}
+label.role.ap	Zugangspunkt
+label.role.ibss	Ad-hoc (IBSS)
+label.role.mesh	Mesh
+label.role.station	Station
+label.sec.open	offen (unverschlüsselt)
+label.sec.owe	OWE (Enhanced Open)
+label.sec.owe_transition	OWE-Übergang (offen + OWE)
+label.sec.wep	WEP (gebrochen, veraltet)
+label.sec.wpa2	WPA2-Personal
+label.sec.wpa2_enterprise	WPA2-Enterprise
+label.sec.wpa2_wpa3	WPA2/WPA3-Personal-Übergang
+label.sec.wpa3	WPA3-Personal (SAE)
+label.sec.wpa3_enterprise	WPA3-Enterprise
+net.bad_len	{text}: ungültige Präfixlänge
+net.needs_len	{text}: Ein Präfix braucht /LÄNGE
+net.not_v4	{text}: keine IPv4-Adresse
+net.not_v6	{text}: keine IPv6-Adresse
+net.v4_host_bits	{addr}/{len} hat Host-Bits gesetzt (meintest du {net}?)
+net.v4_len	/{len} ist keine IPv4-Präfixlänge
+net.v6_host_bits	{addr}/{len} hat Host-Bits gesetzt
+net.v6_len	/{len} ist keine IPv6-Präfixlänge
+plan.addr.dhcp_needs_subnet	Ein DHCP-Server braucht ein IPv4-Subnetz
+plan.addr.no_free	In {pool} ist kein freies /{len} mehr übrig
+plan.addr.no_ula	Das Profil hat noch kein ula_prefix (es wird beim Speichern des Profils gesetzt): IPv6 wird übersprungen
+plan.addr.none_with_dhcp	ipv4 = "none" mit einem DHCP-Server: Setze auch dhcp = "none"
+plan.addr.overlap	{subnet} überschneidet sich mit {other}, das schon in Benutzung ist
+plan.bridge.addressed	{ifname} hat Adressen: Es in eine Bridge zu legen würde sein Netzwerk verschieben (und könnte deine Verbindung trennen). Erstelle selbst eine Bridge damit (z. B. br0) und gib diese Bridge an
+plan.bridge.already	{ifname} ist schon in der Bridge {bridge}: Gib diese Bridge an
+plan.bridge.br_netfilter	br_netfilter ist geladen: Gebrücktes IPv4 durchläuft auch die IP-Firewall-Hooks jeder Tabelle (unsere lässt gebrückte Ports in Ruhe; die Verwerfungsregeln einer anderen Firewall können die gebrückten Clients blockieren)
+plan.bridge.client	Eine Client-Bridge braucht einen Zugangspunkt, der 4-Adress-Frames (WDS) annimmt; die meisten Heimrouter tun das nicht
+plan.bridge.info	gebrückt: Das DHCP des LANs versorgt es; ipv4, ipv6 und dhcp werden nicht verwendet
+plan.bridge.name	bridge {bridge}: ein Schnittstellenname des Systems (eine Bridge wie br0 oder ein kabelgebundener Port)
+plan.bridge.role	Nur ein Zugangspunkt oder eine Station kann gebrückt werden
+plan.bridge.wireless	{ifname} ist eine WLAN-Schnittstelle: Brücke in einen kabelgebundenen Port oder eine Bridge
+plan.bridge.zone	Ein gebrücktes Netzwerk gehört zum LAN, in das es gebrückt ist: Lege es in eine Uplink-Zone (Zonenrichtlinien gelten für es nicht)
+plan.chan.bad_block	Kanal {channel} lässt sich nicht mit {width} MHz verwenden
+plan.chan.bad_width	{width} MHz ist keine Breite für {band}
+plan.chan.dfs_needed	Kanal {channel} ist ein DFS-Kanal (Radar): Setze dfs = true, um ihn zu erlauben (der Zugangspunkt wartet auf die Radarprüfung)
+plan.chan.disabled	Kanal {channel} ist in der aktuellen Regulierungsdomäne gesperrt
+plan.chan.no_160	Kanal {channel} erlaubt keine 160 MHz
+plan.chan.no_80	Kanal {channel} erlaubt keine 80 MHz
+plan.chan.no_band	{phy} hat kein {band}-Band
+plan.chan.no_ht40_minus	Kanal {channel} erlaubt kein HT40-
+plan.chan.no_ht40_plus	Kanal {channel} erlaubt kein HT40+
+plan.chan.no_ir	Kanal {channel} erlaubt hier keinen Zugangspunkt (no-IR in der Regulierungsdomäne; setze das Land des Radios)
+plan.chan.none_usable	Kein nutzbarer Kanal für einen Zugangspunkt in {band}
+plan.chan.not_in_band	Kanal {channel} liegt nicht im {band}-Band von {phy}
+plan.chan.part_missing	Kanal {channel} (Teil des {width}-MHz-Kanals) fehlt
+plan.chan.width_unsupported	{phy} kann auf {band} keine {width} MHz
+plan.detail	{detail}
+plan.firewall.fix_firewalld_zone	(oder eine eigene Zone mit den Diensten dhcp, dhcpv6 und dns)
+plan.firewall.fix_generic	erlaube udp 67, 547 und udp/tcp 53 von {ifaces} in dieser Chain
+plan.firewall.forward_drop	Die Basis-Chain {chain} verwirft weitergeleiteten Verkehr: Unsere Regeln können das nicht überstimmen (nftables wertet jede Basis-Chain aus); erlaube unsere Schnittstellen (axw*) dort selbst
+plan.firewall.input_drop	Die Basis-Chain {chain} verwirft, was unsere Clients an den Rechner senden (DHCP, DNS): Sie bekämen keine Adresse. Unsere Regeln können das Verwerfen einer anderen Tabelle nicht überstimmen. Führe aus: {fix}
+plan.host.dhcpcd_manager	dhcpcd läuft als Manager des Systems und würde auch auf unseren Schnittstellen DHCP betreiben (ein WLAN-Client könnte zum DHCP-Server, DNS und Router dieses Rechners werden): Füge `denyinterfaces axw*` zu /etc/dhcpcd.conf hinzu und führe `systemctl restart dhcpcd` aus
+plan.host.dhcpcd_uplink	dhcpcd läuft als Manager des Systems: Unser gehärtetes dhcpcd würde diesen Uplink an ihn übergeben (samt Hooks, Routen und Gateway); verwende client = "networkd" oder "static"
+plan.host.missing_program	{program} ist nicht installiert: Installiere das Paket {package}
+plan.iface.in_use_by	{ifname} wird von {process} verwendet; beende es zuerst
+plan.iface.missing	Auf diesem Rechner gibt es keine Schnittstelle {ifname}
+plan.match.exactly_one	gib genau eines von match.mac, match.phy, match.usb, match.pci an
+plan.match.many	Mehr als ein Radio passt; verwende match.mac
+plan.match.none	Kein Radio passt (steckt der Stick?)
+plan.net.beacon_interval	beacon_interval: 15 bis 65535 TU
+plan.net.default_route	default_route gilt nur für Stationen
+plan.net.eap_domain	eap.server_domain {domain} ist kein Domainname
+plan.net.eap_no_domain	kein eap.server_domain: Jedes Zertifikat der CA wird akzeptiert (ein Betrüger mit einem Zertifikat derselben CA könnte das Passwort einsammeln)
+plan.net.max_stations	max_stations: 1 bis 2007
+plan.net.no_radio	kein Radio {radio}
+plan.net.no_zone	keine Zone {zone}
+plan.net.owe_ssid_len	Die OWE-SSID {ssid} hat {len} Bytes: erlaubt sind 1 bis 32 (setze security.owe_ssid)
+plan.net.ssid_control	Die SSID enthält Steuerzeichen; sie wird als Hex geschrieben, Clients zeigen sie aber eventuell seltsam an
+plan.net.ssid_len	Die SSID hat {len} Bytes: erlaubt sind 1 bis 32
+plan.net.static_address	static_ipv4.address {address}: ADRESSE/LÄNGE
+plan.net.static_needs	client = "static" braucht static_ipv4
+plan.net.station_zone	Eine Station ist ein Uplink: Lege sie in eine Zone der Art „uplink“
+plan.net.subnet	{subnet}: {problem}
+plan.policy.ends	Beide Enden müssen Zonen des Profils sein
+plan.policy.nat_uplink	{action} (NAT) geht nur in eine Uplink-Zone
+plan.policy.opens_internal	Das öffnet eine interne Zone für Verbindungen vom Uplink
+plan.policy.same_zone	Eine Richtlinie verbindet zwei verschiedene Zonen (Netzwerke in einer Zone erreichen sich ohnehin)
+plan.policy.twice	zwei Richtlinien für dieselbe Richtung
+plan.preview.no_secrets	Vorschau ohne Geheimnisse: Die erzeugten Dateien zeigen Platzhalter
+plan.profile.confirm_seconds	confirm_seconds {value}: verwendet wird {used}
+plan.profile.id	Kennungen bestehen aus Kleinbuchstaben, Ziffern und „-“, höchstens 31 Zeichen
+plan.profile.id_twice_network	zwei Netzwerke mit dieser Kennung
+plan.profile.id_twice_radio	zwei Radios mit dieser Kennung
+plan.profile.id_twice_zone	zwei Zonen mit dieser Kennung
+plan.profile.name	Name {name}: Kleinbuchstaben, Ziffern und „-“, höchstens 31 Zeichen
+plan.profile.pool	ipv4_pool {pool}: {problem}
+plan.profile.radios_max	höchstens 10 Radios
+plan.profile.subnet_len	ipv4_subnet_len: 8 bis 30
+plan.radio.cannot_role	{phy} kann nicht als {role} betrieben werden: {why}
+plan.radio.combo	{phy} kann diese Schnittstellen nicht gleichzeitig betreiben: {reasons}
+plan.radio.country	Land {country}: zwei Großbuchstaben (ISO 3166)
+plan.radio.default_forced	{ifname} trägt die Standardroute des Rechners: Die Verbindung darüber kann abbrechen, solange die Karte uns gehört
+plan.radio.default_refused	{ifname} trägt die Standardroute des Rechners: Die Uplink-Karte bleibt beim System (mit allow_uplink_takeover = true wird sie trotzdem übernommen; die Verbindung darüber kann abbrechen)
+plan.radio.dfs	Kanal {channel} ist ein Radarkanal: Der Zugangspunkt startet erst nach der Verfügbarkeitsprüfung (mindestens 60 s) und wechselt den Kanal, wenn ein Radar auftaucht
+plan.radio.iwd_blocks	iwd verwaltet {ifname} und kann es im Betrieb nicht freigeben: Erlaube dem Helfer, iwd ohne {phy} neu zu starten (release_from_iwd = true; wird beim Stoppen rückgängig gemacht), oder füge `-P {phy}` selbst zu iwd hinzu
+plan.radio.iwd_release	iwd verwaltet {ifname}: Es wird ohne {phy} neu gestartet (seine anderen Verbindungen brechen kurz ab) und beim Stoppen wieder neu gestartet
+plan.radio.one_channel	Eine Station und ein Zugangspunkt/Mesh auf einem Radio mit nur einem Kanal: Der Zugangspunkt muss den Kanal des Netzwerks nutzen, dem die Station beitritt
+plan.radio.session_forced	{ifname} trägt gerade eine Verbindung von einem anderen Rechner (eine SSH-Sitzung?): Sie bricht ab, sobald die Karte übernommen wird; wenn du die Änderung nicht rechtzeitig behältst, wird die Karte zurückgegeben
+plan.radio.session_refused	{ifname} trägt gerade eine Verbindung von einem anderen Rechner (eine SSH-Sitzung?): Die Übernahme der Karte würde sie trennen (mit force_session_takeover = true wird sie trotzdem übernommen, mit der Rückfrage „behalten oder zurücksetzen“)
+plan.radio.too_many_ifaces	zu viele Schnittstellen auf diesem Radio ({ifname})
+plan.radio.unused	kein aktiviertes Netzwerk nutzt dieses Radio: Es bleibt unberührt
+plan.radio.used_twice	{phy} wird schon vom Radio {other} verwendet
+plan.route.policy_routing	{ifname} ist nicht der Standard-Uplink des Rechners: {zone} verlässt ihn per Policy-Routing (Tabelle {table})
+plan.route.too_many	zu viele Uplinks für Policy-Routing
+plan.route.two_uplinks	Richtlinien schicken dieses Netzwerk zu zwei Uplinks: Der erste wird verwendet
+plan.sec.eap_ca	TLS-Benutzer brauchen ca_cert (die CA ihrer Zertifikate)
+plan.sec.eap_cert	Der interne EAP-Server braucht server_cert und private_key
+plan.sec.eap_client	Enterprise braucht eap (Methode, Identität, CA)
+plan.sec.eap_server	Enterprise braucht eap_server (Benutzer und Zertifikate oder RADIUS)
+plan.sec.eap_user	Der interne EAP-Server braucht mindestens einen Benutzer
+plan.sec.needs_secret	{mode} braucht ein Geheimnis
+plan.sec.open	unverschlüsselt: Jeder in der Nähe kann den Datenverkehr mitlesen
+plan.sec.radio_cannot	Das Radio kann {what} nicht: {why}
+plan.sec.role_mode	{role} kann {mode} nicht verwenden
+plan.sec.six_ghz	6 GHz erlaubt nur WPA3, OWE und WPA3-Enterprise
+plan.sec.wep_accepted	WEP ist gebrochen: Behandle dieses Netzwerk wie ein offenes; hostapd muss mit CONFIG_WEP gebaut sein
+plan.sec.wep_refused	WEP ist gebrochen (Schlüssel werden in Minuten wiederhergestellt): Setze accept_broken_wep = true nur, wenn ein altes Gerät es braucht
+plan.subnet.len	Die Präfixlänge muss 8 bis 30 betragen
+plan.subnet.private	kein privater Adressraum (10/8, 172.16/12, 192.168/16, 100.64/10)
+plan.zone.bad_ifname	{ifname} ist kein Schnittstellenname des Systems (weder all, default, lo noch eine von uns)
+plan.zone.empty	Die Zone ist leer
+plan.zone.uplink_empty	Diese Uplink-Zone hat keine Schnittstelle: Nichts kommt hinaus
+profile.format	Profilformat {found} (dieses Programm liest {wanted})
+profile.parse	Profil: {detail}
+profile.too_large	Das Profil ist größer als {kib} KiB
+report.address	Adresse: {mac}
+report.band	Band {band}: {total} Kanäle ({enabled} aktiviert, {initiate} für AP/Mesh/IBSS, {dfs} DFS); {standards}
+report.beacon_gcd	Beacon-Intervall-GGT >= {gcd} TU
+report.can.ap	Zugangspunkt (max. {max})
+report.can.ap_sta	Zugangspunkt + Station gleichzeitig
+report.can.dfs	DFS-Kanäle
+report.can.enterprise	WPA2/3-Enterprise
+report.can.ibss	Ad-hoc (IBSS)
+report.can.mesh	Mesh (802.11s)
+report.can.monitor	Monitor (nur Scan)
+report.can.station	Station (max. {max})
+report.can.wep	WEP (veraltet)
+report.can_do	Was es kann:
+report.ciphers	Verfahren: {ciphers}
+report.combination	Kombination {index}: {limits}, gesamt <= {total}, #Kanäle <= {channels}{beacons}{radar}
+report.combination.beacons	, STA-/AP-Beacon-Intervalle müssen übereinstimmen
+report.combination.radar	, Radarerkennungsbreiten: {widths}
+report.combos_none	Kombinationen: keine gemeldet (nur eine Schnittstelle gleichzeitig)
+report.commands	Befehle: {list}
+report.device	Gerät: {device}
+report.ext_features	Erweiterte Funktionen: {list}
+report.feature_flags	Feature-Flags: {list}
+report.flag.disabled	gesperrt
+report.flag.indoor	nur innen
+report.he	{standard} für {types}{widths}
+report.ht	HT: {flags}, {streams} RX-Streams
+report.iftypes	Schnittstellentypen: {types}
+report.interface	{name} ({type}, ifindex {ifindex})
+report.interfaces	Schnittstellen:
+report.max_scan_ssids	höchstens {n} SSIDs pro Scan
+report.max_stations	höchstens {n} Stationen pro Zugangspunkt
+report.mbssid	Multiple BSSID: bis zu {max} Schnittstellen
+report.no_radios	Keine WLAN-Radios gefunden.
+report.note	Hinweis: {note}
+report.phy_driver	, Treiber {driver}
+report.phy_title	{name} (Wiphy {index})
+report.radio.one	Radio {index}: {ranges}; {count} eigene Kombination (wird mitgeprüft)
+report.radio.other	Radio {index}: {ranges}; {count} eigene Kombinationen (werden mitgeprüft)
+report.reg_line.one	{alpha2} (DFS-Region {region}), {count} Regel
+report.reg_line.other	{alpha2} (DFS-Region {region}), {count} Regeln
+report.regulatory	Regulierungsdomäne: {line}
+report.self_managed	Regulierung: selbstverwaltet{line}
+report.software_types	Software-Typen (kein Slot nötig): {types}
+report.support.likely	wahrscheinlich - {why}
+report.support.no	nein - {why}
+report.vht	VHT: {flags}, {streams} RX-Streams
+sec.eap_identity	EAP-Kennung: {rule}
+sec.eap_user_identity	EAP-Benutzerkennung: {rule}
+sec.no_name	{what}: kein Geheimnis benannt
+sec.not_set	{what}: Das Geheimnis {name} ist nicht gesetzt (axross-wifi secret set {bare})
+sec.rule	{what} (Geheimnis {name}): {rule}
+sec.rule.eap_identity	1 bis 128 druckbare ASCII-Zeichen ohne „"“
+sec.rule.eap_password	8 bis 128 Zeichen
+sec.rule.key_password	4 bis 128 druckbare ASCII-Zeichen
+sec.rule.passphrase	8 bis 63 druckbare ASCII-Zeichen
+sec.rule.pem	ein PEM-Text (-----BEGIN ...) von höchstens 64 KiB
+sec.rule.sae	8 bis 128 druckbare ASCII-Zeichen
+sec.rule.sae_bar	kein „|“ (hostapd liest es als Beginn einer Option)
+sec.rule.wep	5 oder 13 Zeichen oder 10 oder 26 Hex-Ziffern
+sec.what.ca_cert	das CA-Zertifikat
+sec.what.client_cert	das Clientzertifikat
+sec.what.client_key	der Clientschlüssel
+sec.what.eap_password	das EAP-Passwort
+sec.what.eap_user_password	das Passwort des EAP-Benutzers {identity}
+sec.what.key_password	das Schlüsselpasswort
+sec.what.passphrase	die Passphrase
+sec.what.radius	das RADIUS-Geheimnis
+sec.what.sae	das SAE-Passwort
+sec.what.server_cert	das Serverzertifikat
+sec.what.server_key	der Serverschlüssel
+sec.what.wep	der WEP-Schlüssel
+secrets.not_table	Geheimnisse: keine TOML-Tabelle aus Namen und Zeichenketten
+secrets.too_large	Die Geheimnisse sind größer als {kib} KiB
+suggest.default.text	Der Rechner erreicht das Internet über {dev}. Das fügt eine Uplink-Zone {uplink} mit {dev} und die Richtlinie {zone} -> {uplink} „{internet}“ hinzu. {dev} selbst bleibt beim System: Nur die Weiterleitungs- und NAT-Regeln gehören uns.
+suggest.default.title	{dev} (die Standardroute des Rechners) als Uplink für {zone} verwenden
+suggest.err.no_network	kein Netzwerk {network}
+suggest.err.policy_exists	Es gibt schon eine Richtlinie {from} -> {to}
+suggest.err.zone_exists	Es gibt schon eine Zone {zone}
+suggest.foreign.text	Die Chain einer anderen Firewall ({chain}) hat am Forward-Hook die Policy drop. nftables wertet jede Basis-Chain aus, und ein Verwerfen ist endgültig, daher kann unser Accept keinen Verkehr hindurchlassen. Erlaube die axw*-Schnittstellen dort selbst (bei firewalld: in eine Zone mit Weiterleitung legen; bei ufw: `ufw route allow in on axw0a0`). axross-wifi-manager ändert nie andere Tabellen.
+suggest.foreign.title	{chain} verwirft weitergeleiteten Verkehr
+suggest.nat.text	Clients in {zone} haben keinen Weg nach draußen: Keine Richtlinie führt zu einem Uplink. Das fügt {zone} -> {uplink} als „{internet}“ hinzu: weitergeleitet mit NAT (Masquerading), aber nie zu privaten Adressen (10/8, 172.16/12, 192.168/16, 100.64/10, Link-lokal) oder zum LAN des Uplinks selbst. Wähle stattdessen „{nat}“, wenn sie auch das LAN des Uplinks erreichen sollen.
+suggest.nat.title	{zone} über {uplink} ins Internet lassen
+suggest.routing.default_is	({dev} ist es)
+suggest.routing.gw_lease	(sein Gateway stammt aus seiner DHCP-Lease und wird nachgeführt; dhcpcd selbst legt keine Routen an)
+suggest.routing.gw_main	(sein Gateway stammt aus der Haupttabelle und wird nachgeführt)
+suggest.routing.text	{dev} ist nicht der Standard-Uplink des Rechners{default}. Deshalb wird der Verkehr von {users} nach seiner Quelle geleitet: Eine Regel „from SUBNET lookup main suppress_prefixlength 0“ behält lokale Routen, dann schickt „from SUBNET lookup {table}“ den Rest in eine Tabelle, deren einzige Route die Standardroute über {dev} ist{gateway}. Der eigene Verkehr des Rechners bleibt unverändert.
+suggest.routing.title	{users} verlässt das Netz über {dev} per Policy-Routing
+suggest.second_card.text	{phy} hat jeweils nur einen Kanal: Der Zugangspunkt muss auf dem Kanal des Netzwerks sitzen, dem die Station beitritt, und startet neu, wenn der sich ändert (Roaming, DFS). Ein zweiter Stick für den Uplink hält den Zugangspunkt stabil.
+suggest.second_card.title	Eine zweite Karte für den Uplink an {radio} verwenden
+suggest.subnet.text	{problem} Das setzt sein Subnetz auf „auto“: das nächste freie aus dem Pool {pool}.
+suggest.subnet.title	{network} ein freies Subnetz geben
+suggest.v6.text	Der Rechner hat IPv6 ins Internet, die Netzwerke bekommen Unique-Local-Adressen (ULA), und nichts gibt ihnen ein öffentliches Präfix. So bleibt ihr IPv6 lokal, und Internetverkehr läuft über IPv4 (Clients bevorzugen IPv4 für öffentliche Ziele, wenn sie nur ULA haben). Alternativ maskiert NAT66 ihr IPv6 hinter der Adresse des Uplinks: Das funktioniert, verbirgt aber die Clients und bricht Ende-zu-Ende-IPv6. Diese Änderung schaltet NAT66 ein.
+suggest.v6.title	IPv6 im Inneren erreicht nur die lokalen Netzwerke
+support.likely	wahrscheinlich
+support.likely_8021x	Hardware-SME: 802.1X hängt von der Firmware ab
+support.likely_cac	Radarkanäle brauchen eine Kanalverfügbarkeitsprüfung (CAC), bevor ein Zugangspunkt startet
+support.likely_one_channel	beide müssen einen Kanal teilen: Der Zugangspunkt folgt dem Kanal des Uplinks
+support.likely_owe	Hardware-SME: OWE hängt von der Firmware ab
+support.likely_sae	SAE läuft in hostapd/wpa_supplicant; der Treiber setzt das SAE-Feature-Flag nicht
+support.likely_wep	WEP ist gebrochen; wird nur mit Warnung angeboten, und hostapd muss mit CONFIG_WEP gebaut sein
+support.no	nein
+support.no_ap_sta_combo	keine Schnittstellenkombination enthält Zugangspunkt und Station zusammen
+support.no_bip	kein BIP-Verfahren (Schutz der Verwaltungsframes)
+support.no_both_types	braucht beide Typen, Zugangspunkt und Station
+support.no_ccmp	kein CCMP-128-Verfahren
+support.no_owe_pmf	OWE braucht den Schutz der Verwaltungsframes (kein BIP-Verfahren)
+support.no_radar_channels	keine Radarkanäle in der aktuellen Regulierungsdomäne
+support.no_radar_combo	keine Schnittstellenkombination erlaubt Radarerkennung
+support.no_sme_sae	Hardware-SME ohne SAE-Unterstützung
+support.no_type	Der Treiber bietet den Typ {type} nicht an
+support.no_wep	kein WEP-Verfahren
+support.no_wpa3_pmf	WPA3 braucht den Schutz der Verwaltungsframes (kein BIP-Verfahren)
+support.yes	ja

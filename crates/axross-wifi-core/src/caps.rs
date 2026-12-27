@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::text::{arg, tr};
+
 /// An nl80211 interface type (`enum nl80211_iftype`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -245,7 +247,7 @@ impl DfsRegion {
 
     pub fn label(self) -> String {
         match self {
-            DfsRegion::Unset => "unset".into(),
+            DfsRegion::Unset => tr("label.dfs.unset", &[]).text,
             DfsRegion::Fcc => "FCC".into(),
             DfsRegion::Etsi => "ETSI".into(),
             DfsRegion::Jp => "JP".into(),
@@ -792,11 +794,11 @@ impl Support {
         !matches!(self, Support::No(_))
     }
 
-    pub fn word(&self) -> &'static str {
+    pub fn word(&self) -> String {
         match self {
-            Support::Yes => "yes",
-            Support::No(_) => "no",
-            Support::Likely(_) => "likely",
+            Support::Yes => tr("support.yes", &[]).text,
+            Support::No(_) => tr("support.no", &[]).text,
+            Support::Likely(_) => tr("support.likely", &[]).text,
         }
     }
 }
@@ -833,72 +835,64 @@ impl Assessment {
             if p.supports(t) {
                 Support::Yes
             } else {
-                Support::No(format!("the driver does not offer the {} type", t.label()))
+                Support::No(tr("support.no_type", &[("type", arg(t.label()))]).text)
             }
         };
         let ap = role(IfType::Ap);
         let ccmp = p.has_cipher(Cipher::CCMP);
         let bip = p.ciphers.iter().any(|c| c.is_bip());
         let mac80211_sme = !p.device_ap_sme;
-        let wpa2_psk = if ccmp { Support::Yes } else { Support::No("no CCMP-128 cipher".into()) };
-        let pmf = if bip { Support::Yes } else { Support::No("no BIP cipher (management frame protection)".into()) };
+        let wpa2_psk = if ccmp { Support::Yes } else { Support::No(tr("support.no_ccmp", &[]).text) };
+        let pmf = if bip { Support::Yes } else { Support::No(tr("support.no_bip", &[]).text) };
         let sae_flag = p.features.has("sae") || p.features.has("sae-offload-ap") || p.features.has("sae-offload");
         let wpa3_sae = match (ccmp, bip, sae_flag) {
-            (false, _, _) => Support::No("no CCMP-128 cipher".into()),
-            (_, false, _) => Support::No("WPA3 needs management frame protection (no BIP cipher)".into()),
+            (false, _, _) => Support::No(tr("support.no_ccmp", &[]).text),
+            (_, false, _) => Support::No(tr("support.no_wpa3_pmf", &[]).text),
             (true, true, true) => Support::Yes,
-            (true, true, false) if mac80211_sme => Support::Likely(
-                "SAE runs in hostapd/wpa_supplicant; the driver does not set the SAE feature flag".into(),
-            ),
-            _ => Support::No("hardware SME without SAE support".into()),
+            (true, true, false) if mac80211_sme => Support::Likely(tr("support.likely_sae", &[]).text),
+            _ => Support::No(tr("support.no_sme_sae", &[]).text),
         };
         let owe = match (ccmp, bip) {
             (true, true) if mac80211_sme || p.features.has("owe-offload-ap") => Support::Yes,
-            (true, true) => Support::Likely("hardware SME: OWE depends on the firmware".into()),
-            (false, _) => Support::No("no CCMP-128 cipher".into()),
-            (_, false) => Support::No("OWE needs management frame protection (no BIP cipher)".into()),
+            (true, true) => Support::Likely(tr("support.likely_owe", &[]).text),
+            (false, _) => Support::No(tr("support.no_ccmp", &[]).text),
+            (_, false) => Support::No(tr("support.no_owe_pmf", &[]).text),
         };
         let enterprise = if ccmp {
-            if mac80211_sme {
-                Support::Yes
-            } else {
-                Support::Likely("hardware SME: 802.1X depends on the firmware".into())
-            }
+            if mac80211_sme { Support::Yes } else { Support::Likely(tr("support.likely_8021x", &[]).text) }
         } else {
-            Support::No("no CCMP-128 cipher".into())
+            Support::No(tr("support.no_ccmp", &[]).text)
         };
         let wep = if p.has_cipher(Cipher::WEP40) || p.has_cipher(Cipher::WEP104) {
-            Support::Likely(
-                "WEP is broken; offered only with a warning, and hostapd must be built with CONFIG_WEP".into(),
-            )
+            Support::Likely(tr("support.likely_wep", &[]).text)
         } else {
-            Support::No("no WEP cipher".into())
+            Support::No(tr("support.no_wep", &[]).text)
         };
         let any_radar = p.bands.iter().flat_map(|b| &b.channels).any(|c| c.radar && !c.disabled);
         let dfs = if !any_radar {
-            Support::No("no radar channels in the current regulatory domain".into())
+            Support::No(tr("support.no_radar_channels", &[]).text)
         } else if p.combinations.iter().any(|c| !c.radar_detect_widths.is_empty())
             || p.combinations.is_empty()
             || p.features.has("dfs-offload")
         {
-            Support::Likely("radar channels need a channel availability check (CAC) before an AP starts".into())
+            Support::Likely(tr("support.likely_cac", &[]).text)
         } else {
-            Support::No("no interface combination allows radar detection".into())
+            Support::No(tr("support.no_radar_combo", &[]).text)
         };
         let ap_and_station = if !p.supports(IfType::Ap) || !p.supports(IfType::Station) {
-            Support::No("needs both AP and station types".into())
+            Support::No(tr("support.no_both_types", &[]).text)
         } else if p
             .combinations
             .iter()
             .any(|c| c.max_interfaces >= 2 && fits(c, &[IfType::Ap, IfType::Station], &p.software_iftypes))
         {
             if p.combinations.iter().all(|c| c.num_channels <= 1) {
-                Support::Likely("both must share one channel: the AP follows the uplink's channel".into())
+                Support::Likely(tr("support.likely_one_channel", &[]).text)
             } else {
                 Support::Yes
             }
         } else {
-            Support::No("no interface combination has an AP and a station together".into())
+            Support::No(tr("support.no_ap_sta_combo", &[]).text)
         };
         Assessment {
             ap: if max_ap > 1 && p.supports(IfType::Ap) { Support::Yes } else { ap },

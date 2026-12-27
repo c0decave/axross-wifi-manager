@@ -21,6 +21,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::caps::{ChanWidth, DfsRegion, IfType, IfaceCombination, Phy};
+use crate::text::{arg, num, tr};
 
 /// What a plan wants from one radio at once.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,7 +73,7 @@ pub fn check(phy: &Phy, req: &ComboRequest) -> ComboVerdict {
     for t in &req.ifaces {
         if !phy.supports(*t) {
             return ComboVerdict::DoesNotFit {
-                reasons: vec![format!("{} does not support the {} type", phy.name, t.label())],
+                reasons: vec![tr("combo.no_type", &[("phy", arg(&phy.name)), ("type", arg(t.label()))]).text],
             };
         }
     }
@@ -86,11 +87,7 @@ pub fn check(phy: &Phy, req: &ComboRequest) -> ComboVerdict {
     }
     if phy.combinations.is_empty() {
         return ComboVerdict::DoesNotFit {
-            reasons: vec![format!(
-                "{} advertises no interface combinations: one interface at a time{}",
-                phy.name,
-                if radar { ", and no radar detection beside another interface" } else { "" }
-            )],
+            reasons: vec![tr(if radar { "combo.none_radar" } else { "combo.none" }, &[("phy", arg(&phy.name))]).text],
         };
     }
     let mut reasons = Vec::new();
@@ -101,7 +98,7 @@ pub fn check(phy: &Phy, req: &ComboRequest) -> ComboVerdict {
                 fits = Some(i);
                 break;
             }
-            Some(r) => reasons.push(format!("combination {}: {r}", i + 1)),
+            Some(r) => reasons.push(tr("combo.prefix", &[("index", arg(i + 1)), ("reason", arg(r))]).text),
         }
     }
     let Some(i) = fits else { return ComboVerdict::DoesNotFit { reasons } };
@@ -114,7 +111,10 @@ pub fn check(phy: &Phy, req: &ComboRequest) -> ComboVerdict {
         };
         if radios.is_empty() {
             return ComboVerdict::DoesNotFit {
-                reasons: vec![format!("no radio of {} serves {} MHz", phy.name, req.freq_mhz.unwrap_or(0))],
+                reasons: vec![
+                    tr("combo.no_radio_serves", &[("phy", arg(&phy.name)), ("mhz", arg(req.freq_mhz.unwrap_or(0)))])
+                        .text,
+                ],
             };
         }
         let mut per_radio = Vec::new();
@@ -123,7 +123,13 @@ pub fn check(phy: &Phy, req: &ComboRequest) -> ComboVerdict {
                 || r.combinations.iter().enumerate().any(|(j, c)| match why_not(c, &counted, req) {
                     None => true,
                     Some(why) => {
-                        per_radio.push(format!("radio {} combination {}: {why}", r.index, j + 1));
+                        per_radio.push(
+                            tr(
+                                "combo.radio_prefix",
+                                &[("radio", arg(r.index)), ("index", arg(j + 1)), ("reason", arg(why))],
+                            )
+                            .text,
+                        );
                         false
                     }
                 })
@@ -144,7 +150,7 @@ pub fn fits_types(c: &IfaceCombination, ifaces: &[IfType], software: &[IfType]) 
 
 fn type_rule(c: &IfaceCombination, counted: &[IfType]) -> Option<String> {
     if counted.len() as u64 > c.max_interfaces as u64 {
-        return Some(format!("{} interfaces, at most {} at once", counted.len(), c.max_interfaces));
+        return Some(tr("combo.too_many", &[("count", num(counted.len())), ("max", arg(c.max_interfaces))]).text);
     }
     let mut left: Vec<u64> = c.limits.iter().map(|l| l.max as u64).collect();
     let mut all_types = 0u64;
@@ -165,34 +171,40 @@ fn type_rule(c: &IfaceCombination, counted: &[IfType]) -> Option<String> {
                 continue;
             }
             if left[j] < n {
-                return Some(format!("at most {} {} interface(s) in that group, {} wanted", l.max, t.label(), n));
+                return Some(
+                    tr(
+                        "combo.group_limit",
+                        &[("count", num(l.max as usize)), ("type", arg(t.label())), ("wanted", arg(n))],
+                    )
+                    .text,
+                );
             }
             left[j] -= n;
         }
     }
     if all_types & used != used {
         let missing: Vec<String> = types.iter().filter(|t| all_types & bit(**t) == 0).map(|t| t.label()).collect();
-        return Some(format!("does not include {}", missing.join(", ")));
+        return Some(tr("combo.missing_types", &[("types", arg(missing.join(", ")))]).text);
     }
     None
 }
 
 fn why_not(c: &IfaceCombination, counted: &[IfType], req: &ComboRequest) -> Option<String> {
     if req.channels > c.num_channels {
-        return Some(format!("{} different channels, at most {}", req.channels, c.num_channels));
+        return Some(tr("combo.channels", &[("count", num(req.channels as usize)), ("max", arg(c.num_channels))]).text);
     }
     if let Some(r) = type_rule(c, counted) {
         return Some(r);
     }
     for w in &req.radar_widths {
         if !c.radar_detect_widths.contains(w) {
-            return Some(format!("no radar detection at {}", w.label()));
+            return Some(tr("combo.no_radar_width", &[("width", arg(w.label()))]).text);
         }
     }
     // (the kernel takes an unknown region as "unset": BIT(NL80211_DFS_UNSET))
     let region = req.region.unwrap_or(DfsRegion::Unset);
     if !req.radar_widths.is_empty() && !c.radar_detect_regions.is_empty() && !c.radar_detect_regions.contains(&region) {
-        return Some(format!("no radar detection in the {} region", region.label()));
+        return Some(tr("combo.no_radar_region", &[("region", arg(region.label()))]).text);
     }
     let bis: Vec<u32> = req.beacon_intervals.iter().copied().filter(|b| *b > 0).collect();
     if let Some(first) = bis.first() {
@@ -200,10 +212,10 @@ fn why_not(c: &IfaceCombination, counted: &[IfType], req: &ComboRequest) -> Opti
         let different = bis.iter().any(|b| b != first);
         match c.beacon_int_min_gcd {
             Some(min) if min > 0 && g < min => {
-                return Some(format!("beacon intervals need a common divisor of at least {min} TU"));
+                return Some(tr("combo.beacon_gcd", &[("min", arg(min))]).text);
             }
             Some(min) if min > 0 => {}
-            _ if different => return Some("all beacon intervals must be equal".into()),
+            _ if different => return Some(tr("combo.beacon_equal", &[]).text),
             _ => {}
         }
     }

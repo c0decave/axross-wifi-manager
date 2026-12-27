@@ -32,11 +32,19 @@ fn mask6(len: u8) -> u128 {
 impl V4Net {
     pub fn new(addr: Ipv4Addr, len: u8) -> Result<V4Net, String> {
         if len > 32 {
-            return Err(format!("/{len} is not an IPv4 prefix length"));
+            return Err(crate::text::tr("net.v4_len", &[("len", crate::text::arg(len))]).text);
         }
         let n = V4Net { addr, len };
         if u32::from(addr) & !mask4(len) != 0 {
-            return Err(format!("{addr}/{len} has host bits set (did you mean {}?)", n.network()));
+            return Err(crate::text::tr(
+                "net.v4_host_bits",
+                &[
+                    ("addr", crate::text::arg(addr)),
+                    ("len", crate::text::arg(len)),
+                    ("net", crate::text::arg(n.network())),
+                ],
+            )
+            .text);
         }
         Ok(n)
     }
@@ -101,10 +109,14 @@ pub const PRIVATE_V6: [V6Net; 2] = [
 impl V6Net {
     pub fn new(addr: Ipv6Addr, len: u8) -> Result<V6Net, String> {
         if len > 128 {
-            return Err(format!("/{len} is not an IPv6 prefix length"));
+            return Err(crate::text::tr("net.v6_len", &[("len", crate::text::arg(len))]).text);
         }
         if u128::from(addr) & !mask6(len) != 0 {
-            return Err(format!("{addr}/{len} has host bits set"));
+            return Err(crate::text::tr(
+                "net.v6_host_bits",
+                &[("addr", crate::text::arg(addr)), ("len", crate::text::arg(len))],
+            )
+            .text);
         }
         Ok(V6Net { addr, len })
     }
@@ -161,8 +173,11 @@ impl fmt::Display for V6Net {
 }
 
 fn split_prefix(s: &str) -> Result<(&str, u8), String> {
-    let (a, l) = s.split_once('/').ok_or_else(|| format!("{s:?}: a prefix needs /LENGTH"))?;
-    let len: u8 = l.parse().map_err(|_| format!("{s:?}: bad prefix length"))?;
+    let (a, l) = s
+        .split_once('/')
+        .ok_or_else(|| crate::text::tr("net.needs_len", &[("text", crate::text::arg(format!("{s:?}")))]).text)?;
+    let len: u8 =
+        l.parse().map_err(|_| crate::text::tr("net.bad_len", &[("text", crate::text::arg(format!("{s:?}")))]).text)?;
     Ok((a, len))
 }
 
@@ -170,7 +185,9 @@ impl FromStr for V4Net {
     type Err = String;
     fn from_str(s: &str) -> Result<V4Net, String> {
         let (a, len) = split_prefix(s.trim())?;
-        let addr: Ipv4Addr = a.parse().map_err(|_| format!("{s:?}: not an IPv4 address"))?;
+        let addr: Ipv4Addr = a
+            .parse()
+            .map_err(|_| crate::text::tr("net.not_v4", &[("text", crate::text::arg(format!("{s:?}")))]).text)?;
         V4Net::new(addr, len)
     }
 }
@@ -179,7 +196,9 @@ impl FromStr for V6Net {
     type Err = String;
     fn from_str(s: &str) -> Result<V6Net, String> {
         let (a, len) = split_prefix(s.trim())?;
-        let addr: Ipv6Addr = a.parse().map_err(|_| format!("{s:?}: not an IPv6 address"))?;
+        let addr: Ipv6Addr = a
+            .parse()
+            .map_err(|_| crate::text::tr("net.not_v6", &[("text", crate::text::arg(format!("{s:?}")))]).text)?;
         V6Net::new(addr, len)
     }
 }
