@@ -78,6 +78,17 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/nl80211.h" "https://raw.githubusercontent.com/torvalds/linux/v6.12/include/uapi/linux/nl80211.h"
           echo "8d15b4ab02c3a608b1facde7d1136d1a0a7a174b8be0f4be98561398abe0383f  $RUNNER_TEMP/nl80211.h" | sha256sum -c -
           python3 -I scripts/gen_nl80211_consts.py "$RUNNER_TEMP/nl80211.h" --check
+      - name: Copies of axross-shared files are as recorded (kit.lock)
+        run: python3 -I scripts/kit/kit_sync.py check
+      # (de, en, pl and es: every key in all four, the same placeholders, every plural form, no key unused in
+      # the source, no key used that no catalog has; the Rust side of it - glyphs, a scan for texts written in
+      # the code, the window at its default size in every language - runs with the tests below)
+      - name: Catalogs are complete in all four languages
+        run: >
+          python3 -I scripts/kit/check_catalogs.py --dir crates/axross-wifi-core/i18n
+          --src crates/axross-wifi-core/src --src crates/axross-wifi-client/src --src crates/axross-wifi-cli/src
+          --src crates/axross-wifi-gui/src --src crates/axross-wifi-helper/src
+          --allow crates/axross-wifi-core/i18n/allow.txt --strict
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast

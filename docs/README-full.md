@@ -1,3 +1,5 @@
+**English** | [Deutsch](README-full_de.md) | [Polski](README-full_pl.md) | [Español](README-full_es.md)
+
 # axross-wifi-manager: the full README
 
 axross-wifi-manager brings up **several Wi-Fi networks at once** on Linux:
@@ -29,6 +31,7 @@ Contents:
 - [The GUI](#the-gui)
 - [Other network managers](#other-network-managers)
 - [Privacy and security](#privacy-and-security)
+- [Languages](#languages)
 - [Troubleshooting](#troubleshooting)
 - [Building and testing](#building-and-testing)
 
@@ -350,7 +353,7 @@ Started from a terminal, the window goes to the background and the prompt comes 
 
 The look is the Hallmark "Console" theme of the axross apps: graphite (dark) or paper (light). Amber marks your networks and actions; blue marks what the hardware and kernel report.
 
-- **Top bar:** profile, New, Save, Delete (asks again), **Apply**, Stop, and the helper's state.
+- **Top bar:** profile, New, Save, Delete (asks again), **Apply**, Stop, the helper's state, the theme and the **language** list (System, Deutsch, English, Polski, Español).
 - **Canvas:** radios, networks, zones and uplinks. To build, drag a wire from a port:
   - a network's left port to a radio;
   - its right port to a zone;
@@ -398,6 +401,18 @@ When a change is pending, a dialog asks **"Keep these changes?"** with **Keep** 
   - Log lines are redacted, and client MAC addresses are cut to their vendor part.
 - **No injection:** SSIDs, EAP identities and passwords are written as hex; every other value is checked first.
 - Details: [DESIGN.md](DESIGN.md) § 0 and § 8.
+
+## Languages
+
+The window, the command line (`--help` and every message) and the polkit prompts speak German, English, Polish and Spanish. The language is the first of these that decides:
+
+1. `--lang de|en|pl|es` on the command line (also `--lang=pl`);
+2. the language chosen in the window's top bar, kept in `~/.config/axross-wifi/settings.json` (the window switches at once; "System" means: not chosen);
+3. `AXROSS_LANG`;
+4. the locale (`LC_ALL`, `LC_MESSAGES`, `LANG`);
+5. German.
+
+SSIDs, interface names, MAC addresses, country codes and what hostapd, wpa_supplicant, nl80211 and the system say are shown as they are, never translated. What a program reads (`--json`, the helper's log and journal lines) stays English. The texts live in `crates/axross-wifi-core/i18n/` (one catalog per language; `scripts/kit/check_catalogs.py` checks in CI that they are complete).
 
 ## Troubleshooting
 

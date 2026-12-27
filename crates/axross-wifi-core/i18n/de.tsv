@@ -120,7 +120,7 @@ cli.radio.allow_uplink	{id} darf die Karte des Uplinks des Rechners übernehmen;
 cli.radio.band	Band {band}: 2.4, 5 oder 6
 cli.radio.channel	eine Kanalnummer oder auto
 cli.radio.exists	es gibt schon ein Radio {id}
-cli.radio.force_session	{id} darf eine Karte übernehmen, die eine entfernte Sitzung (SSH) trägt: Sie bricht ab; nur `up` mit der Rückfrage „behalten oder zurücksetzen“ bringt die Karte zurück, wenn du nicht antworten kannst
+cli.radio.force_session	{id} darf eine Karte übernehmen, die eine entfernte Sitzung (SSH) trägt: Die Verbindung bricht ab; nur `up` mit der Rückfrage „behalten oder zurücksetzen“ bringt die Karte zurück, wenn du nicht antworten kannst
 cli.radio.in_use	Netzwerke verwenden das Radio {id}: Entferne sie zuerst
 cli.radio.none	kein Radio {id}
 cli.radio.width	eine Breite in MHz
@@ -161,7 +161,7 @@ cli.up.keep_ask	Diese Änderungen behalten? Sonst geht alles in {secs} s auf den
 cli.up.keep_type	Diese Änderungen behalten? Tippe {word} und Enter; sonst geht alles in {secs} s auf den letzten bestätigten Stand zurück:
 cli.up.keep_word	behalten
 cli.up.reverted	zurückgesetzt: wieder auf dem letzten bestätigten Stand
-cli.up.risk_taken	{cards} übernommen; wenn deine Verbindung damit weg ist, musst du nichts tun: Sie kommt von selbst zurück
+cli.up.risk_taken	{cards} übernommen; wenn deine Verbindung damit weg ist, musst du nichts tun: Die Verbindung kommt von selbst zurück
 cli.up.yes_not_kept	--yes behält keine Änderung, die {cards} übernimmt: Es wird stattdessen gefragt
 cli.up.yes_refused	{name} übernimmt {cards} (den Uplink oder eine entfernte Sitzung): --yes kann so eine Änderung nicht behalten, weil sie behalten würde, bevor jemand sagen kann, ob die Verbindung überlebt hat. Führe `axross-wifi up {name}` aus und beantworte die Frage, sobald du siehst, dass es noch funktioniert
 cli.what.autostart	Autostart-Befehl (enable, disable, status)
@@ -320,7 +320,7 @@ gui.radios.retry	Erneut versuchen
 gui.radios.show_networks	gesehene Netzwerke auflisten (nicht gespeichert)
 gui.radios.survey	{phy} ausmessen
 gui.radios.take_session	auch mit einer entfernten Sitzung
-gui.radios.take_session_tip	Auch eine Karte, die eine Verbindung von einem anderen Rechner (SSH) trägt: Sie bricht ab. Anwenden fragt dann immer, ob du behalten oder zurücksetzen willst; ohne Antwort wird die Karte zurückgegeben.
+gui.radios.take_session_tip	Auch eine Karte, die eine Verbindung von einem anderen Rechner (SSH) trägt: Die Verbindung bricht ab. Anwenden fragt dann immer, ob du behalten oder zurücksetzen willst; ohne Antwort wird die Karte zurückgegeben.
 gui.radios.take_uplink	darf die Uplink-Karte übernehmen
 gui.radios.take_uplink_tip	Auch eine Karte, die die Standardroute des Rechners trägt: Diese Verbindung bricht ab, solange die Karte uns gehört.
 gui.radios.take_warning	{id}: Die Übernahme dieser Karte kann deine eigene Verbindung trennen; wenn du die Änderung nicht rechtzeitig behältst, wird sie zurückgesetzt
@@ -417,7 +417,7 @@ plan.detail	{detail}
 plan.firewall.fix_firewalld_zone	(oder eine eigene Zone mit den Diensten dhcp, dhcpv6 und dns)
 plan.firewall.fix_generic	erlaube udp 67, 547 und udp/tcp 53 von {ifaces} in dieser Chain
 plan.firewall.forward_drop	Die Basis-Chain {chain} verwirft weitergeleiteten Verkehr: Unsere Regeln können das nicht überstimmen (nftables wertet jede Basis-Chain aus); erlaube unsere Schnittstellen (axw*) dort selbst
-plan.firewall.input_drop	Die Basis-Chain {chain} verwirft, was unsere Clients an den Rechner senden (DHCP, DNS): Sie bekämen keine Adresse. Unsere Regeln können das Verwerfen einer anderen Tabelle nicht überstimmen. Führe aus: {fix}
+plan.firewall.input_drop	Die Basis-Chain {chain} verwirft, was unsere Clients an den Rechner senden (DHCP, DNS): Die Clients bekämen keine Adresse. Unsere Regeln können das Verwerfen einer anderen Tabelle nicht überstimmen. Führe aus: {fix}
 plan.host.dhcpcd_manager	dhcpcd läuft als Manager des Systems und würde auch auf unseren Schnittstellen DHCP betreiben (ein WLAN-Client könnte zum DHCP-Server, DNS und Router dieses Rechners werden): Füge `denyinterfaces axw*` zu /etc/dhcpcd.conf hinzu und führe `systemctl restart dhcpcd` aus
 plan.host.dhcpcd_uplink	dhcpcd läuft als Manager des Systems: Unser gehärtetes dhcpcd würde diesen Uplink an ihn übergeben (samt Hooks, Routen und Gateway); verwende client = "networkd" oder "static"
 plan.host.missing_program	{program} ist nicht installiert: Installiere das Paket {package}
@@ -464,7 +464,7 @@ plan.radio.dfs	Kanal {channel} ist ein Radarkanal: Der Zugangspunkt startet erst
 plan.radio.iwd_blocks	iwd verwaltet {ifname} und kann es im Betrieb nicht freigeben: Erlaube dem Helfer, iwd ohne {phy} neu zu starten (release_from_iwd = true; wird beim Stoppen rückgängig gemacht), oder füge `-P {phy}` selbst zu iwd hinzu
 plan.radio.iwd_release	iwd verwaltet {ifname}: Es wird ohne {phy} neu gestartet (seine anderen Verbindungen brechen kurz ab) und beim Stoppen wieder neu gestartet
 plan.radio.one_channel	Eine Station und ein Zugangspunkt/Mesh auf einem Radio mit nur einem Kanal: Der Zugangspunkt muss den Kanal des Netzwerks nutzen, dem die Station beitritt
-plan.radio.session_forced	{ifname} trägt gerade eine Verbindung von einem anderen Rechner (eine SSH-Sitzung?): Sie bricht ab, sobald die Karte übernommen wird; wenn du die Änderung nicht rechtzeitig behältst, wird die Karte zurückgegeben
+plan.radio.session_forced	{ifname} trägt gerade eine Verbindung von einem anderen Rechner (eine SSH-Sitzung?): Die Verbindung bricht ab, sobald die Karte übernommen wird; wenn du die Änderung nicht rechtzeitig behältst, wird die Karte zurückgegeben
 plan.radio.session_refused	{ifname} trägt gerade eine Verbindung von einem anderen Rechner (eine SSH-Sitzung?): Die Übernahme der Karte würde sie trennen (mit force_session_takeover = true wird sie trotzdem übernommen, mit der Rückfrage „behalten oder zurücksetzen“)
 plan.radio.too_many_ifaces	zu viele Schnittstellen auf diesem Radio ({ifname})
 plan.radio.unused	kein aktiviertes Netzwerk nutzt dieses Radio: Es bleibt unberührt

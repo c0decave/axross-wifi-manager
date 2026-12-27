@@ -1,3 +1,5 @@
+**English** | [Deutsch](README_de.md) | [Polski](README_pl.md) | [Español](README_es.md)
+
 # axross-wifi-manager
 
 Bring up and manage **several Wi-Fi networks at once** on Linux. You get access points with several SSIDs per card, Wi-Fi uplinks, 802.11s mesh and IBSS, and a channel survey for planning.
@@ -12,7 +14,9 @@ It checks what each USB stick or PCIe card can do, plans addresses, DHCP and DNS
 |---|---|---|
 | ![Networks](docs/screenshots/networks.png) | ![Firewall](docs/screenshots/firewall.png) | ![Radios](docs/screenshots/radios.png) |
 
-(The demo mode on simulated radios; CI renders these with a software rasterizer and checks the committed ones are current.)
+(The demo mode on simulated radios; CI renders these with a software rasterizer and checks the committed ones are current. The same pictures in [German](docs/screenshots/canvas-de.png), [Polish](docs/screenshots/canvas-pl.png) and [Spanish](docs/screenshots/canvas-es.png) are in `docs/screenshots/`.)
+
+**Languages:** German, English, Polish and Spanish, in the window, on the command line (`--help` too) and in these READMEs. The language is your system's (German when it is none of the four); `--lang xx`, `AXROSS_LANG` or the list in the window's top bar change it (the window switches at once and remembers it).
 
 ## Quickstart
 
@@ -37,7 +41,7 @@ axross-wifi up lab                           # asks polkit; the whole change is 
 axross-wifi down
 ```
 
-More: **[the full README](docs/README-full.md)**, the [design](docs/DESIGN.md), the [decisions](docs/QUESTIONS.md).
+More: **[the full README](docs/README-full.md)** ([Deutsch](docs/README-full_de.md), [Polski](docs/README-full_pl.md), [Español](docs/README-full_es.md)), the [design](docs/DESIGN.md), the [decisions](docs/QUESTIONS.md).
 
 ## Licence
 

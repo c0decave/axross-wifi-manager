@@ -42,3 +42,28 @@ fn every_polkit_prompt_is_in_four_languages() {
         }
     }
 }
+
+fn root(rel: &str) -> String {
+    let p: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", ".."].iter().collect::<PathBuf>().join(rel);
+    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// Every README has its translations, and each starts with the line that links all four.
+#[test]
+fn the_readmes_link_each_other_in_four_languages() {
+    for (stem, dir) in [("README", ""), ("README-full", "docs/")] {
+        let name = |lang: &str| match lang {
+            "en" => format!("{dir}{stem}.md"),
+            l => format!("{dir}{stem}_{l}.md"),
+        };
+        for (lang, bold) in [("en", "**English**"), ("de", "**Deutsch**"), ("pl", "**Polski**"), ("es", "**Español**")]
+        {
+            let text = root(&name(lang));
+            let first = text.lines().next().unwrap();
+            assert!(first.contains(bold), "{}: {first}", name(lang));
+            for other in ["English", "Deutsch", "Polski", "Español"] {
+                assert!(first.contains(other), "{}: {first}", name(lang));
+            }
+        }
+    }
+}

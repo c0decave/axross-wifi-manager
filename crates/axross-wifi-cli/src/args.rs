@@ -18,13 +18,16 @@ use axross_wifi_core::{firewall, report, suggest, t};
 
 use crate::term;
 
+/// A section of `--help`: its title and its entries (the syntax as typed, what it does).
+type HelpSection<'a> = (String, Vec<(&'a str, Option<String>)>);
+
 /// The `--help` text in the language in use: the descriptions come from the catalog, the syntax
 /// column is what you type, in every language.
 pub fn help() -> String {
     use std::fmt::Write as _;
     let same_options = t!("cli.help.same_options");
     let net_set = format!("net set NAME ID {same_options}");
-    let sections: Vec<(String, Vec<(&str, Option<String>)>)> = vec![
+    let sections: Vec<HelpSection> = vec![
         (
             t!("cli.help.sec.radios"),
             vec![
