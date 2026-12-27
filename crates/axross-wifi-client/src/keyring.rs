@@ -14,6 +14,8 @@ use std::time::Duration;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
+use axross_wifi_core::text::{arg, tr};
+
 use crate::helper::timed;
 
 const DEST: &str = "org.freedesktop.secrets";
@@ -32,7 +34,7 @@ pub struct Keyring {
 }
 
 fn e(x: zbus::Error) -> String {
-    format!("keyring: {x}")
+    tr("client.keyring.error", &[("detail", arg(x))]).text
 }
 
 fn is_root_path(p: &OwnedObjectPath) -> bool {
@@ -49,7 +51,7 @@ impl Keyring {
             let owned = dbus.name_has_owner(name.clone()).unwrap_or(false);
             let activatable =
                 dbus.list_activatable_names().map(|v| v.iter().any(|n| n.as_str() == DEST)).unwrap_or(false);
-            if owned || activatable { Ok(Keyring { conn }) } else { Err("no keyring".into()) }
+            if owned || activatable { Ok(Keyring { conn }) } else { Err(tr("client.keyring.none", &[]).text) }
         })
         .ok()
     }
@@ -72,16 +74,16 @@ impl Keyring {
         let p = Proxy::new(conn, DEST, prompt.as_str(), "org.freedesktop.Secret.Prompt").map_err(e)?;
         let mut signals = p.receive_signal("Completed").map_err(e)?;
         let _: () = p.call("Prompt", &("",)).map_err(e)?;
-        let msg = signals.next().ok_or("keyring: the prompt ended")?;
+        let msg = signals.next().ok_or_else(|| tr("client.keyring.prompt_ended", &[]).text)?;
         let (dismissed, _): (bool, OwnedValue) = msg.body().deserialize().map_err(e)?;
-        if dismissed { Err("keyring: the prompt was dismissed".into()) } else { Ok(()) }
+        if dismissed { Err(tr("client.keyring.dismissed", &[]).text) } else { Ok(()) }
     }
 
     fn collection(conn: &Connection) -> Result<OwnedObjectPath, String> {
         let svc = Self::service(conn)?;
         let c: OwnedObjectPath = svc.call("ReadAlias", &("default",)).map_err(e)?;
         if is_root_path(&c) {
-            return Err("keyring: there is no default collection (create one in the keyring program)".into());
+            return Err(tr("client.keyring.no_collection", &[]).text);
         }
         let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
             svc.call("Unlock", &(vec![c.clone()],)).map_err(e)?;

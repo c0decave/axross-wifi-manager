@@ -1,4 +1,157 @@
 # axross-wifi-manager texts (es). Generated order: sorted by key.
+cli.autostart.disabled	ningún perfil se levanta en el arranque
+cli.autostart.enabled	{name} se levanta en cada arranque (sus secretos se guardan para root en /var/lib/axross-wifi)
+cli.autostart.status_off	inicio automático: desactivado
+cli.autostart.status_on	inicio automático: activado
+cli.caps.no_radio	caps: no hay ningún radio llamado {name}
+cli.caps.record_replay	caps: --record y --replay se excluyen entre sí
+cli.caps.recorded	grabación escrita en {path} (contiene las direcciones MAC de los radios y los SSID de las interfaces en marcha)
+cli.down.done	detenido; las tarjetas se devolvieron
+cli.err.missing	falta {what}
+cli.err.needs_value	{option} necesita un valor
+cli.err.unknown_command	comando desconocido {command}; consulta `axross-wifi help`
+cli.err.unknown_option	{command}: opción desconocida {option}
+cli.err.unknown_option_plain	opción desconocida {option}
+cli.err.unknown_subcommand	{command}: comando desconocido {sub}
+cli.fw.nothing_runs	no hay nada en marcha; indica el nombre de un perfil para ver su cortafuegos
+cli.help.caps	Kernel gemeldet hat; enthält MAC-Adressen und SSIDs)
+cli.help.confirm	conserva un cambio pendiente
+cli.help.down	lo desmonta todo y devuelve las tarjetas
+cli.help.fw_show	el cortafuegos (generado para NAME o el que está en marcha)
+cli.help.lang	dann die Systemsprache, sonst Deutsch)
+cli.help.net_add	--server-domain: an EAP station accepts only this
+cli.help.net_updown	activa/desactiva una red (se aplica si NAME está en marcha)
+cli.help.profile_check	valida contra los radios
+cli.help.profile_plan	qué se haría (secretos ocultos)
+cli.help.radio_add	only with the keep-or-revert confirmation;
+cli.help.revert	revierte ahora un cambio pendiente (al último estado conservado)
+cli.help.same_options	[las mismas opciones]
+cli.help.scan	mit --show-networks, nie gespeichert)
+cli.help.sec.general	General
+cli.help.sec.profiles	Perfiles (archivos en ~/.config/axross-wifi)
+cli.help.sec.radios	Radios
+cli.help.sec.running	Ejecución (mediante el asistente, tras polkit)
+cli.help.sec.secrets	Secretos (~/.config/axross-wifi/secrets.toml, 0600; nunca en la línea de órdenes)
+cli.help.secret_set	valor desde el terminal (sin eco), stdin o un archivo
+cli.help.title	axross-wifi - varias redes Wi-Fi a la vez en Linux
+cli.help.up	das Profil starten; die ganze Änderung wird zurückgesetzt
+cli.help.usage	USO: axross-wifi <COMANDO> [ARGUMENTOS] [OPCIONES]
+cli.helper_hint	{detail} (¿está instalado el asistente? consulta docs/README-full.md)
+cli.id_invalid	{id}: los identificadores son letras minúsculas, dígitos y «-»
+cli.job_failed	el asistente informa: {detail}
+cli.kept	conservado
+cli.net.add_needs	net add necesita --radio, --ssid y --zone
+cli.net.client	client {value}: dhcpcd, networkd, static, none
+cli.net.dhcp	dhcp {value}: dnsmasq, networkd, none
+cli.net.disabled	desactivada
+cli.net.disabled_in	{id} desactivada en {name} (se aplica cuando se levante {name})
+cli.net.enabled_in	{id} activada en {name} (se aplica cuando se levante {name})
+cli.net.exists	ya existe una red {id}
+cli.net.ipv6	ipv6 {value}: off, slaac, slaac-dhcp, dhcp
+cli.net.none	no hay red {id}
+cli.net.role	rol {value}: ap, station, mesh, ibss
+cli.net.security	seguridad {value}: open, owe, owe-transition, wpa2, wpa3, wpa2-wpa3, wpa2-enterprise, wpa3-enterprise, wep
+cli.net.server_domain	--server-domain: esta red aún no tiene ajustes EAP (security.eap en el archivo del perfil)
+cli.plan.channel	canal {channel} ({mhz} MHz, {width} MHz de ancho{dfs})
+cli.plan.join	unirse a {kind} {id} en {ifname} con {mhz} MHz
+cli.plan.network	red {id} ({role}) en la zona {zone}: {ifaces}
+cli.plan.park	aparcar {ifname} (apagada mientras se usa)
+cli.plan.radio	radio {id} = {phy}
+cli.plan.route	tabla de rutas {table}: predeterminada por {dev} ({gateway})
+cli.plan.rule	regla {priority}: desde {src} consultar la tabla {table}{suppress}
+cli.plan.run	ejecutar {id} ({program})
+cli.plan.takeover	tomar {ifname} de {manager}
+cli.plan.title	Plan para {profile}
+cli.plan.v4	{ifname}: {subnet}, router {gateway}
+cli.policy.action	acción {value}: allow, nat, internet, deny
+cli.policy.exists	ya existe una política {from} -> {to}
+cli.policy.none	no hay política {from} -> {to}
+cli.profile.created	creado {path}
+cli.profile.exists	el perfil {name} ya existe
+cli.profile.no_errors	{name}: sin errores
+cli.radio.allow_uplink	{id} puede tomar la tarjeta del uplink del equipo; la conexión a través de ella se corta mientras la tarjeta sea nuestra
+cli.radio.band	banda {band}: 2.4, 5 o 6
+cli.radio.channel	un número de canal o auto
+cli.radio.exists	ya existe un radio {id}
+cli.radio.force_session	{id} puede tomar una tarjeta que lleva una sesión remota (SSH): se corta; solo `up` con la confirmación de conservar o revertir devuelve la tarjeta si no puedes responder
+cli.radio.in_use	hay redes que usan el radio {id}: elimínalas primero
+cli.radio.none	no hay radio {id}
+cli.radio.width	un ancho en MHz
+cli.reverted	revertido
+cli.routes.applied	aplicado al perfil {name}: {title}
+cli.routes.empty	Sin sugerencias.
+cli.routes.none	no hay sugerencia {id}
+cli.scan.col.busy	ocup.
+cli.scan.col.mhz	MHz
+cli.scan.col.networks	redes
+cli.scan.col.noise	ruido
+cli.scan.col.strongest	más fuerte
+cli.scan.recommended	recomendado en {band}: canal {channel}
+cli.scan.seen	visto: {ssid} en {mhz} MHz {signal}
+cli.scan.title	Sondeo de canales de {phy}
+cli.secret.again	otra vez
+cli.secret.differ	las dos entradas no coinciden
+cli.secret.empty	secreto vacío
+cli.secret.none	no hay secreto {name}
+cli.secret.not_utf8	{what}: no es texto UTF-8
+cli.secret.stored	{name} guardado en {place}
+cli.secret.too_large	{what}: más de {kib} KiB
+cli.status.failed	falló: consulta `axross-wifi log`
+cli.status.helper	asistente {version}
+cli.status.helper_down	el asistente no está en ejecución: no hay nada en marcha
+cli.status.network	red {id} en {ifaces}
+cli.status.nothing	no hay nada en marcha
+cli.status.pending	el cambio pendiente {id} se revierte en {secs} s si no se confirma
+cli.status.profile	perfil {name}
+cli.status.running	en marcha
+cli.status.stopped	detenido
+cli.tag.error	error
+cli.tag.note	nota
+cli.tag.warning	aviso
+cli.up.is_up	{name} está en marcha
+cli.up.iwd_prompt	iwd gestiona {cards}: ¿reiniciar iwd sin estas tarjetas mientras {name} esté en marcha (sus otras conexiones se cortan un momento)? {yes}
+cli.up.keep_ask	¿Conservar estos cambios? Si no, todo vuelve al último estado confirmado en {secs} s {yes}
+cli.up.keep_type	¿Conservar estos cambios? Escribe {word} y pulsa Intro; si no, todo vuelve al último estado confirmado en {secs} s:
+cli.up.keep_word	conservar
+cli.up.reverted	revertido: de vuelta al último estado confirmado
+cli.up.risk_taken	{cards} tomado; si tu conexión se fue con él, no hace falta hacer nada: vuelve por sí sola
+cli.up.yes_not_kept	--yes no conserva un cambio que toma {cards}: se pregunta en su lugar
+cli.up.yes_refused	{name} toma {cards} (el uplink o una sesión remota): --yes no puede conservar un cambio así, porque se conservaría antes de que nadie pueda saber si la conexión sobrevivió. Ejecuta `axross-wifi up {name}` y responde a la pregunta cuando veas que sigue funcionando
+cli.what.autostart	comando de inicio automático (enable, disable, status)
+cli.what.fw	comando de cortafuegos (show)
+cli.what.net	comando de red (list, add, set, rm, up, down)
+cli.what.policy	comando de política (list, add, rm)
+cli.what.profile	comando de perfil (list, show, new, rm, path, check, plan)
+cli.what.radio	comando de radio (add, rm)
+cli.what.routes	comando de rutas (suggest)
+cli.what.secret	comando de secretos (set, list, rm)
+cli.what.zone	comando de zona (add, rm)
+cli.yes_no	[s/N]
+cli.zone.exists	ya existe una zona {id}
+cli.zone.host_access	acceso al equipo {value}: none, ssh, all
+cli.zone.in_use	hay redes en la zona {id}: muévelas primero
+client.bad_profile_name	{name} no es un nombre de perfil (letras minúsculas, dígitos, «-»)
+client.helper.busy	el asistente aún no ha respondido a la última pregunta
+client.helper.error	el asistente: {detail}
+client.helper.job_running	la tarea {job} sigue en ejecución tras {seconds} s (consulta `axross-wifi status`)
+client.helper.no_answer	sin respuesta
+client.helper.not_running	el asistente no está en ejecución
+client.helper.system_bus	bus del sistema: {detail}
+client.helper.timeout	{what}: el asistente no respondió en {seconds} s
+client.keyring.dismissed	llavero: se descartó el aviso
+client.keyring.error	llavero: {detail}
+client.keyring.no_collection	llavero: no hay una colección predeterminada (crea una en el programa del llavero)
+client.keyring.none	sin llavero
+client.keyring.prompt_ended	llavero: el aviso terminó
+client.no_directory	sin directorio
+client.no_home	HOME no está definido
+client.no_keyring	AXW_SECRETS=keyring, pero no hay ningún llavero en el bus de sesión
+client.other_users_folder	{path} pertenece a otro usuario: ejecuta axross-wifi como ese usuario, no como root con su HOME
+client.profile_mismatch	{path} contiene el perfil {name}
+client.secrets_owner	{path} pertenece a otro usuario
+client.secrets_readable	{path} es legible para otros: aplícale chmod 600
+client.too_large	{path}: demasiado grande
+client.where_keyring	el llavero del escritorio
 combo.beacon_equal	todos los intervalos de beacon deben ser iguales
 combo.beacon_gcd	los intervalos de beacon necesitan un divisor común de al menos {min} TU
 combo.channels.one	{count} canal, como máximo {max}

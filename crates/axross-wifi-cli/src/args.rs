@@ -14,81 +14,103 @@ use axross_wifi_core::profile::{
     Action, Band, ChannelSel, ClientMode, DhcpServer, HostAccess, Ipv6Mode, Network, Policy, Profile, Radio,
     RadioMatch, Role, SecMode, Security, SubnetSel, Zone, ZoneKind, valid_id,
 };
-use axross_wifi_core::{firewall, report, suggest};
+use axross_wifi_core::{firewall, report, suggest, t};
 
 use crate::term;
 
-pub const HELP: &str = "\
-axross-wifi - several Wi-Fi networks at once on Linux
-
-USAGE: axross-wifi <COMMAND> [ARGS] [OPTIONS]
-
-Radios
-  caps [--json] [-v] [--phy P] [--record F] [--replay F]
-                          what every radio supports (--record: save what the
-                          kernel said; it holds MAC addresses and SSIDs)
-  scan PHY [--json] [--show-networks]
-                          channel survey for planning (the helper; SSIDs only
-                          with --show-networks, never stored)
-
-Profiles (files in ~/.config/axross-wifi)
-  profile list | show NAME | new NAME | rm NAME | path [NAME]
-  profile check NAME [--json] [--replay F]   validate against the radios
-  profile plan NAME [--configs] [--json] [--replay F]
-                          what would be done (secrets redacted)
-  radio add NAME ID (--phy P | --mac M | --usb V:P | --pci SLOT)
-            [--band 2.4|5|6] [--channel N|auto] [--width 20|40|80|160]
-            [--country CC] [--dfs] [--allow-uplink] [--force-session]
-            [--release-from-iwd]
-                          --allow-uplink: may take the card of the host's
-                          uplink (its connection drops); --force-session:
-                          even while it carries a remote session (SSH):
-                          only with the keep-or-revert confirmation;
-                          --release-from-iwd: may restart iwd without it
-  radio rm NAME ID
-  net list NAME
-  net add NAME ID --role ap|station|mesh|ibss --radio R --ssid S --zone Z
-          [--security open|owe|owe-transition|wpa2|wpa3|wpa2-wpa3|wep]
-          [--secret SECRETNAME] [--hidden] [--isolate] [--subnet auto|none|CIDR]
-          [--ipv6 off|slaac|slaac-dhcp|dhcp] [--dhcp dnsmasq|networkd|none]
-          [--client dhcpcd|networkd|static|none] [--default-route]
-          [--accept-broken-wep] [--bridge BR|IF | --no-bridge]
-          [--server-domain DOMAIN]
-                          --bridge: into a wired LAN (an existing bridge such
-                          as br0, or an unaddressed port such as eth1): no own
-                          subnet or DHCP; the network goes in an uplink zone;
-                          --server-domain: an EAP station accepts only this
-                          server name (domain_suffix_match)
-  net set NAME ID [the same options]
-  net rm NAME ID
-  net up|down NAME ID      enable/disable a network (applied if NAME runs)
-  zone add NAME ID [--uplink] [--if IFNAME]... [--host-access none|ssh|all]
-  zone rm NAME ID
-  policy list NAME
-  policy add NAME FROM TO allow|nat|internet|deny
-  policy rm NAME FROM TO
-  routes suggest NAME [--apply ID] [--json] [--replay F]
-  fw show [NAME] [--json]  the firewall (generated for NAME, or the running one)
-
-Running (through the helper, after polkit)
-  up NAME [--yes] [--no-confirm] [--timeout S]
-                          bring the profile up; the whole change is reverted
-                          (to the last kept state) unless you keep it in time
-                          (--yes keeps it at once)
-  down                    tear everything down, hand the cards back
-  confirm ID              keep a pending change
-  revert ID               revert a pending change now (to the last kept state)
-  status [--json]
-  log [--follow]
-  autostart enable NAME | disable | status
-
-Secrets (~/.config/axross-wifi/secrets.toml, 0600; never on the command line)
-  secret set NAME [--file PATH]   value from the terminal (no echo), stdin, or a file
-  secret list
-  secret rm NAME
-
-  help, version
-";
+/// The `--help` text in the language in use: the descriptions come from the catalog, the syntax
+/// column is what you type, in every language.
+pub fn help() -> String {
+    use std::fmt::Write as _;
+    let same_options = t!("cli.help.same_options");
+    let net_set = format!("net set NAME ID {same_options}");
+    let sections: Vec<(String, Vec<(&str, Option<String>)>)> = vec![
+        (
+            t!("cli.help.sec.radios"),
+            vec![
+                ("caps [--json] [-v] [--phy P] [--record F] [--replay F]", Some(t!("cli.help.caps"))),
+                ("scan PHY [--json] [--show-networks]", Some(t!("cli.help.scan"))),
+            ],
+        ),
+        (
+            t!("cli.help.sec.profiles"),
+            vec![
+                ("profile list | show NAME | new NAME | rm NAME | path [NAME]", None),
+                ("profile check NAME [--json] [--replay F]", Some(t!("cli.help.profile_check"))),
+                ("profile plan NAME [--configs] [--json] [--replay F]", Some(t!("cli.help.profile_plan"))),
+                (
+                    "radio add NAME ID (--phy P | --mac M | --usb V:P | --pci SLOT)\n[--band 2.4|5|6] [--channel N|auto] [--width 20|40|80|160]\n[--country CC] [--dfs] [--allow-uplink] [--force-session]\n[--release-from-iwd]",
+                    Some(t!("cli.help.radio_add")),
+                ),
+                ("radio rm NAME ID", None),
+                ("net list NAME", None),
+                (
+                    "net add NAME ID --role ap|station|mesh|ibss --radio R --ssid S --zone Z\n[--security open|owe|owe-transition|wpa2|wpa3|wpa2-wpa3|wep]\n[--secret SECRETNAME] [--hidden] [--isolate] [--subnet auto|none|CIDR]\n[--ipv6 off|slaac|slaac-dhcp|dhcp] [--dhcp dnsmasq|networkd|none]\n[--client dhcpcd|networkd|static|none] [--default-route]\n[--accept-broken-wep] [--bridge BR|IF | --no-bridge]\n[--server-domain DOMAIN]",
+                    Some(t!("cli.help.net_add")),
+                ),
+                (&net_set, None),
+                ("net rm NAME ID", None),
+                ("net up|down NAME ID", Some(t!("cli.help.net_updown"))),
+                ("zone add NAME ID [--uplink] [--if IFNAME]... [--host-access none|ssh|all]", None),
+                ("zone rm NAME ID", None),
+                ("policy list NAME", None),
+                ("policy add NAME FROM TO allow|nat|internet|deny", None),
+                ("policy rm NAME FROM TO", None),
+                ("routes suggest NAME [--apply ID] [--json] [--replay F]", None),
+                ("fw show [NAME] [--json]", Some(t!("cli.help.fw_show"))),
+            ],
+        ),
+        (
+            t!("cli.help.sec.running"),
+            vec![
+                ("up NAME [--yes] [--no-confirm] [--timeout S]", Some(t!("cli.help.up"))),
+                ("down", Some(t!("cli.help.down"))),
+                ("confirm ID", Some(t!("cli.help.confirm"))),
+                ("revert ID", Some(t!("cli.help.revert"))),
+                ("status [--json]", None),
+                ("log [--follow]", None),
+                ("autostart enable NAME | disable | status", None),
+            ],
+        ),
+        (
+            t!("cli.help.sec.secrets"),
+            vec![
+                ("secret set NAME [--file PATH]", Some(t!("cli.help.secret_set"))),
+                ("secret list", None),
+                ("secret rm NAME", None),
+            ],
+        ),
+        (t!("cli.help.sec.general"), vec![("--lang de|en|pl|es", Some(t!("cli.help.lang"))), ("help, version", None)]),
+    ];
+    let mut out = format!("{}\n\n{}\n", t!("cli.help.title"), t!("cli.help.usage"));
+    for (title, entries) in sections {
+        let _ = write!(out, "\n{title}\n");
+        for (syntax, key) in entries {
+            let mut lines = syntax.lines();
+            let first = lines.next().unwrap_or("");
+            let _ = write!(out, "  {first}");
+            let multi = syntax.contains('\n');
+            let mut rest: Vec<&str> = lines.collect();
+            let desc = key;
+            let desc_lines: Vec<String> = desc.map(|d| d.lines().map(str::to_string).collect()).unwrap_or_default();
+            if !multi && first.len() + 2 <= 24 && !desc_lines.is_empty() {
+                let _ = writeln!(out, "{:pad$}{}", "", desc_lines[0], pad = 24 - first.len() - 2 + 2);
+                for l in &desc_lines[1..] {
+                    let _ = writeln!(out, "{:26}{l}", "");
+                }
+                continue;
+            }
+            out.push('\n');
+            for l in rest.drain(..) {
+                let _ = writeln!(out, "            {l}");
+            }
+            for l in &desc_lines {
+                let _ = writeln!(out, "{:26}{l}", "");
+            }
+        }
+    }
+    out
+}
 
 struct Args {
     v: Vec<String>,
@@ -107,17 +129,37 @@ impl Args {
     fn positional(&mut self, what: &str) -> Result<String, String> {
         match self.next() {
             Some(x) if !x.starts_with("--") => Ok(x),
-            _ => Err(format!("missing {what}")),
+            _ => Err(usage(t!("cli.err.missing", what = what))),
         }
     }
     fn value(&mut self, opt: &str) -> Result<String, String> {
-        self.next().ok_or_else(|| format!("{opt} needs a value"))
+        self.next().ok_or_else(|| usage(t!("cli.err.needs_value", option = opt)))
     }
     fn rest(&mut self) -> Vec<String> {
         let r = self.v[self.i.min(self.v.len())..].to_vec();
         self.i = self.v.len();
         r
     }
+}
+
+/// The marker in front of an error that is a mistake in the command line (exit status 2, not 1):
+/// `main` takes it off. (The text is in the language in use, so it cannot be told by its words.)
+pub const USAGE_MARK: char = '\u{1}';
+
+fn usage(text: String) -> String {
+    format!("{USAGE_MARK}{text}")
+}
+
+fn bad_option(command: &str, option: &str) -> String {
+    usage(t!("cli.err.unknown_option", command = command, option = format!("{option:?}")))
+}
+
+fn bad_option_plain(option: &str) -> String {
+    usage(t!("cli.err.unknown_option_plain", option = format!("{option:?}")))
+}
+
+fn bad_command(command: &str, sub: &str) -> String {
+    usage(t!("cli.err.unknown_subcommand", command = command, sub = format!("{sub:?}")))
 }
 
 fn out(s: &str) {
@@ -132,7 +174,7 @@ fn store() -> Result<Store, String> {
 pub fn run(argv: &[String]) -> Result<ExitCode, String> {
     let mut a = Args::new(argv);
     let Some(cmd) = a.next() else {
-        out(HELP);
+        out(&help());
         return Ok(ExitCode::from(2));
     };
     match cmd.as_str() {
@@ -157,14 +199,14 @@ pub fn run(argv: &[String]) -> Result<ExitCode, String> {
         "autostart" => autostart(&mut a),
         "secret" => secret(&mut a),
         "help" | "--help" | "-h" => {
-            out(HELP);
+            out(&help());
             Ok(ExitCode::SUCCESS)
         }
         "version" | "--version" | "-V" => {
             out(&format!("axross-wifi {}\n", env!("CARGO_PKG_VERSION")));
             Ok(ExitCode::SUCCESS)
         }
-        other => Err(format!("unknown command {other:?}; see `axross-wifi help`")),
+        other => Err(usage(t!("cli.err.unknown_command", command = format!("{other:?}")))),
     }
 }
 
@@ -189,17 +231,17 @@ fn caps(args: &[String]) -> Result<ExitCode, String> {
             "--phy" => phy = Some(a.value("--phy")?),
             "--record" => record = Some(a.value("--record")?),
             "--replay" => replay = Some(a.value("--replay")?),
-            other => return Err(format!("caps: unknown option {other:?}")),
+            other => return Err(bad_option("caps", other)),
         }
     }
     if record.is_some() && replay.is_some() {
-        return Err("caps: --record and --replay exclude each other".into());
+        return Err(t!("cli.caps.record_replay"));
     }
     let (mut caps, recording) = read_caps(&caps_source(&replay)?, record.is_some()).map_err(|e| e.to_string())?;
     if let Some(name) = &phy {
         caps.phys.retain(|p| &p.name == name);
         if caps.phys.is_empty() {
-            return Err(format!("caps: no radio named {name:?}"));
+            return Err(t!("cli.caps.no_radio", name = format!("{name:?}")));
         }
     }
     if let (Some(path), Some(rec)) = (&record, recording) {
@@ -220,21 +262,19 @@ fn caps(args: &[String]) -> Result<ExitCode, String> {
             f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| format!("{path}: {e}"))?;
             f.write_all((text + "\n").as_bytes()).map_err(|e| format!("{path}: {e}"))?;
         }
-        eprintln!(
-            "axross-wifi: recording written to {path} (it holds the radios' MAC addresses and the SSIDs of running interfaces)"
-        );
+        eprintln!("axross-wifi: {}", t!("cli.caps.recorded", path = path.as_str()));
     }
     out(&if json { caps_json(&caps) + "\n" } else { report::render(&caps, verbose) });
     Ok(ExitCode::SUCCESS)
 }
 
 fn helper() -> Result<Helper, String> {
-    Helper::connect().map_err(|e| format!("{e} (is the helper installed? see docs/README-full.md)"))
+    Helper::connect().map_err(|e| t!("cli.helper_hint", detail = axross_wifi_client::helper::localize(&e)))
 }
 
 fn finish(job: &Job) -> Result<(), String> {
     if job.state == "failed" {
-        return Err(job.message.clone());
+        return Err(t!("cli.job_failed", detail = job.message.as_str()));
     }
     Ok(())
 }
@@ -246,7 +286,7 @@ fn scan(a: &mut Args) -> Result<ExitCode, String> {
         match o.as_str() {
             "--json" => json = true,
             "--show-networks" => show = true,
-            other => return Err(format!("scan: unknown option {other:?}")),
+            other => return Err(bad_option("scan", other)),
         }
     }
     let h = helper()?;
@@ -258,28 +298,60 @@ fn scan(a: &mut Args) -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     }
     let s: axross_wifi_core::plan::Survey = serde_json::from_value(v["survey"].clone()).map_err(|e| e.to_string())?;
-    out(&format!("Channel survey of {}\n  MHz   networks  strongest  busy  noise\n", s.phy));
+    out(&format!("{}\n", t!("cli.scan.title", phy = s.phy.as_str())));
+    let heads = [
+        t!("cli.scan.col.mhz"),
+        t!("cli.scan.col.networks"),
+        t!("cli.scan.col.strongest"),
+        t!("cli.scan.col.busy"),
+        t!("cli.scan.col.noise"),
+    ];
+    let w: Vec<usize> = [5, 8, 9, 4, 5].iter().zip(&heads).map(|(d, h)| (*d).max(h.chars().count())).collect();
+    out(&format!(
+        "  {:<w0$}  {:>w1$}  {:>w2$}  {:>w3$}  {:>w4$}\n",
+        heads[0],
+        heads[1],
+        heads[2],
+        heads[3],
+        heads[4],
+        w0 = w[0],
+        w1 = w[1],
+        w2 = w[2],
+        w3 = w[3],
+        w4 = w[4]
+    ));
     for c in &s.channels {
         out(&format!(
-            "  {:<5} {:>8}  {:>9}  {:>4}  {:>5}\n",
+            "  {:<w0$}  {:>w1$}  {:>w2$}  {:>w3$}  {:>w4$}\n",
             c.freq_mhz,
             c.networks,
             c.strongest_dbm.map(|d| format!("{d:.0} dBm")).unwrap_or_else(|| "-".into()),
             c.busy.map(|b| format!("{:.0}%", b * 100.0)).unwrap_or_else(|| "-".into()),
             c.noise_dbm.map(|n| n.to_string()).unwrap_or_else(|| "-".into()),
+            w0 = w[0],
+            w1 = w[1],
+            w2 = w[2],
+            w3 = w[3],
+            w4 = w[4],
         ));
     }
     if let Some(r) = v["recommended"].as_array() {
         for x in r {
-            out(&format!("recommended in {}: channel {}\n", x[0].as_str().unwrap_or(""), x[1]));
+            out(&format!(
+                "{}\n",
+                t!("cli.scan.recommended", band = x[0].as_str().unwrap_or(""), channel = x[1].to_string())
+            ));
         }
     }
     for n in &s.networks {
         out(&format!(
-            "  seen: {:?} on {} MHz {}\n",
-            n.ssid,
-            n.freq_mhz,
-            n.signal_dbm.map(|d| format!("{d:.0} dBm")).unwrap_or_default()
+            "  {}\n",
+            t!(
+                "cli.scan.seen",
+                ssid = format!("{:?}", n.ssid),
+                mhz = n.freq_mhz,
+                signal = n.signal_dbm.map(|d| format!("{d:.0} dBm")).unwrap_or_default()
+            )
         ));
     }
     Ok(ExitCode::SUCCESS)
@@ -288,16 +360,16 @@ fn scan(a: &mut Args) -> Result<ExitCode, String> {
 fn print_diags(plan: &Plan) {
     for d in &plan.diags {
         let tag = match d.level {
-            Level::Error => "error",
-            Level::Warning => "warning",
-            Level::Info => "note",
+            Level::Error => t!("cli.tag.error"),
+            Level::Warning => t!("cli.tag.warning"),
+            Level::Info => t!("cli.tag.note"),
         };
         eprintln!("{tag}: {}: {}", d.subject, d.message);
     }
 }
 
 fn profile(a: &mut Args) -> Result<ExitCode, String> {
-    let sub = a.positional("profile command (list, show, new, rm, path, check, plan)")?;
+    let sub = a.positional(&t!("cli.what.profile"))?;
     let st = store()?;
     match sub.as_str() {
         "list" => {
@@ -312,11 +384,11 @@ fn profile(a: &mut Args) -> Result<ExitCode, String> {
         "new" => {
             let name = a.positional("NAME")?;
             if st.list().contains(&name) {
-                return Err(format!("the profile {name} exists"));
+                return Err(t!("cli.profile.exists", name = name.as_str()));
             }
             let mut p = Profile::new(&name);
             let path = st.save(&mut p)?;
-            out(&format!("created {}\n", path.display()));
+            out(&format!("{}\n", t!("cli.profile.created", path = path.display().to_string())));
         }
         "rm" => st.remove(&a.positional("NAME")?)?,
         "path" => match a.next() {
@@ -331,7 +403,7 @@ fn profile(a: &mut Args) -> Result<ExitCode, String> {
                     "--json" => json = true,
                     "--configs" => configs = true,
                     "--replay" => replay = Some(a.value("--replay")?),
-                    other => return Err(format!("profile {sub}: unknown option {other:?}")),
+                    other => return Err(bad_option(&format!("profile {sub}"), other)),
                 }
             }
             let p = st.load(&name)?;
@@ -345,7 +417,7 @@ fn profile(a: &mut Args) -> Result<ExitCode, String> {
                 } else {
                     print_diags(&plan);
                     if !plan.has_errors() {
-                        out(&format!("{name}: no errors\n"));
+                        out(&format!("{}\n", t!("cli.profile.no_errors", name = name.as_str())));
                     }
                 }
             } else if json {
@@ -356,43 +428,61 @@ fn profile(a: &mut Args) -> Result<ExitCode, String> {
             }
             return Ok(if plan.has_errors() { ExitCode::from(1) } else { ExitCode::SUCCESS });
         }
-        other => return Err(format!("profile: unknown command {other:?}")),
+        other => return Err(bad_command("profile", other)),
     }
     Ok(ExitCode::SUCCESS)
 }
 
 fn render_plan(p: &Plan, configs: bool) -> String {
-    let mut s = format!("Plan for {}\n", p.profile);
+    let mut s = format!("{}\n", t!("cli.plan.title", profile = p.profile.as_str()));
     for r in &p.radios {
-        s.push_str(&format!("radio {} = {}", r.id, r.phy_name));
+        s.push_str(&t!("cli.plan.radio", id = r.id.as_str(), phy = r.phy_name.as_str()));
         if let Some(c) = &r.channel {
             s.push_str(&format!(
-                ", channel {} ({} MHz, {} MHz wide{})",
-                c.number,
-                c.freq_mhz,
-                c.width_mhz,
-                if c.dfs { ", DFS" } else { "" }
+                ", {}",
+                t!(
+                    "cli.plan.channel",
+                    channel = c.number,
+                    mhz = c.freq_mhz,
+                    width = c.width_mhz,
+                    dfs = if c.dfs { ", DFS" } else { "" }
+                )
             ));
         }
         s.push('\n');
         for t in &r.takeovers {
-            s.push_str(&format!("  take {} over from {}\n", t.ifname, t.manager.label()));
+            s.push_str(&format!(
+                "  {}\n",
+                t!("cli.plan.takeover", ifname = t.ifname.as_str(), manager = t.manager.label())
+            ));
         }
         for n in &r.park {
-            s.push_str(&format!("  park {n} (down while in use)\n"));
+            s.push_str(&format!("  {}\n", t!("cli.plan.park", ifname = n.as_str())));
         }
     }
     for n in &p.networks {
-        s.push_str(&format!("network {} ({}) in zone {}: {}\n", n.id, n.role.label(), n.zone, n.ifaces.join(", ")));
+        s.push_str(&format!(
+            "{}\n",
+            t!(
+                "cli.plan.network",
+                id = n.id.as_str(),
+                role = n.role.label(),
+                zone = n.zone.as_str(),
+                ifaces = n.ifaces.join(", ")
+            )
+        ));
         for (i, sn, gw) in &n.v4 {
-            s.push_str(&format!("  {i}: {sn}, router {gw}\n"));
+            s.push_str(&format!(
+                "  {}\n",
+                t!("cli.plan.v4", ifname = i.as_str(), subnet = sn.to_string(), gateway = gw.to_string())
+            ));
         }
         for (i, sn) in &n.v6 {
             s.push_str(&format!("  {i}: {sn}\n"));
         }
     }
     for u in &p.units {
-        s.push_str(&format!("run {} ({})\n", u.id, u.kind.program()));
+        s.push_str(&format!("{}\n", t!("cli.plan.run", id = u.id.as_str(), program = u.kind.program())));
         if configs {
             for f in &u.files {
                 s.push_str(&format!("  --- {}\n", f.name));
@@ -403,18 +493,33 @@ fn render_plan(p: &Plan, configs: bool) -> String {
         }
     }
     for j in &p.joins {
-        s.push_str(&format!("join {:?} {:?} on {} with {} MHz\n", j.kind, j.id, j.ifname, j.freq_mhz));
+        s.push_str(&format!(
+            "{}\n",
+            t!(
+                "cli.plan.join",
+                kind = format!("{:?}", j.kind),
+                id = format!("{:?}", j.id),
+                ifname = j.ifname.as_str(),
+                mhz = j.freq_mhz
+            )
+        ));
     }
     for r in &p.routes {
-        s.push_str(&format!("route table {}: default via {} ({:?})\n", r.table, r.dev, r.gateway));
+        s.push_str(&format!(
+            "{}\n",
+            t!("cli.plan.route", table = r.table, dev = r.dev.as_str(), gateway = format!("{:?}", r.gateway))
+        ));
     }
     for r in &p.rules {
         s.push_str(&format!(
-            "rule {}: from {} lookup {}{}\n",
-            r.priority,
-            r.src,
-            r.table,
-            r.suppress_prefixlen.map(|x| format!(" suppress_prefixlength {x}")).unwrap_or_default()
+            "{}\n",
+            t!(
+                "cli.plan.rule",
+                priority = r.priority,
+                src = r.src.as_str(),
+                table = r.table,
+                suppress = r.suppress_prefixlen.map(|x| format!(" suppress_prefixlength {x}")).unwrap_or_default()
+            )
         ));
     }
     for x in &p.sysctls {
@@ -435,11 +540,11 @@ fn edit(name: &str, f: impl FnOnce(&mut Profile) -> Result<(), String>) -> Resul
 }
 
 fn need_id(id: &str) -> Result<(), String> {
-    if valid_id(id) { Ok(()) } else { Err(format!("{id:?}: ids are lower-case letters, digits and '-'")) }
+    if valid_id(id) { Ok(()) } else { Err(t!("cli.id_invalid", id = format!("{id:?}"))) }
 }
 
 fn radio(a: &mut Args) -> Result<ExitCode, String> {
-    let sub = a.positional("radio command (add, rm)")?;
+    let sub = a.positional(&t!("cli.what.radio"))?;
     let name = a.positional("NAME")?;
     let id = a.positional("ID")?;
     match sub.as_str() {
@@ -468,7 +573,7 @@ fn radio(a: &mut Args) -> Result<ExitCode, String> {
                             "2.4" | "2" => Band::G2,
                             "5" => Band::G5,
                             "6" => Band::G6,
-                            b => return Err(format!("band {b}: 2.4, 5 or 6")),
+                            b => return Err(t!("cli.radio.band", band = b)),
                         }
                     }
                     "--channel" => {
@@ -476,31 +581,27 @@ fn radio(a: &mut Args) -> Result<ExitCode, String> {
                         r.channel = if v == "auto" {
                             ChannelSel::Auto
                         } else {
-                            ChannelSel::Fixed(v.parse().map_err(|_| "a channel number or auto")?)
+                            ChannelSel::Fixed(v.parse().map_err(|_| t!("cli.radio.channel"))?)
                         };
                     }
-                    "--width" => r.width = a.value(&o)?.parse().map_err(|_| "a width in MHz")?,
+                    "--width" => r.width = a.value(&o)?.parse().map_err(|_| t!("cli.radio.width"))?,
                     "--country" => r.country = Some(a.value(&o)?.to_ascii_uppercase()),
                     "--dfs" => r.dfs = true,
                     "--allow-uplink" => {
-                        eprintln!(
-                            "warning: {id} may take the card of the host's uplink; the connection through it drops while the card is ours"
-                        );
+                        eprintln!("{}: {}", t!("cli.tag.warning"), t!("cli.radio.allow_uplink", id = id.as_str()));
                         r.allow_uplink_takeover = true
                     }
                     "--force-session" => {
-                        eprintln!(
-                            "warning: {id} may take a card that carries a remote session (SSH): it drops; only `up` with the keep-or-revert confirmation brings the card back if you cannot answer"
-                        );
+                        eprintln!("{}: {}", t!("cli.tag.warning"), t!("cli.radio.force_session", id = id.as_str()));
                         r.force_session_takeover = true
                     }
                     "--release-from-iwd" => r.release_from_iwd = true,
-                    other => return Err(format!("radio add: unknown option {other:?}")),
+                    other => return Err(bad_option("radio add", other)),
                 }
             }
             edit(&name, |p| {
                 if p.radio(&id).is_some() {
-                    return Err(format!("there is a radio {id}"));
+                    return Err(t!("cli.radio.exists", id = id.as_str()));
                 }
                 p.radios.push(r);
                 Ok(())
@@ -508,13 +609,13 @@ fn radio(a: &mut Args) -> Result<ExitCode, String> {
         }
         "rm" => edit(&name, |p| {
             if p.networks.iter().any(|n| n.radio == id) {
-                return Err(format!("networks use radio {id}: remove them first"));
+                return Err(t!("cli.radio.in_use", id = id.as_str()));
             }
             let before = p.radios.len();
             p.radios.retain(|r| r.id != id);
-            if p.radios.len() == before { Err(format!("no radio {id}")) } else { Ok(()) }
+            if p.radios.len() == before { Err(t!("cli.radio.none", id = id.as_str())) } else { Ok(()) }
         }),
-        other => Err(format!("radio: unknown command {other:?}")),
+        other => Err(bad_command("radio", other)),
     }
 }
 
@@ -530,9 +631,7 @@ fn parse_security(s: &str) -> Result<SecMode, String> {
         "wpa3-enterprise" => SecMode::Wpa3Enterprise,
         "wep" => SecMode::Wep,
         o => {
-            return Err(format!(
-                "security {o:?}: open, owe, owe-transition, wpa2, wpa3, wpa2-wpa3, wpa2-enterprise, wpa3-enterprise, wep"
-            ));
+            return Err(t!("cli.net.security", value = format!("{o:?}")));
         }
     })
 }
@@ -547,7 +646,7 @@ fn net_options(a: &mut Args, n: &mut Network) -> Result<(), String> {
                     "station" => Role::Station,
                     "mesh" => Role::Mesh,
                     "ibss" => Role::Ibss,
-                    r => return Err(format!("role {r:?}: ap, station, mesh, ibss")),
+                    r => return Err(t!("cli.net.role", value = format!("{r:?}"))),
                 }
             }
             "--radio" => n.radio = a.value(&o)?,
@@ -574,7 +673,7 @@ fn net_options(a: &mut Args, n: &mut Network) -> Result<(), String> {
                     "slaac" => Ipv6Mode::Slaac,
                     "slaac-dhcp" => Ipv6Mode::SlaacDhcp,
                     "dhcp" => Ipv6Mode::Dhcp,
-                    m => return Err(format!("ipv6 {m:?}: off, slaac, slaac-dhcp, dhcp")),
+                    m => return Err(t!("cli.net.ipv6", value = format!("{m:?}"))),
                 }
             }
             "--dhcp" => {
@@ -582,7 +681,7 @@ fn net_options(a: &mut Args, n: &mut Network) -> Result<(), String> {
                     "dnsmasq" => DhcpServer::Dnsmasq,
                     "networkd" => DhcpServer::Networkd,
                     "none" => DhcpServer::None,
-                    m => return Err(format!("dhcp {m:?}: dnsmasq, networkd, none")),
+                    m => return Err(t!("cli.net.dhcp", value = format!("{m:?}"))),
                 }
             }
             "--client" => {
@@ -591,7 +690,7 @@ fn net_options(a: &mut Args, n: &mut Network) -> Result<(), String> {
                     "networkd" => ClientMode::Networkd,
                     "static" => ClientMode::Static,
                     "none" => ClientMode::None,
-                    m => return Err(format!("client {m:?}: dhcpcd, networkd, static, none")),
+                    m => return Err(t!("cli.net.client", value = format!("{m:?}"))),
                 }
             }
             "--default-route" => n.default_route = true,
@@ -602,22 +701,19 @@ fn net_options(a: &mut Args, n: &mut Network) -> Result<(), String> {
                 match n.security.eap.as_mut() {
                     Some(e) => e.server_domain = Some(d),
                     None => {
-                        return Err(
-                            "--server-domain: this network has no EAP settings yet (security.eap in the profile file)"
-                                .into(),
-                        );
+                        return Err(t!("cli.net.server_domain"));
                     }
                 }
             }
             "--no-dns" => n.dns = false,
-            other => return Err(format!("unknown option {other:?}")),
+            other => return Err(bad_option_plain(other)),
         }
     }
     Ok(())
 }
 
 fn net(a: &mut Args) -> Result<ExitCode, String> {
-    let sub = a.positional("net command (list, add, set, rm, up, down)")?;
+    let sub = a.positional(&t!("cli.what.net"))?;
     let name = a.positional("NAME")?;
     if sub == "list" {
         let p = store()?.load(&name)?;
@@ -630,7 +726,7 @@ fn net(a: &mut Args) -> Result<ExitCode, String> {
                 n.zone,
                 n.security.mode.label(),
                 n.ssid,
-                if n.enabled { "" } else { " (disabled)" }
+                if n.enabled { String::new() } else { format!(" ({})", t!("cli.net.disabled")) }
             ));
         }
         return Ok(ExitCode::SUCCESS);
@@ -648,11 +744,11 @@ fn net(a: &mut Args) -> Result<ExitCode, String> {
                 n.ipv6 = Ipv6Mode::Off;
             }
             if n.radio.is_empty() || n.ssid.is_empty() || n.zone.is_empty() {
-                return Err("net add needs --radio, --ssid and --zone".into());
+                return Err(usage(t!("cli.net.add_needs")));
             }
             edit(&name, |p| {
                 if p.network(&id).is_some() {
-                    return Err(format!("there is a network {id}"));
+                    return Err(t!("cli.net.exists", id = id.as_str()));
                 }
                 p.networks.push(n);
                 Ok(())
@@ -661,7 +757,7 @@ fn net(a: &mut Args) -> Result<ExitCode, String> {
         "set" => {
             let st = store()?;
             let mut p = st.load(&name)?;
-            let n = p.networks.iter_mut().find(|n| n.id == id).ok_or_else(|| format!("no network {id}"))?;
+            let n = p.networks.iter_mut().find(|n| n.id == id).ok_or_else(|| t!("cli.net.none", id = id.as_str()))?;
             net_options(a, n)?;
             st.save(&mut p)?;
             Ok(ExitCode::SUCCESS)
@@ -670,12 +766,13 @@ fn net(a: &mut Args) -> Result<ExitCode, String> {
             let before = p.networks.len();
             p.networks.retain(|n| n.id != id);
             p.layout.remove(&format!("network:{id}"));
-            if p.networks.len() == before { Err(format!("no network {id}")) } else { Ok(()) }
+            if p.networks.len() == before { Err(t!("cli.net.none", id = id.as_str())) } else { Ok(()) }
         }),
         "up" | "down" => {
             let on = sub == "up";
             let _ = edit(&name, |p| {
-                let n = p.networks.iter_mut().find(|n| n.id == id).ok_or_else(|| format!("no network {id}"))?;
+                let n =
+                    p.networks.iter_mut().find(|n| n.id == id).ok_or_else(|| t!("cli.net.none", id = id.as_str()))?;
                 n.enabled = on;
                 Ok(())
             })?;
@@ -688,17 +785,21 @@ fn net(a: &mut Args) -> Result<ExitCode, String> {
                 return up(&mut up_args);
             }
             out(&format!(
-                "{id} {}abled in {name} (applied when {name} is brought up)\n",
-                if on { "en" } else { "dis" }
+                "{}\n",
+                if on {
+                    t!("cli.net.enabled_in", id = id.as_str(), name = name.as_str())
+                } else {
+                    t!("cli.net.disabled_in", id = id.as_str(), name = name.as_str())
+                }
             ));
             Ok(ExitCode::SUCCESS)
         }
-        other => Err(format!("net: unknown command {other:?}")),
+        other => Err(bad_command("net", other)),
     }
 }
 
 fn zone(a: &mut Args) -> Result<ExitCode, String> {
-    let sub = a.positional("zone command (add, rm)")?;
+    let sub = a.positional(&t!("cli.what.zone"))?;
     let name = a.positional("NAME")?;
     let id = a.positional("ID")?;
     match sub.as_str() {
@@ -719,15 +820,15 @@ fn zone(a: &mut Args) -> Result<ExitCode, String> {
                             "none" => HostAccess::None,
                             "ssh" => HostAccess::Ssh,
                             "all" => HostAccess::All,
-                            v => return Err(format!("host access {v:?}: none, ssh, all")),
+                            v => return Err(t!("cli.zone.host_access", value = format!("{v:?}"))),
                         }
                     }
-                    other => return Err(format!("zone add: unknown option {other:?}")),
+                    other => return Err(bad_option("zone add", other)),
                 }
             }
             edit(&name, |p| {
                 if p.zone(&id).is_some() {
-                    return Err(format!("there is a zone {id}"));
+                    return Err(t!("cli.zone.exists", id = id.as_str()));
                 }
                 p.zones.push(z);
                 Ok(())
@@ -735,13 +836,13 @@ fn zone(a: &mut Args) -> Result<ExitCode, String> {
         }
         "rm" => edit(&name, |p| {
             if p.networks.iter().any(|n| n.zone == id) {
-                return Err(format!("networks are in zone {id}: move them first"));
+                return Err(t!("cli.zone.in_use", id = id.as_str()));
             }
             p.zones.retain(|z| z.id != id);
             p.policies.retain(|x| x.from != id && x.to != id);
             Ok(())
         }),
-        other => Err(format!("zone: unknown command {other:?}")),
+        other => Err(bad_command("zone", other)),
     }
 }
 
@@ -751,12 +852,12 @@ fn parse_action(s: &str) -> Result<Action, String> {
         "nat" => Action::Nat,
         "internet" => Action::Internet,
         "deny" => Action::Deny,
-        o => return Err(format!("action {o:?}: allow, nat, internet, deny")),
+        o => return Err(t!("cli.policy.action", value = format!("{o:?}"))),
     })
 }
 
 fn policy(a: &mut Args) -> Result<ExitCode, String> {
-    let sub = a.positional("policy command (list, add, rm)")?;
+    let sub = a.positional(&t!("cli.what.policy"))?;
     let name = a.positional("NAME")?;
     match sub.as_str() {
         "list" => {
@@ -771,7 +872,7 @@ fn policy(a: &mut Args) -> Result<ExitCode, String> {
             let action = parse_action(&a.positional("ACTION")?)?;
             edit(&name, |p| {
                 if p.policies.iter().any(|x| x.from == from && x.to == to) {
-                    return Err(format!("there is a policy {from} -> {to}"));
+                    return Err(t!("cli.policy.exists", from = from.as_str(), to = to.as_str()));
                 }
                 p.policies.push(Policy { from, to, action });
                 Ok(())
@@ -782,17 +883,21 @@ fn policy(a: &mut Args) -> Result<ExitCode, String> {
             edit(&name, |p| {
                 let before = p.policies.len();
                 p.policies.retain(|x| !(x.from == from && x.to == to));
-                if p.policies.len() == before { Err(format!("no policy {from} -> {to}")) } else { Ok(()) }
+                if p.policies.len() == before {
+                    Err(t!("cli.policy.none", from = from.as_str(), to = to.as_str()))
+                } else {
+                    Ok(())
+                }
             })
         }
-        other => Err(format!("policy: unknown command {other:?}")),
+        other => Err(bad_command("policy", other)),
     }
 }
 
 fn routes(a: &mut Args) -> Result<ExitCode, String> {
-    let sub = a.positional("routes command (suggest)")?;
+    let sub = a.positional(&t!("cli.what.routes"))?;
     if sub != "suggest" {
-        return Err(format!("routes: unknown command {sub:?}"));
+        return Err(bad_command("routes", &sub));
     }
     let name = a.positional("NAME")?;
     let (mut json, mut apply, mut replay) = (false, None, None);
@@ -801,7 +906,7 @@ fn routes(a: &mut Args) -> Result<ExitCode, String> {
             "--json" => json = true,
             "--apply" => apply = Some(a.value(&o)?),
             "--replay" => replay = Some(a.value(&o)?),
-            other => return Err(format!("routes suggest: unknown option {other:?}")),
+            other => return Err(bad_option("routes suggest", other)),
         }
     }
     let st = store()?;
@@ -811,16 +916,16 @@ fn routes(a: &mut Args) -> Result<ExitCode, String> {
     let plan = preview(&p, Some(&st.secrets()?), &caps, &host);
     let sugg = suggest::suggest(&p, &plan, &host);
     if let Some(id) = apply {
-        let s = sugg.iter().find(|s| s.id == id).ok_or_else(|| format!("no suggestion {id}"))?;
+        let s = sugg.iter().find(|s| s.id == id).ok_or_else(|| t!("cli.routes.none", id = id.as_str()))?;
         let mut np = suggest::apply(&p, &s.change)?;
         st.save(&mut np)?;
-        out(&format!("applied to the profile {name}: {}\n", s.title));
+        out(&format!("{}\n", t!("cli.routes.applied", name = name.as_str(), title = s.title.as_str())));
         return Ok(ExitCode::SUCCESS);
     }
     if json {
         out(&format!("{}\n", serde_json::to_string_pretty(&sugg).unwrap_or_default()));
     } else if sugg.is_empty() {
-        out("No suggestions.\n");
+        out(&format!("{}\n", t!("cli.routes.empty")));
     } else {
         for s in &sugg {
             out(&format!("[{}] {}\n    {}\n", s.id, s.title, s.explanation));
@@ -830,9 +935,9 @@ fn routes(a: &mut Args) -> Result<ExitCode, String> {
 }
 
 fn fw(a: &mut Args) -> Result<ExitCode, String> {
-    let sub = a.positional("fw command (show)")?;
+    let sub = a.positional(&t!("cli.what.fw"))?;
     if sub != "show" {
-        return Err(format!("fw: unknown command {sub:?}"));
+        return Err(bad_command("fw", &sub));
     }
     let mut name = None;
     let mut json = false;
@@ -840,7 +945,7 @@ fn fw(a: &mut Args) -> Result<ExitCode, String> {
         match o.as_str() {
             "--json" => json = true,
             n if !n.starts_with('-') => name = Some(n.to_string()),
-            other => return Err(format!("fw show: unknown option {other:?}")),
+            other => return Err(bad_option("fw show", other)),
         }
     }
     let nft = match name {
@@ -855,7 +960,7 @@ fn fw(a: &mut Args) -> Result<ExitCode, String> {
         None => {
             let st = helper()?.status()?;
             if st["profile"].is_null() || st["firewall"].is_null() {
-                return Err("nothing runs; give a profile name to see its firewall".into());
+                return Err(t!("cli.fw.nothing_runs"));
             }
             st["firewall"].clone()
         }
@@ -876,7 +981,7 @@ fn up(a: &mut Args) -> Result<ExitCode, String> {
             "--yes" | "-y" => yes = true,
             "--no-confirm" => confirm = false,
             "--timeout" => timeout = a.value(&o)?.parse().map_err(|_| "--timeout SECONDS")?,
-            other => return Err(format!("up: unknown option {other:?}")),
+            other => return Err(bad_option("up", other)),
         }
     }
     let st = store()?;
@@ -890,13 +995,13 @@ fn up(a: &mut Args) -> Result<ExitCode, String> {
         // restarts it without the card (undone on stop and on revert)
         let iwd: Vec<String> = plan
             .errors()
-            .filter(|d| d.message.starts_with("iwd manages"))
+            .filter(|d| d.key == "plan.radio.iwd_blocks")
             .filter_map(|d| d.subject.strip_prefix("radio:").map(str::to_string))
             .collect();
         if !iwd.is_empty()
             && term::ask(&format!(
-                "iwd manages {}: restart iwd without these cards while {name} runs (its other connections drop for a moment)? [y/N] ",
-                iwd.join(", ")
+                "{} ",
+                t!("cli.up.iwd_prompt", cards = iwd.join(", "), name = name.as_str(), yes = term::yes_no())
             ))
         {
             for r in p.radios.iter_mut().filter(|r| iwd.contains(&r.id)) {
@@ -910,16 +1015,13 @@ fn up(a: &mut Args) -> Result<ExitCode, String> {
             return Ok(ExitCode::from(1));
         }
         if yes && !plan.session_risk.is_empty() {
-            return Err(format!(
-                "{name} takes {} (the uplink or a remote session): --yes cannot keep such a change, because it would be kept before anyone can tell whether the connection survived. Run `axross-wifi up {name}` and answer the question once you see it still works",
-                plan.session_risk.join(", ")
-            ));
+            return Err(t!("cli.up.yes_refused", name = name.as_str(), cards = plan.session_risk.join(", ")));
         }
     }
     let h = helper()?;
     let job = h.wait(h.apply(&p, &secrets, confirm)?, Duration::from_secs(timeout))?;
     finish(&job)?;
-    out(&format!("{name} is up\n"));
+    out(&format!("{}\n", t!("cli.up.is_up", name = name.as_str())));
     if let Some(id) = job.confirm_id {
         let st = h.status().ok();
         let risk: Vec<String> = st
@@ -933,12 +1035,9 @@ fn up(a: &mut Args) -> Result<ExitCode, String> {
         // at once: the question has to come through that very session
         if !risk.is_empty() {
             if yes {
-                eprintln!("axross-wifi: --yes does not keep a change that takes {}: asking instead", risk.join(", "));
+                eprintln!("axross-wifi: {}", t!("cli.up.yes_not_kept", cards = risk.join(", ")));
             }
-            eprintln!(
-                "axross-wifi: {} taken; if your connection went with it, nothing needs doing: it comes back by itself",
-                risk.join(", ")
-            );
+            eprintln!("axross-wifi: {}", t!("cli.up.risk_taken", cards = risk.join(", ")));
             std::thread::sleep(Duration::from_millis(axross_wifi_client::helper::RISK_CONFIRM_AFTER_MS));
         }
         let secs = h
@@ -949,23 +1048,20 @@ fn up(a: &mut Args) -> Result<ExitCode, String> {
         // a change that takes your session's card: a word from the question,
         // not a key that could have been pressed before
         let keep = if risk.is_empty() {
-            yes || term::ask(&format!(
-                "Keep these changes? Everything goes back to the last confirmed state in {secs} s otherwise [y/N] "
-            ))
+            yes || term::ask(&format!("{} ", t!("cli.up.keep_ask", secs = secs, yes = term::yes_no())))
         } else {
-            term::answer(&format!(
-                "Keep these changes? Type keep and Enter; everything goes back to the last confirmed state in {secs} s otherwise: "
-            ))
-            .is_some_and(|a| a == "keep")
+            let word = t!("cli.up.keep_word");
+            term::answer(&format!("{} ", t!("cli.up.keep_type", secs = secs, word = word.as_str())))
+                .is_some_and(|a| a == word || a == "keep")
         };
         if keep {
             let j = h.wait(h.confirm(&id)?, Duration::from_secs(30))?;
             finish(&j)?;
-            out("kept\n");
+            out(&format!("{}\n", t!("cli.kept")));
         } else {
             let j = h.wait(h.revert(&id)?, Duration::from_secs(120))?;
             finish(&j)?;
-            out("reverted: back to the last confirmed state\n");
+            out(&format!("{}\n", t!("cli.up.reverted")));
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -974,7 +1070,7 @@ fn up(a: &mut Args) -> Result<ExitCode, String> {
 fn down() -> Result<ExitCode, String> {
     let h = helper()?;
     finish(&h.wait(h.stop()?, Duration::from_secs(120))?)?;
-    out("stopped; the cards are handed back\n");
+    out(&format!("{}\n", t!("cli.down.done")));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -982,7 +1078,7 @@ fn confirm(a: &mut Args) -> Result<ExitCode, String> {
     let id = a.positional("ID")?;
     let h = helper()?;
     finish(&h.wait(h.confirm(&id)?, Duration::from_secs(30))?)?;
-    out("kept\n");
+    out(&format!("{}\n", t!("cli.kept")));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -991,7 +1087,7 @@ fn revert(a: &mut Args) -> Result<ExitCode, String> {
     no_more(a)?;
     let h = helper()?;
     finish(&h.wait(h.revert(&id)?, Duration::from_secs(120))?)?;
-    out("reverted\n");
+    out(&format!("{}\n", t!("cli.reverted")));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -1000,16 +1096,16 @@ fn status(a: &mut Args) -> Result<ExitCode, String> {
     for x in a.rest() {
         match x.as_str() {
             "--json" => json = true,
-            other => return Err(format!("status: unknown option {other:?}")),
+            other => return Err(bad_option("status", other)),
         }
     }
     let st = match helper()?.status() {
         Ok(s) => s,
         Err(e) if e == axross_wifi_client::helper::NOT_RUNNING => {
-            out(if json {
-                "{\"profile\": null, \"helper\": \"not running\"}\n"
+            out(&if json {
+                "{\"profile\": null, \"helper\": \"not running\"}\n".to_string()
             } else {
-                "the helper is not running: nothing runs\n"
+                format!("{}\n", t!("cli.status.helper_down"))
             });
             return Ok(ExitCode::SUCCESS);
         }
@@ -1019,36 +1115,46 @@ fn status(a: &mut Args) -> Result<ExitCode, String> {
         out(&format!("{}\n", serde_json::to_string_pretty(&st).unwrap_or_default()));
         return Ok(ExitCode::SUCCESS);
     }
-    out(&format!("helper {}\n", st["version"].as_str().unwrap_or("?")));
+    out(&format!("{}\n", t!("cli.status.helper", version = st["version"].as_str().unwrap_or("?"))));
     match st["profile"].as_str() {
-        None => out("nothing runs\n"),
+        None => out(&format!("{}\n", t!("cli.status.nothing"))),
         Some(p) => {
-            out(&format!("profile {p}\n"));
+            out(&format!("{}\n", t!("cli.status.profile", name = p)));
             for u in st["units"].as_array().cloned().unwrap_or_default() {
                 out(&format!(
                     "  {:<22} {}{}\n",
                     u["id"].as_str().unwrap_or(""),
-                    if u["running"].as_bool() == Some(true) { "running" } else { "stopped" },
-                    if u["failed"].as_bool() == Some(true) { " (failed: see `axross-wifi log`)" } else { "" }
+                    if u["running"].as_bool() == Some(true) {
+                        t!("cli.status.running")
+                    } else {
+                        t!("cli.status.stopped")
+                    },
+                    if u["failed"].as_bool() == Some(true) {
+                        format!(" ({})", t!("cli.status.failed"))
+                    } else {
+                        String::new()
+                    }
                 ));
             }
             for n in st["networks"].as_array().cloned().unwrap_or_default() {
                 out(&format!(
-                    "  network {} on {}\n",
-                    n["id"].as_str().unwrap_or(""),
-                    n["ifaces"]
-                        .as_array()
-                        .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
-                        .unwrap_or_default()
+                    "  {}\n",
+                    t!(
+                        "cli.status.network",
+                        id = n["id"].as_str().unwrap_or(""),
+                        ifaces = n["ifaces"]
+                            .as_array()
+                            .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
+                            .unwrap_or_default()
+                    )
                 ));
             }
         }
     }
     if let Some(pc) = st["pending_confirmation"].as_object() {
         out(&format!(
-            "pending change {} is reverted in {} s unless confirmed\n",
-            pc["id"].as_str().unwrap_or(""),
-            pc["seconds_left"]
+            "{}\n",
+            t!("cli.status.pending", id = pc["id"].as_str().unwrap_or(""), secs = pc["seconds_left"].to_string())
         ));
     }
     Ok(ExitCode::SUCCESS)
@@ -1059,7 +1165,7 @@ fn log(a: &mut Args) -> Result<ExitCode, String> {
     for x in a.rest() {
         match x.as_str() {
             "--follow" | "-f" => follow = true,
-            other => return Err(format!("log: unknown option {other:?}")),
+            other => return Err(bad_option("log", other)),
         }
     }
     let h = helper()?;
@@ -1078,7 +1184,7 @@ fn log(a: &mut Args) -> Result<ExitCode, String> {
 }
 
 fn autostart(a: &mut Args) -> Result<ExitCode, String> {
-    let sub = a.positional("autostart command (enable, disable, status)")?;
+    let sub = a.positional(&t!("cli.what.autostart"))?;
     match sub.as_str() {
         "enable" => {
             let name = a.positional("NAME")?;
@@ -1087,12 +1193,12 @@ fn autostart(a: &mut Args) -> Result<ExitCode, String> {
             let s = st.secrets()?;
             let h = helper()?;
             finish(&h.wait(h.autostart(Some((&p, &s)))?, Duration::from_secs(60))?)?;
-            out(&format!("{name} comes up at every boot (its secrets are stored for root in /var/lib/axross-wifi)\n"));
+            out(&format!("{}\n", t!("cli.autostart.enabled", name = name.as_str())));
         }
         "disable" => {
             let h = helper()?;
             finish(&h.wait(h.autostart(None)?, Duration::from_secs(60))?)?;
-            out("no profile comes up at boot\n");
+            out(&format!("{}\n", t!("cli.autostart.disabled")));
         }
         "status" => {
             let on = std::path::Path::new("/var/lib/axross-wifi/autostart.toml").exists()
@@ -1101,9 +1207,9 @@ fn autostart(a: &mut Args) -> Result<ExitCode, String> {
                     .status()
                     .map(|s| s.success())
                     .unwrap_or(false);
-            out(if on { "autostart: enabled\n" } else { "autostart: disabled\n" });
+            out(&format!("{}\n", if on { t!("cli.autostart.status_on") } else { t!("cli.autostart.status_off") }));
         }
-        other => return Err(format!("autostart: unknown command {other:?}")),
+        other => return Err(bad_command("autostart", other)),
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -1115,13 +1221,13 @@ fn read_capped(r: impl std::io::Read, what: &str) -> Result<String, String> {
     let mut v = Vec::new();
     r.take(SECRET_MAX + 1).read_to_end(&mut v).map_err(|e| format!("{what}: {e}"))?;
     if v.len() as u64 > SECRET_MAX {
-        return Err(format!("{what}: more than {} KiB", SECRET_MAX / 1024));
+        return Err(t!("cli.secret.too_large", what = what, kib = SECRET_MAX / 1024));
     }
-    String::from_utf8(v).map_err(|_| format!("{what}: not UTF-8 text"))
+    String::from_utf8(v).map_err(|_| t!("cli.secret.not_utf8", what = what))
 }
 
 fn secret(a: &mut Args) -> Result<ExitCode, String> {
-    let sub = a.positional("secret command (set, list, rm)")?;
+    let sub = a.positional(&t!("cli.what.secret"))?;
     let st = store()?;
     match sub.as_str() {
         "list" => {
@@ -1134,7 +1240,7 @@ fn secret(a: &mut Args) -> Result<ExitCode, String> {
             let name = a.positional("NAME")?;
             no_more(a)?;
             if !st.remove_secret(&name)? {
-                return Err(format!("no secret {name}"));
+                return Err(t!("cli.secret.none", name = name.as_str()));
             }
         }
         "set" => {
@@ -1144,7 +1250,7 @@ fn secret(a: &mut Args) -> Result<ExitCode, String> {
             while let Some(o) = a.next() {
                 match o.as_str() {
                     "--file" => file = Some(a.value(&o)?),
-                    other => return Err(format!("secret set: unknown option {other:?}")),
+                    other => return Err(bad_option("secret set", other)),
                 }
             }
             // one line (a passphrase): its final newline is not part of
@@ -1156,9 +1262,9 @@ fn secret(a: &mut Args) -> Result<ExitCode, String> {
                 Some(f) => one_line(read_capped(std::fs::File::open(&f).map_err(|e| format!("{f}: {e}"))?, &f)?),
                 None if term::is_tty() => {
                     let v = term::read_hidden(&format!("{name}: "))?;
-                    let again = term::read_hidden("again: ")?;
+                    let again = term::read_hidden(&format!("{}: ", t!("cli.secret.again")))?;
                     if v != again {
-                        return Err("the two entries differ".into());
+                        return Err(t!("cli.secret.differ"));
                     }
                     v
                 }
@@ -1167,12 +1273,12 @@ fn secret(a: &mut Args) -> Result<ExitCode, String> {
                 None => one_line(read_capped(std::io::stdin().lock(), "stdin")?),
             };
             if value.is_empty() {
-                return Err("empty secret".into());
+                return Err(t!("cli.secret.empty"));
             }
             st.set_secret(&name, &value)?;
-            eprintln!("axross-wifi: {name} stored in {}", st.secrets_where());
+            eprintln!("axross-wifi: {}", t!("cli.secret.stored", name = name.as_str(), place = st.secrets_where()));
         }
-        other => return Err(format!("secret: unknown command {other:?}")),
+        other => return Err(bad_command("secret", other)),
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -1181,6 +1287,6 @@ fn secret(a: &mut Args) -> Result<ExitCode, String> {
 fn no_more(a: &mut Args) -> Result<(), String> {
     match a.next() {
         None => Ok(()),
-        Some(x) => Err(format!("unknown option {x:?}")),
+        Some(x) => Err(bad_option_plain(&x)),
     }
 }

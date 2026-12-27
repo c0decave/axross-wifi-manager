@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use axross_wifi_core::net::V6Net;
 use axross_wifi_core::profile::{Profile, Secrets, valid_profile_name};
+use axross_wifi_core::text::{arg, tr};
 
 /// Where secrets go: chosen at start, the keyring opened only when a
 /// secret is first needed (so a window never waits for a keyring before it
@@ -41,7 +42,9 @@ impl Store {
     pub fn user() -> Result<Store, String> {
         let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
             Some(x) => PathBuf::from(x),
-            None => PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?).join(".config"),
+            None => {
+                PathBuf::from(std::env::var_os("HOME").ok_or_else(|| tr("client.no_home", &[]).text)?).join(".config")
+            }
         };
         // as root with another user's folder (`sudo -E`): files would be
         // written for them by root, through whatever links they hold
@@ -49,10 +52,7 @@ impl Store {
             && let Ok(m) = fs::metadata(&base)
             && m.uid() != 0
         {
-            return Err(format!(
-                "{} belongs to another user: run axross-wifi as that user, not as root with their HOME",
-                base.display()
-            ));
+            return Err(tr("client.other_users_folder", &[("path", arg(base.display()))]).text);
         }
         let choice = match std::env::var("AXW_SECRETS").as_deref() {
             Ok("file") => Choice::File,
@@ -75,7 +75,7 @@ impl Store {
         }
         let k = self.keyring.get_or_init(crate::keyring::Keyring::open).as_ref();
         if k.is_none() && self.choice == Choice::Keyring {
-            return Err("AXW_SECRETS=keyring, but no keyring runs on the session bus".into());
+            return Err(tr("client.no_keyring", &[]).text);
         }
         Ok(k)
     }
@@ -83,7 +83,7 @@ impl Store {
     /// Where new secrets go.
     pub fn secrets_where(&self) -> String {
         match self.keyring() {
-            Ok(Some(_)) => "the desktop's keyring".into(),
+            Ok(Some(_)) => tr("client.where_keyring", &[]).text,
             _ => self.secrets_path().display().to_string(),
         }
     }
@@ -102,7 +102,7 @@ impl Store {
 
     pub fn profile_path(&self, name: &str) -> Result<PathBuf, String> {
         if !valid_profile_name(name) {
-            return Err(format!("{name:?} is not a profile name (lower-case letters, digits, '-')"));
+            return Err(tr("client.bad_profile_name", &[("name", arg(format!("{name:?}")))]).text);
         }
         Ok(self.profiles_dir().join(format!("{name}.toml")))
     }
@@ -125,7 +125,11 @@ impl Store {
         let text = read_limited(&p)?;
         let prof = Profile::from_toml(&text)?;
         if prof.name != name {
-            return Err(format!("{} holds the profile {:?}", p.display(), prof.name));
+            return Err(tr(
+                "client.profile_mismatch",
+                &[("path", arg(p.display())), ("name", arg(format!("{:?}", prof.name)))],
+            )
+            .text);
         }
         Ok(prof)
     }
@@ -144,6 +148,24 @@ impl Store {
     pub fn remove(&self, name: &str) -> Result<(), String> {
         let p = self.profile_path(name)?;
         fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))
+    }
+
+    fn settings_path(&self) -> PathBuf {
+        self.root.join("settings.json")
+    }
+
+    /// The language chosen in the window (`de`, `en`, `pl`, `es`); `None` for "the system's".
+    pub fn language(&self) -> Option<String> {
+        let text = read_limited(&self.settings_path()).ok()?;
+        let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+        v["language"].as_str().filter(|l| !l.is_empty() && *l != "auto").map(str::to_string)
+    }
+
+    /// Remember the language (`auto` for "the system's").
+    pub fn set_language(&self, language: &str) -> Result<(), String> {
+        self.ensure(&self.root.clone())?;
+        let text = serde_json::json!({ "language": language }).to_string();
+        write_private(&self.settings_path(), &(text + "\n"))
     }
 
     pub fn secrets_path(&self) -> PathBuf {
@@ -199,11 +221,11 @@ impl Store {
             Err(_) => Ok(Secrets::default()),
             Ok(m) => {
                 if m.permissions().mode() & 0o077 != 0 {
-                    return Err(format!("{} is readable by others: chmod 600 it", p.display()));
+                    return Err(tr("client.secrets_readable", &[("path", arg(p.display()))]).text);
                 }
                 // ours, not planted by someone else (or root's from a sudo)
                 if m.uid() != own_uid() {
-                    return Err(format!("{} belongs to another user", p.display()));
+                    return Err(tr("client.secrets_owner", &[("path", arg(p.display()))]).text);
                 }
                 Secrets::from_toml(&read_limited(&p)?)
             }
@@ -245,14 +267,14 @@ fn read_limited(p: &Path) -> Result<String, String> {
         .read_to_string(&mut s)
         .map_err(|e| format!("{}: {e}", p.display()))?;
     if s.len() > axross_wifi_core::profile::MAX_FILE_BYTES {
-        return Err(format!("{}: too large", p.display()));
+        return Err(tr("client.too_large", &[("path", arg(p.display()))]).text);
     }
     Ok(s)
 }
 
 /// Temporary file (0600) next to the target, then rename.
 pub fn write_private(p: &Path, content: &str) -> Result<(), String> {
-    let dir = p.parent().ok_or("no directory")?;
+    let dir = p.parent().ok_or_else(|| tr("client.no_directory", &[]).text)?;
     let tmp = dir.join(format!(".{}.tmp{}", p.file_name().and_then(|f| f.to_str()).unwrap_or("f"), std::process::id()));
     let _ = fs::remove_file(&tmp);
     let mut f = fs::OpenOptions::new()

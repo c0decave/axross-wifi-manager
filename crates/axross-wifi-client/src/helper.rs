@@ -15,6 +15,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use axross_wifi_core::profile::{Profile, Secrets};
+use axross_wifi_core::text::{arg, tr};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use zbus::blocking::{Connection, Proxy};
@@ -67,6 +68,24 @@ pub struct Helper {
 /// What a read says while the last one has not come back.
 pub const BUSY: &str = "the helper has not answered the last question yet";
 
+/// What an error from the connection starts with (its text is the system's, shown as it is).
+pub const HELPER_PREFIX: &str = "the helper: ";
+
+/// An error of this module as the window and the command line say it: the two fixed ones and the
+/// connection's own error get a sentence of the language in use; the helper's own words
+/// (a refusal, a failed job) stay as the helper wrote them.
+pub fn localize(e: &str) -> String {
+    if e == NOT_RUNNING {
+        tr("client.helper.not_running", &[]).text
+    } else if e == BUSY {
+        tr("client.helper.busy", &[]).text
+    } else if let Some(d) = e.strip_prefix(HELPER_PREFIX) {
+        tr("client.helper.error", &[("detail", arg(d))]).text
+    } else {
+        e.to_string()
+    }
+}
+
 fn err(e: zbus::Error) -> String {
     match e {
         zbus::Error::MethodError(name, _, _)
@@ -78,7 +97,7 @@ fn err(e: zbus::Error) -> String {
             format!("{}: {msg}", name.as_str().rsplit('.').next().unwrap_or(""))
         }
         zbus::Error::MethodError(name, None, _) => name.to_string(),
-        other => format!("the helper: {other}"),
+        other => format!("{HELPER_PREFIX}{other}"),
     }
 }
 
@@ -98,7 +117,7 @@ pub fn timed<R: Send + 'static>(
         .map_err(|e| format!("{what}: {e}"))?;
     match rx.recv_timeout(budget) {
         Ok(r) => r,
-        Err(_) => Err(format!("{what}: the helper did not answer within {} s", budget.as_secs())),
+        Err(_) => Err(tr("client.helper.timeout", &[("what", arg(what)), ("seconds", arg(budget.as_secs()))]).text),
     }
 }
 
@@ -129,7 +148,7 @@ impl Helper {
             zbus::blocking::connection::Builder::system()
                 .map(|b| b.method_timeout(AUTH_BUDGET))
                 .and_then(|b| b.build())
-                .map_err(|e| format!("system bus: {e}"))
+                .map_err(|e| tr("client.helper.system_bus", &[("detail", arg(e))]).text)
         })?;
         Ok(Helper { conn, reading: Default::default(), waiting: Default::default() })
     }
@@ -173,7 +192,7 @@ impl Helper {
             let r: zbus::Result<Option<R>> = p.call_with_flags(method, MethodFlags::NoAutoStart.into(), &body);
             match r {
                 Ok(Some(v)) => Ok(v),
-                Ok(None) => Err("no answer".into()),
+                Ok(None) => Err(tr("client.helper.no_answer", &[]).text),
                 Err(e) => Err(err(e)),
             }
         })
@@ -250,10 +269,9 @@ impl Helper {
                 return Ok(j);
             }
             if start.elapsed() > budget {
-                return Err(format!(
-                    "job {job} is still running after {} s (see `axross-wifi status`)",
-                    budget.as_secs()
-                ));
+                return Err(
+                    tr("client.helper.job_running", &[("job", arg(job)), ("seconds", arg(budget.as_secs()))]).text
+                );
             }
             std::thread::sleep(Duration::from_millis(300));
         }

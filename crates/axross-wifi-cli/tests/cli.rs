@@ -20,6 +20,8 @@ fn run(home: &Path, args: &[&str], stdin: Option<&str>) -> (i32, String, String)
         .env("XDG_CONFIG_HOME", home)
         .env("HOME", home)
         .env("AXW_SECRETS", "file")
+        // the assertions below read the English texts (tests of the other languages: tests/i18n.rs)
+        .env("AXROSS_LANG", "en")
         .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent/axross-wifi-test-bus");
     c.stdin(if stdin.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() });
     c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());

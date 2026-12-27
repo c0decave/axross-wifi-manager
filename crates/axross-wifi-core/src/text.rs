@@ -61,3 +61,22 @@ pub fn arg<T: std::fmt::Display>(x: T) -> Value {
 pub fn num(x: usize) -> Value {
     Value::from(x)
 }
+
+/// The start of a program: take `--lang xx` (or `--lang=xx`) out of `args`, then choose the
+/// language: that flag, else `saved` (the setting), else `AXROSS_LANG`, the system's language,
+/// German. `Err` is the message to print before the program ends with status 2.
+pub fn start(args: &mut Vec<String>, saved: Option<&str>) -> Result<Lang, String> {
+    let flag = i18n::lang_from_args(args)?;
+    let mut kept = Vec::with_capacity(args.len());
+    let mut it = std::mem::take(args).into_iter();
+    while let Some(a) = it.next() {
+        if a == "--lang" {
+            it.next();
+        } else if !a.starts_with("--lang=") {
+            kept.push(a);
+        }
+    }
+    *args = kept;
+    let over = flag.map(|l| l.code().to_string()).or_else(|| saved.map(str::to_string));
+    Ok(init(over.as_deref()))
+}

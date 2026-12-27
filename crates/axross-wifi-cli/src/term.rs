@@ -19,7 +19,18 @@ fn flush_typed_ahead() {
 /// A yes/no question (no answer, or not a terminal: no). Input typed
 /// before the question is thrown away: only a fresh line answers.
 pub fn ask(q: &str) -> bool {
-    answer(q).is_some_and(|a| matches!(a.as_str(), "y" | "Y" | "yes" | "j" | "ja"))
+    answer(q).is_some_and(|a| is_yes(&a))
+}
+
+/// "y", "yes" and the yes of every language of the tool (j/ja, t/tak, s/sí): the question shows
+/// which one the language in use expects, any of them is taken.
+fn is_yes(a: &str) -> bool {
+    matches!(a.to_lowercase().as_str(), "y" | "yes" | "j" | "ja" | "t" | "tak" | "s" | "si" | "sí")
+}
+
+/// The choice shown after a yes/no question: `[y/N]` in the language in use.
+pub fn yes_no() -> String {
+    axross_wifi_core::t!("cli.yes_no")
 }
 
 /// A fresh line typed after the question (`None` without a terminal).

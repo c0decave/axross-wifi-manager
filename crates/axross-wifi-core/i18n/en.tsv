@@ -1,4 +1,157 @@
 # axross-wifi-manager texts (en). Generated order: sorted by key.
+cli.autostart.disabled	no profile comes up at boot
+cli.autostart.enabled	{name} comes up at every boot (its secrets are stored for root in /var/lib/axross-wifi)
+cli.autostart.status_off	autostart: disabled
+cli.autostart.status_on	autostart: enabled
+cli.caps.no_radio	caps: no radio named {name}
+cli.caps.record_replay	caps: --record and --replay exclude each other
+cli.caps.recorded	recording written to {path} (it holds the radios' MAC addresses and the SSIDs of running interfaces)
+cli.down.done	stopped; the cards are handed back
+cli.err.missing	missing {what}
+cli.err.needs_value	{option} needs a value
+cli.err.unknown_command	unknown command {command}; see `axross-wifi help`
+cli.err.unknown_option	{command}: unknown option {option}
+cli.err.unknown_option_plain	unknown option {option}
+cli.err.unknown_subcommand	{command}: unknown command {sub}
+cli.fw.nothing_runs	nothing runs; give a profile name to see its firewall
+cli.help.caps	what every radio supports (--record: save what the
+cli.help.confirm	keep a pending change
+cli.help.down	tear everything down, hand the cards back
+cli.help.fw_show	the firewall (generated for NAME, or the running one)
+cli.help.lang	the language of the texts (also AXROSS_LANG; else the setting,
+cli.help.net_add	--bridge: into a wired LAN (an existing bridge such
+cli.help.net_updown	enable/disable a network (applied if NAME runs)
+cli.help.profile_check	validate against the radios
+cli.help.profile_plan	what would be done (secrets redacted)
+cli.help.radio_add	--allow-uplink: may take the card of the host's
+cli.help.revert	revert a pending change now (to the last kept state)
+cli.help.same_options	[the same options]
+cli.help.scan	channel survey for planning (the helper; SSIDs only
+cli.help.sec.general	General
+cli.help.sec.profiles	Profiles (files in ~/.config/axross-wifi)
+cli.help.sec.radios	Radios
+cli.help.sec.running	Running (through the helper, after polkit)
+cli.help.sec.secrets	Secrets (~/.config/axross-wifi/secrets.toml, 0600; never on the command line)
+cli.help.secret_set	value from the terminal (no echo), stdin, or a file
+cli.help.title	axross-wifi - several Wi-Fi networks at once on Linux
+cli.help.up	bring the profile up; the whole change is reverted
+cli.help.usage	USAGE: axross-wifi <COMMAND> [ARGS] [OPTIONS]
+cli.helper_hint	{detail} (is the helper installed? see docs/README-full.md)
+cli.id_invalid	{id}: ids are lower-case letters, digits and '-'
+cli.job_failed	the helper reports: {detail}
+cli.kept	kept
+cli.net.add_needs	net add needs --radio, --ssid and --zone
+cli.net.client	client {value}: dhcpcd, networkd, static, none
+cli.net.dhcp	dhcp {value}: dnsmasq, networkd, none
+cli.net.disabled	disabled
+cli.net.disabled_in	{id} disabled in {name} (applied when {name} is brought up)
+cli.net.enabled_in	{id} enabled in {name} (applied when {name} is brought up)
+cli.net.exists	there is a network {id}
+cli.net.ipv6	ipv6 {value}: off, slaac, slaac-dhcp, dhcp
+cli.net.none	no network {id}
+cli.net.role	role {value}: ap, station, mesh, ibss
+cli.net.security	security {value}: open, owe, owe-transition, wpa2, wpa3, wpa2-wpa3, wpa2-enterprise, wpa3-enterprise, wep
+cli.net.server_domain	--server-domain: this network has no EAP settings yet (security.eap in the profile file)
+cli.plan.channel	channel {channel} ({mhz} MHz, {width} MHz wide{dfs})
+cli.plan.join	join {kind} {id} on {ifname} with {mhz} MHz
+cli.plan.network	network {id} ({role}) in zone {zone}: {ifaces}
+cli.plan.park	park {ifname} (down while in use)
+cli.plan.radio	radio {id} = {phy}
+cli.plan.route	route table {table}: default via {dev} ({gateway})
+cli.plan.rule	rule {priority}: from {src} lookup {table}{suppress}
+cli.plan.run	run {id} ({program})
+cli.plan.takeover	take {ifname} over from {manager}
+cli.plan.title	Plan for {profile}
+cli.plan.v4	{ifname}: {subnet}, router {gateway}
+cli.policy.action	action {value}: allow, nat, internet, deny
+cli.policy.exists	there is a policy {from} -> {to}
+cli.policy.none	no policy {from} -> {to}
+cli.profile.created	created {path}
+cli.profile.exists	the profile {name} exists
+cli.profile.no_errors	{name}: no errors
+cli.radio.allow_uplink	{id} may take the card of the host's uplink; the connection through it drops while the card is ours
+cli.radio.band	band {band}: 2.4, 5 or 6
+cli.radio.channel	a channel number or auto
+cli.radio.exists	there is a radio {id}
+cli.radio.force_session	{id} may take a card that carries a remote session (SSH): it drops; only `up` with the keep-or-revert confirmation brings the card back if you cannot answer
+cli.radio.in_use	networks use radio {id}: remove them first
+cli.radio.none	no radio {id}
+cli.radio.width	a width in MHz
+cli.reverted	reverted
+cli.routes.applied	applied to the profile {name}: {title}
+cli.routes.empty	No suggestions.
+cli.routes.none	no suggestion {id}
+cli.scan.col.busy	busy
+cli.scan.col.mhz	MHz
+cli.scan.col.networks	networks
+cli.scan.col.noise	noise
+cli.scan.col.strongest	strongest
+cli.scan.recommended	recommended in {band}: channel {channel}
+cli.scan.seen	seen: {ssid} on {mhz} MHz {signal}
+cli.scan.title	Channel survey of {phy}
+cli.secret.again	again
+cli.secret.differ	the two entries differ
+cli.secret.empty	empty secret
+cli.secret.none	no secret {name}
+cli.secret.not_utf8	{what}: not UTF-8 text
+cli.secret.stored	{name} stored in {place}
+cli.secret.too_large	{what}: more than {kib} KiB
+cli.status.failed	failed: see `axross-wifi log`
+cli.status.helper	helper {version}
+cli.status.helper_down	the helper is not running: nothing runs
+cli.status.network	network {id} on {ifaces}
+cli.status.nothing	nothing runs
+cli.status.pending	pending change {id} is reverted in {secs} s unless confirmed
+cli.status.profile	profile {name}
+cli.status.running	running
+cli.status.stopped	stopped
+cli.tag.error	error
+cli.tag.note	note
+cli.tag.warning	warning
+cli.up.is_up	{name} is up
+cli.up.iwd_prompt	iwd manages {cards}: restart iwd without these cards while {name} runs (its other connections drop for a moment)? {yes}
+cli.up.keep_ask	Keep these changes? Everything goes back to the last confirmed state in {secs} s otherwise {yes}
+cli.up.keep_type	Keep these changes? Type {word} and Enter; everything goes back to the last confirmed state in {secs} s otherwise:
+cli.up.keep_word	keep
+cli.up.reverted	reverted: back to the last confirmed state
+cli.up.risk_taken	{cards} taken; if your connection went with it, nothing needs doing: it comes back by itself
+cli.up.yes_not_kept	--yes does not keep a change that takes {cards}: asking instead
+cli.up.yes_refused	{name} takes {cards} (the uplink or a remote session): --yes cannot keep such a change, because it would be kept before anyone can tell whether the connection survived. Run `axross-wifi up {name}` and answer the question once you see it still works
+cli.what.autostart	autostart command (enable, disable, status)
+cli.what.fw	fw command (show)
+cli.what.net	net command (list, add, set, rm, up, down)
+cli.what.policy	policy command (list, add, rm)
+cli.what.profile	profile command (list, show, new, rm, path, check, plan)
+cli.what.radio	radio command (add, rm)
+cli.what.routes	routes command (suggest)
+cli.what.secret	secret command (set, list, rm)
+cli.what.zone	zone command (add, rm)
+cli.yes_no	[y/N]
+cli.zone.exists	there is a zone {id}
+cli.zone.host_access	host access {value}: none, ssh, all
+cli.zone.in_use	networks are in zone {id}: move them first
+client.bad_profile_name	{name} is not a profile name (lower-case letters, digits, '-')
+client.helper.busy	the helper has not answered the last question yet
+client.helper.error	the helper: {detail}
+client.helper.job_running	job {job} is still running after {seconds} s (see `axross-wifi status`)
+client.helper.no_answer	no answer
+client.helper.not_running	the helper is not running
+client.helper.system_bus	system bus: {detail}
+client.helper.timeout	{what}: the helper did not answer within {seconds} s
+client.keyring.dismissed	keyring: the prompt was dismissed
+client.keyring.error	keyring: {detail}
+client.keyring.no_collection	keyring: there is no default collection (create one in the keyring program)
+client.keyring.none	no keyring
+client.keyring.prompt_ended	keyring: the prompt ended
+client.no_directory	no directory
+client.no_home	HOME is not set
+client.no_keyring	AXW_SECRETS=keyring, but no keyring runs on the session bus
+client.other_users_folder	{path} belongs to another user: run axross-wifi as that user, not as root with their HOME
+client.profile_mismatch	{path} holds the profile {name}
+client.secrets_owner	{path} belongs to another user
+client.secrets_readable	{path} is readable by others: chmod 600 it
+client.too_large	{path}: too large
+client.where_keyring	the desktop's keyring
 combo.beacon_equal	all beacon intervals must be equal
 combo.beacon_gcd	beacon intervals need a common divisor of at least {min} TU
 combo.channels.one	{count} channel, at most {max}
