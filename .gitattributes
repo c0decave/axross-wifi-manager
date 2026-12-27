@@ -1,0 +1,8 @@
+# LF in every checkout; kit copies are compared by hash
+* text=auto eol=lf
+*.png binary
+scripts/kit/kit_sync.py -text
+scripts/kit/check_catalogs.py -text
+crates/axross-wifi-core/src/i18n.rs -text
+crates/axross-wifi-core/src/testdata/* -text
+crates/axross-wifi-core/i18n/*.tsv -text

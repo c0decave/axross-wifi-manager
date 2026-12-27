@@ -11,6 +11,7 @@ keywords = ["wifi", "hostapd", "nl80211", "nftables", "networking"]
 categories = ["network-programming"]
 
 [dependencies]
+log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

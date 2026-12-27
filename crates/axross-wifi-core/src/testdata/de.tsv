@@ -1,0 +1,7 @@
+# Example catalog (de). Format: key<TAB>text; \n \t \\ escapes; {name} placeholders.
+menu.file.open	Öffnen…
+dialog.confirm.delete	„{name}“ wirklich löschen?
+dialog.ok	OK
+app.usb	USB
+files.count.one	{count} Datei
+files.count.other	{count} Dateien

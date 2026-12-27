@@ -1,0 +1,7 @@
+# Example catalog (en).
+menu.file.open	Open…
+dialog.confirm.delete	Really delete “{name}”?
+dialog.ok	OK
+app.usb	USB
+files.count.one	{count} file
+files.count.other	{count} files

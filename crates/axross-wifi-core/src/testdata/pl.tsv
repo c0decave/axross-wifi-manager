@@ -1,0 +1,9 @@
+# Example catalog (pl).
+menu.file.open	Otwórz…
+dialog.confirm.delete	Naprawdę usunąć „{name}”?
+dialog.ok	OK
+app.usb	USB
+files.count.one	{count} plik
+files.count.few	{count} pliki
+files.count.many	{count} plików
+files.count.other	{count} pliku
