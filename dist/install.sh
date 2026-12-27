@@ -8,7 +8,12 @@ BIN="${1:-target/release}"
 HERE="$(dirname "$0")"
 install -D -m 0755 "$BIN/axross-wifi-helper" /usr/libexec/axross-wifi-helper
 install -D -m 0755 "$BIN/axross-wifi" /usr/bin/axross-wifi
-[ -f "$BIN/axross-wifi-manager" ] && install -D -m 0755 "$BIN/axross-wifi-manager" /usr/bin/axross-wifi-manager
+if [ -f "$BIN/axross-wifi-manager" ]; then
+  install -D -m 0755 "$BIN/axross-wifi-manager" /usr/bin/axross-wifi-manager
+  # the menu entry and the store texts (de, en, pl, es), with the window
+  install -D -m 0644 "$HERE/desktop/io.github.c0decave.axross-wifi-manager.desktop" /usr/share/applications/io.github.c0decave.axross-wifi-manager.desktop
+  install -D -m 0644 "$HERE/metainfo/io.github.c0decave.axross-wifi-manager.metainfo.xml" /usr/share/metainfo/io.github.c0decave.axross-wifi-manager.metainfo.xml
+fi
 install -D -m 0644 "$HERE/dbus/io.github.c0decave.AxrossWifi1.conf" /usr/share/dbus-1/system.d/io.github.c0decave.AxrossWifi1.conf
 install -D -m 0644 "$HERE/dbus/io.github.c0decave.AxrossWifi1.service" /usr/share/dbus-1/system-services/io.github.c0decave.AxrossWifi1.service
 install -D -m 0644 "$HERE/polkit/io.github.c0decave.axross-wifi.policy" /usr/share/polkit-1/actions/io.github.c0decave.axross-wifi.policy

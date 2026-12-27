@@ -169,6 +169,10 @@ fn run_profile(args: &[String]) -> Result<(), String> {
 
 fn main() -> ExitCode {
     real::no_core_dumps();
+    // Its log, its journal lines and the findings core builds here are English whatever the
+    // locale of the session that started it: root has no language of the user's. The window and
+    // the command line show what it says after a lead-in in their own language.
+    axross_wifi_core::text::use_english();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("--version") => {

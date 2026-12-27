@@ -1,0 +1,24 @@
+[Desktop Entry]
+Type=Application
+Name=axross-wifi-manager
+Name[de]=axross-wifi-manager
+Name[pl]=axross-wifi-manager
+Name[es]=axross-wifi-manager
+GenericName=Wi-Fi Manager
+GenericName[de]=WLAN-Verwaltung
+GenericName[pl]=Menedżer Wi-Fi
+GenericName[es]=Gestor de Wi-Fi
+Comment=Several Wi-Fi networks at once: access points, uplinks, mesh, a channel survey
+Comment[de]=Mehrere WLAN-Netzwerke gleichzeitig: Zugangspunkte, Uplinks, Mesh, eine Kanalmessung
+Comment[pl]=Kilka sieci Wi-Fi naraz: punkty dostępu, uplinki, mesh, pomiar kanałów
+Comment[es]=Varias redes Wi-Fi a la vez: puntos de acceso, uplinks, mesh, un sondeo de canales
+Exec=axross-wifi-manager
+Icon=network-wireless
+Terminal=false
+Categories=Network;Settings;
+Keywords=wifi;wlan;access point;hotspot;hostapd;mesh;nftables;
+Keywords[de]=WLAN;Wi-Fi;Zugangspunkt;Hotspot;hostapd;Mesh;nftables;
+Keywords[pl]=Wi-Fi;punkt dostępu;hotspot;hostapd;mesh;nftables;
+Keywords[es]=Wi-Fi;punto de acceso;hotspot;hostapd;mesh;nftables;
+StartupWMClass=axross-wifi-manager
+StartupNotify=true

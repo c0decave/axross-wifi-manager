@@ -61,19 +61,19 @@ cli.err.unknown_option	{command}: unknown option {option}
 cli.err.unknown_option_plain	unknown option {option}
 cli.err.unknown_subcommand	{command}: unknown command {sub}
 cli.fw.nothing_runs	nothing runs; give a profile name to see its firewall
-cli.help.caps	what every radio supports (--record: save what the
+cli.help.caps	what every radio supports (--record: save what the\nkernel said; it holds MAC addresses and SSIDs)
 cli.help.confirm	keep a pending change
 cli.help.down	tear everything down, hand the cards back
 cli.help.fw_show	the firewall (generated for NAME, or the running one)
-cli.help.lang	the language of the texts (also AXROSS_LANG; else the setting,
-cli.help.net_add	--bridge: into a wired LAN (an existing bridge such
+cli.help.lang	the language of the texts (also AXROSS_LANG; else the setting,\nthen the system language, else German)
+cli.help.net_add	--bridge: into a wired LAN (an existing bridge such\nas br0, or an unaddressed port such as eth1): no own\nsubnet or DHCP; the network goes in an uplink zone;\n--server-domain: an EAP station accepts only this\nserver name (domain_suffix_match)
 cli.help.net_updown	enable/disable a network (applied if NAME runs)
 cli.help.profile_check	validate against the radios
 cli.help.profile_plan	what would be done (secrets redacted)
-cli.help.radio_add	--allow-uplink: may take the card of the host's
+cli.help.radio_add	--allow-uplink: may take the card of the host's\nuplink (its connection drops); --force-session:\neven while it carries a remote session (SSH):\nonly with the keep-or-revert confirmation;\n--release-from-iwd: may restart iwd without it
 cli.help.revert	revert a pending change now (to the last kept state)
 cli.help.same_options	[the same options]
-cli.help.scan	channel survey for planning (the helper; SSIDs only
+cli.help.scan	channel survey for planning (the helper; SSIDs only\nwith --show-networks, never stored)
 cli.help.sec.general	General
 cli.help.sec.profiles	Profiles (files in ~/.config/axross-wifi)
 cli.help.sec.radios	Radios
@@ -81,7 +81,7 @@ cli.help.sec.running	Running (through the helper, after polkit)
 cli.help.sec.secrets	Secrets (~/.config/axross-wifi/secrets.toml, 0600; never on the command line)
 cli.help.secret_set	value from the terminal (no echo), stdin, or a file
 cli.help.title	axross-wifi - several Wi-Fi networks at once on Linux
-cli.help.up	bring the profile up; the whole change is reverted
+cli.help.up	bring the profile up; the whole change is reverted\n(to the last kept state) unless you keep it in time\n(--yes keeps it at once)
 cli.help.usage	USAGE: axross-wifi <COMMAND> [ARGS] [OPTIONS]
 cli.helper_hint	{detail} (is the helper installed? see docs/README-full.md)
 cli.id_invalid	{id}: ids are lower-case letters, digits and '-'
@@ -236,7 +236,7 @@ gui.busy.stopping	stopping
 gui.busy.surveying	surveying {phy}
 gui.canvas.hint	Drag from a port: network to radio, network to zone, zone to zone or uplink (a policy). Click a policy to change it; Delete removes the selection.
 gui.canvas.no_profile	No profile yet: type a name in the top bar and press New.
-gui.cli.help.detach	Started from a terminal, the window goes to the background and the prompt comes
+gui.cli.help.detach	Started from a terminal, the window goes to the background and the prompt comes\nback (its output: ~/.local/state/axross-wifi-manager/detached.log).
 gui.cli.help.foreground	stay in the terminal
 gui.cli.help.lang	the language of the window (also AXROSS_LANG)
 gui.cli.replay_needs_file	--replay FILE

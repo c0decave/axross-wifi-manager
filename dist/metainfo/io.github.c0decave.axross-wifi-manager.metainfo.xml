@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 c0decave -->
+<component type="desktop-application">
+  <id>io.github.c0decave.axross-wifi-manager</id>
+  <name>axross-wifi-manager</name>
+  <summary>Several Wi-Fi networks at once on Linux: access points, uplinks, mesh, a channel survey</summary>
+  <summary xml:lang="de">Mehrere WLAN-Netzwerke gleichzeitig unter Linux: Zugangspunkte, Uplinks, Mesh, eine Kanalmessung</summary>
+  <summary xml:lang="pl">Kilka sieci Wi-Fi naraz w systemie Linux: punkty dostępu, uplinki, mesh, pomiar kanałów</summary>
+  <summary xml:lang="es">Varias redes Wi-Fi a la vez en Linux: puntos de acceso, uplinks, mesh, un sondeo de canales</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="io.github.c0decave">
+    <name>c0decave</name>
+  </developer>
+  <description>
+    <p>
+      axross-wifi-manager brings up and manages several Wi-Fi networks at once: access points with several
+      SSIDs per card, Wi-Fi uplinks, 802.11s mesh and IBSS, and a channel survey for planning. It checks
+      what each USB stick or PCIe card can do, plans addresses, DHCP and DNS, and sets nftables rules for
+      what goes where.
+    </p>
+    <p xml:lang="de">
+      axross-wifi-manager startet und verwaltet mehrere WLAN-Netzwerke gleichzeitig: Zugangspunkte mit
+      mehreren SSIDs pro Karte, WLAN-Uplinks, 802.11s-Mesh und IBSS sowie eine Kanalmessung zur Planung. Es
+      prüft, was jeder USB-Stick und jede PCIe-Karte kann, plant Adressen, DHCP und DNS und setzt
+      nftables-Regeln dafür, was wohin geht.
+    </p>
+    <p xml:lang="pl">
+      axross-wifi-manager uruchamia i zarządza kilkoma sieciami Wi-Fi naraz: punktami dostępu z wieloma
+      SSID na jednej karcie, uplinkami Wi-Fi, siecią mesh 802.11s i IBSS oraz pomiarem kanałów do
+      planowania. Sprawdza, co potrafi każda karta USB i PCIe, planuje adresy, DHCP i DNS oraz ustawia
+      reguły nftables określające, co dokąd może trafiać.
+    </p>
+    <p xml:lang="es">
+      axross-wifi-manager levanta y gestiona varias redes Wi-Fi a la vez: puntos de acceso con varios SSID
+      por tarjeta, uplinks Wi-Fi, mesh 802.11s e IBSS, y un sondeo de canales para planificar. Comprueba
+      qué puede hacer cada tarjeta USB o PCIe, planifica direcciones, DHCP y DNS, y establece reglas de
+      nftables sobre qué va adónde.
+    </p>
+    <p>
+      The GUI builds the setup on a canvas; the same actions are on the command line. Changes go through a
+      small privileged helper (systemd and polkit) and are reverted unless you keep them in time. The window
+      speaks German, English, Polish and Spanish.
+    </p>
+    <p xml:lang="de">
+      Die Oberfläche baut das Setup auf einer Leinwand auf; dieselben Aktionen gibt es auf der Kommandozeile.
+      Änderungen laufen über einen kleinen privilegierten Helfer (systemd und polkit) und werden
+      zurückgesetzt, wenn du sie nicht rechtzeitig behältst. Das Fenster spricht Deutsch, Englisch, Polnisch
+      und Spanisch.
+    </p>
+    <p xml:lang="pl">
+      Interfejs graficzny buduje konfigurację na kanwie; te same czynności są dostępne w wierszu poleceń.
+      Zmiany przechodzą przez mały uprzywilejowany program pomocniczy (systemd i polkit) i są cofane, jeśli
+      nie zachowasz ich na czas. Okno mówi po niemiecku, angielsku, polsku i hiszpańsku.
+    </p>
+    <p xml:lang="es">
+      La interfaz gráfica construye la configuración en un lienzo; las mismas acciones están en la línea de
+      órdenes. Los cambios pasan por un pequeño asistente con privilegios (systemd y polkit) y se revierten
+      si no los conservas a tiempo. La ventana habla alemán, inglés, polaco y español.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.c0decave.axross-wifi-manager.desktop</launchable>
+  <url type="homepage">https://github.com/c0decave/axross-wifi-manager</url>
+  <url type="bugtracker">https://github.com/c0decave/axross-wifi-manager/issues</url>
+  <url type="vcs-browser">https://github.com/c0decave/axross-wifi-manager</url>
+  <provides>
+    <binary>axross-wifi-manager</binary>
+    <binary>axross-wifi</binary>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>Settings</category>
+  </categories>
+  <keywords>
+    <keyword>wifi</keyword>
+    <keyword>access point</keyword>
+    <keyword>hotspot</keyword>
+    <keyword>hostapd</keyword>
+    <keyword>mesh</keyword>
+    <keyword xml:lang="de">WLAN</keyword>
+    <keyword xml:lang="de">Zugangspunkt</keyword>
+    <keyword xml:lang="pl">punkt dostępu</keyword>
+    <keyword xml:lang="es">punto de acceso</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+</component>

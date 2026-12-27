@@ -61,19 +61,19 @@ cli.err.unknown_option	{command}: unbekannte Option {option}
 cli.err.unknown_option_plain	unbekannte Option {option}
 cli.err.unknown_subcommand	{command}: unbekannter Befehl {sub}
 cli.fw.nothing_runs	nichts läuft; gib einen Profilnamen an, um seine Firewall zu sehen
-cli.help.caps	kernel said; it holds MAC addresses and SSIDs)
+cli.help.caps	was jedes Radio unterstützt (--record: speichert, was der\nKernel gemeldet hat; enthält MAC-Adressen und SSIDs)
 cli.help.confirm	eine ausstehende Änderung behalten
 cli.help.down	alles abbauen, die Karten zurückgeben
 cli.help.fw_show	die Firewall (für NAME erzeugt oder die laufende)
-cli.help.lang	then the system language, else German)
-cli.help.net_add	as br0, or an unaddressed port such as eth1): no own
+cli.help.lang	die Sprache der Texte (auch AXROSS_LANG; sonst die Einstellung,\ndann die Systemsprache, sonst Deutsch)
+cli.help.net_add	--bridge: in ein kabelgebundenes LAN (eine vorhandene Bridge\nwie br0 oder ein Port ohne Adresse wie eth1): kein eigenes\nSubnetz und kein DHCP; das Netzwerk kommt in eine Uplink-Zone;\n--server-domain: eine EAP-Station akzeptiert nur diesen\nServernamen (domain_suffix_match)
 cli.help.net_updown	Netzwerk aktivieren/deaktivieren (wird angewendet, wenn NAME läuft)
 cli.help.profile_check	gegen die Radios prüfen
 cli.help.profile_plan	was getan würde (Geheimnisse geschwärzt)
-cli.help.radio_add	uplink (its connection drops); --force-session:
-cli.help.revert	eine ausstehende Änderung jetzt zurücksetzen (auf den letzten behaltenen Stand)
+cli.help.radio_add	--allow-uplink: darf die Karte des Uplinks des Rechners\nübernehmen (dessen Verbindung bricht ab); --force-session:\nauch wenn sie eine entfernte Sitzung (SSH) trägt:\nnur mit der Rückfrage „behalten oder zurücksetzen“;\n--release-from-iwd: darf iwd ohne sie neu starten
+cli.help.revert	eine ausstehende Änderung jetzt zurücksetzen\n(auf den letzten behaltenen Stand)
 cli.help.same_options	[dieselben Optionen]
-cli.help.scan	with --show-networks, never stored)
+cli.help.scan	Kanalmessung zur Planung (über den Helfer; SSIDs nur\nmit --show-networks, nie gespeichert)
 cli.help.sec.general	Allgemein
 cli.help.sec.profiles	Profile (Dateien in ~/.config/axross-wifi)
 cli.help.sec.radios	Radios
@@ -81,7 +81,7 @@ cli.help.sec.running	Betrieb (über den Helfer, nach polkit)
 cli.help.sec.secrets	Geheimnisse (~/.config/axross-wifi/secrets.toml, 0600; nie auf der Kommandozeile)
 cli.help.secret_set	Wert vom Terminal (ohne Echo), von stdin oder aus einer Datei
 cli.help.title	axross-wifi - mehrere WLAN-Netzwerke gleichzeitig unter Linux
-cli.help.up	(to the last kept state) unless you keep it in time
+cli.help.up	das Profil starten; die ganze Änderung wird zurückgesetzt\n(auf den letzten behaltenen Stand), wenn du sie nicht rechtzeitig\nbehältst (--yes behält sie sofort)
 cli.help.usage	AUFRUF: axross-wifi <BEFEHL> [ARGUMENTE] [OPTIONEN]
 cli.helper_hint	{detail} (ist der Helfer installiert? siehe docs/README-full.md)
 cli.id_invalid	{id}: Kennungen bestehen aus Kleinbuchstaben, Ziffern und „-“
@@ -236,7 +236,7 @@ gui.busy.stopping	Stoppe
 gui.busy.surveying	Messe {phy} aus
 gui.canvas.hint	Ziehe von einem Port: Netzwerk zu Radio, Netzwerk zu Zone, Zone zu Zone oder Uplink (eine Richtlinie). Klicke eine Richtlinie an, um sie zu ändern; Entf löscht die Auswahl.
 gui.canvas.no_profile	Noch kein Profil: Tippe oben in der Leiste einen Namen ein und drücke „Neu“.
-gui.cli.help.detach	back (its output: ~/.local/state/axross-wifi-manager/detached.log).
+gui.cli.help.detach	Aus einem Terminal gestartet, geht das Fenster in den Hintergrund und die Eingabe-\naufforderung kommt zurück (seine Ausgabe: ~/.local/state/axross-wifi-manager/detached.log).
 gui.cli.help.foreground	im Terminal bleiben
 gui.cli.help.lang	die Sprache des Fensters (auch AXROSS_LANG)
 gui.cli.replay_needs_file	--replay DATEI

@@ -61,19 +61,19 @@ cli.err.unknown_option	{command}: opción desconocida {option}
 cli.err.unknown_option_plain	opción desconocida {option}
 cli.err.unknown_subcommand	{command}: comando desconocido {sub}
 cli.fw.nothing_runs	no hay nada en marcha; indica el nombre de un perfil para ver su cortafuegos
-cli.help.caps	Kernel gemeldet hat; enthält MAC-Adressen und SSIDs)
+cli.help.caps	qué admite cada radio (--record: guarda lo que dijo el\nnúcleo; contiene direcciones MAC y SSID)
 cli.help.confirm	conserva un cambio pendiente
 cli.help.down	lo desmonta todo y devuelve las tarjetas
 cli.help.fw_show	el cortafuegos (generado para NAME o el que está en marcha)
-cli.help.lang	dann die Systemsprache, sonst Deutsch)
-cli.help.net_add	--server-domain: an EAP station accepts only this
+cli.help.lang	el idioma de los textos (también AXROSS_LANG; si no, el ajuste,\nluego el idioma del sistema, y si no, alemán)
+cli.help.net_add	--bridge: hacia una LAN cableada (un puente existente\ncomo br0 o un puerto sin dirección como eth1): sin subred\nni DHCP propios; la red va a una zona de uplink;\n--server-domain: una estación EAP acepta solo este\nnombre de servidor (domain_suffix_match)
 cli.help.net_updown	activa/desactiva una red (se aplica si NAME está en marcha)
 cli.help.profile_check	valida contra los radios
 cli.help.profile_plan	qué se haría (secretos ocultos)
-cli.help.radio_add	only with the keep-or-revert confirmation;
+cli.help.radio_add	--allow-uplink: puede tomar la tarjeta del uplink del equipo\n(su conexión se corta); --force-session:\naunque lleve una sesión remota (SSH):\nsolo con la confirmación de conservar o revertir;\n--release-from-iwd: puede reiniciar iwd sin ella
 cli.help.revert	revierte ahora un cambio pendiente (al último estado conservado)
 cli.help.same_options	[las mismas opciones]
-cli.help.scan	mit --show-networks, nie gespeichert)
+cli.help.scan	sondeo de canales para planificar (mediante el asistente;\nlos SSID solo con --show-networks, nunca se guardan)
 cli.help.sec.general	General
 cli.help.sec.profiles	Perfiles (archivos en ~/.config/axross-wifi)
 cli.help.sec.radios	Radios
@@ -81,7 +81,7 @@ cli.help.sec.running	Ejecución (mediante el asistente, tras polkit)
 cli.help.sec.secrets	Secretos (~/.config/axross-wifi/secrets.toml, 0600; nunca en la línea de órdenes)
 cli.help.secret_set	valor desde el terminal (sin eco), stdin o un archivo
 cli.help.title	axross-wifi - varias redes Wi-Fi a la vez en Linux
-cli.help.up	das Profil starten; die ganze Änderung wird zurückgesetzt
+cli.help.up	levanta el perfil; todo el cambio se revierte\n(al último estado conservado) salvo que lo conserves a tiempo\n(--yes lo conserva de inmediato)
 cli.help.usage	USO: axross-wifi <COMANDO> [ARGUMENTOS] [OPCIONES]
 cli.helper_hint	{detail} (¿está instalado el asistente? consulta docs/README-full.md)
 cli.id_invalid	{id}: los identificadores son letras minúsculas, dígitos y «-»
@@ -236,7 +236,7 @@ gui.busy.stopping	deteniendo
 gui.busy.surveying	sondeando {phy}
 gui.canvas.hint	Arrastra desde un puerto: red a radio, red a zona, zona a zona o uplink (una política). Haz clic en una política para cambiarla; Supr elimina la selección.
 gui.canvas.no_profile	Aún no hay perfil: escribe un nombre en la barra superior y pulsa «Nuevo».
-gui.cli.help.detach	aufforderung kommt zurück (seine Ausgabe: ~/.local/state/axross-wifi-manager/detached.log).
+gui.cli.help.detach	Iniciada desde un terminal, la ventana pasa a segundo plano y vuelve el\nindicador (su salida: ~/.local/state/axross-wifi-manager/detached.log).
 gui.cli.help.foreground	quedarse en el terminal
 gui.cli.help.lang	el idioma de la ventana (también AXROSS_LANG)
 gui.cli.replay_needs_file	--replay ARCHIVO

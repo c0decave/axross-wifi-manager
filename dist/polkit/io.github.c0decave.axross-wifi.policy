@@ -7,7 +7,13 @@
 
   <action id="io.github.c0decave.axross-wifi.apply">
     <description>Bring Wi-Fi networks up or down, with their firewall and routes</description>
+    <description xml:lang="de">WLAN-Netzwerke mit ihrer Firewall und ihren Routen starten oder beenden</description>
+    <description xml:lang="pl">Uruchamianie lub zatrzymywanie sieci Wi-Fi wraz z ich zaporą i trasami</description>
+    <description xml:lang="es">Levantar o detener redes Wi-Fi, con su cortafuegos y sus rutas</description>
     <message>Authentication is required to change the Wi-Fi networks, the firewall and the routes</message>
+    <message xml:lang="de">Zum Ändern der WLAN-Netzwerke, der Firewall und der Routen ist eine Authentifizierung nötig</message>
+    <message xml:lang="pl">Zmiana sieci Wi-Fi, zapory i tras wymaga uwierzytelnienia</message>
+    <message xml:lang="es">Se necesita autenticación para cambiar las redes Wi-Fi, el cortafuegos y las rutas</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
@@ -17,7 +23,13 @@
 
   <action id="io.github.c0decave.axross-wifi.scan">
     <description>Survey the Wi-Fi channels for planning</description>
+    <description xml:lang="de">Die WLAN-Kanäle zur Planung ausmessen</description>
+    <description xml:lang="pl">Pomiar kanałów Wi-Fi do planowania</description>
+    <description xml:lang="es">Sondear los canales Wi-Fi para planificar</description>
     <message>Authentication is required to survey the Wi-Fi channels</message>
+    <message xml:lang="de">Zum Ausmessen der WLAN-Kanäle ist eine Authentifizierung nötig</message>
+    <message xml:lang="pl">Pomiar kanałów Wi-Fi wymaga uwierzytelnienia</message>
+    <message xml:lang="es">Se necesita autenticación para sondear los canales Wi-Fi</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
@@ -27,7 +39,13 @@
 
   <action id="io.github.c0decave.axross-wifi.autostart">
     <description>Bring a Wi-Fi profile up at every boot</description>
+    <description xml:lang="de">Ein WLAN-Profil bei jedem Systemstart starten</description>
+    <description xml:lang="pl">Uruchamianie profilu Wi-Fi przy każdym starcie systemu</description>
+    <description xml:lang="es">Levantar un perfil Wi-Fi en cada arranque</description>
     <message>Authentication is required to change the profile brought up at boot</message>
+    <message xml:lang="de">Zum Ändern des beim Systemstart gestarteten Profils ist eine Authentifizierung nötig</message>
+    <message xml:lang="pl">Zmiana profilu uruchamianego przy starcie systemu wymaga uwierzytelnienia</message>
+    <message xml:lang="es">Se necesita autenticación para cambiar el perfil que se levanta en el arranque</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
