@@ -35,6 +35,8 @@ fn gui(home: &Path) -> Command {
         .env("XDG_STATE_HOME", home.join("state"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("DISPLAY", ":0")
+        // the assertions read the English texts
+        .env("AXROSS_LANG", "en")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("AXROSS_WIFI_DETACHED")
         .env_remove("AXROSS_WIFI_READY_FD")

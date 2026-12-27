@@ -254,23 +254,37 @@ mod tests {
             frame(&mut app, &mut canvas, false);
             std::thread::sleep(Duration::from_millis(10));
         }
-        for (tab, name) in
-            [(Tab::Canvas, "canvas"), (Tab::Networks, "networks"), (Tab::Firewall, "firewall"), (Tab::Radios, "radios")]
-        {
-            app.tab = tab;
-            app.select_network("guest");
+        // English keeps the names the README already links; the other languages add `-de`, `-pl`, `-es`
+        for lang in axross_wifi_core::i18n::Lang::ALL {
+            let _lang = crate::testlang::in_lang(lang);
+            let suffix =
+                if lang == axross_wifi_core::i18n::Lang::En { String::new() } else { format!("-{}", lang.code()) };
+            app.refresh_texts();
             for _ in 0..4 {
                 frame(&mut app, &mut canvas, false);
             }
-            frame(&mut app, &mut canvas, true);
-            if let Some(dir) = &write {
-                canvas.png(&dir.join(format!("{name}.png"))).unwrap();
-            }
-            if let Some(dir) = &check {
-                let off = canvas.differs_from(&dir.join(format!("{name}.png"))).unwrap();
-                // (fonts and layout are egui's own: only rounding may differ)
-                if off > 0.002 {
-                    stale.push(format!("{name}.png ({:.2} % of the pixels)", off * 100.0));
+            for (tab, name) in [
+                (Tab::Canvas, "canvas"),
+                (Tab::Networks, "networks"),
+                (Tab::Firewall, "firewall"),
+                (Tab::Radios, "radios"),
+            ] {
+                app.tab = tab;
+                app.select_network("guest");
+                for _ in 0..4 {
+                    frame(&mut app, &mut canvas, false);
+                }
+                frame(&mut app, &mut canvas, true);
+                let file = format!("{name}{suffix}.png");
+                if let Some(dir) = &write {
+                    canvas.png(&dir.join(&file)).unwrap();
+                }
+                if let Some(dir) = &check {
+                    let off = canvas.differs_from(&dir.join(&file)).unwrap();
+                    // (fonts and layout are egui's own: only rounding may differ)
+                    if off > 0.002 {
+                        stale.push(format!("{file} ({:.2} % of the pixels)", off * 100.0));
+                    }
                 }
             }
         }
