@@ -39,12 +39,13 @@ Los scripts del archivo muestran cada fichero y preguntan antes; nunca sobrescri
 
 - Probado solo con radios simuladas. Las tarjetas y controladores reales (sobre todo las memorias USB Wi-Fi) pueden comportarse de otra forma.
 - No hay compilación para arm64.
-- Tras un fallo, el asistente limpia lo que dejó, pero no vuelve a levantar el perfil de arranque hasta el siguiente inicio.
+- Al pasar del archivo a un paquete (o al quitar e instalar de nuevo) el arranque automático queda desactivado: ejecuta otra vez `axross-wifi autostart enable NAME`.
+- Tras un fallo o reinicio del asistente, el perfil de arranque vuelve solo si era lo que estaba en marcha (no tras `down`, `systemctl stop` u otro perfil).
 - Ubuntu 22.04: el .deb no se instala allí (no existe el paquete dhcpcd-base); a partir de 24.04.
 - Cualquier usuario local puede leer el estado y el registro del asistente (nombres de red y reglas, sin contraseñas).
 - Los clientes de tus redes consultan el resolutor de nombres de tu equipo y pueden averiguar nombres que este conoce (VPN, /etc/hosts).
 - `apt remove` y `dnf remove` conservan el perfil de arranque con sus contraseñas: `sudo rm -rf /var/lib/axross-wifi` (o `apt purge`).
-- Si pierdes la red: `axross-wifi down` o `sudo systemctl stop axross-wifi-helper`; un reinicio lo deshace todo salvo el arranque automático (`sudo systemctl disable axross-wifi-autostart`).
+- Si pierdes la red: `sudo axross-wifi down` (por SSH, `axross-wifi` necesita `sudo`) o `sudo systemctl stop axross-wifi-helper`; un reinicio lo deshace todo salvo el arranque automático (`sudo systemctl disable axross-wifi-autostart`).
 
 ## Inicio rápido
 

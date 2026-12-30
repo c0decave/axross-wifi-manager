@@ -111,9 +111,13 @@ msg() {
     en:aa_no_override) axw_t="AppArmor: %s has no local override; add the rules of apparmor.rules by hand, else dnsmasq cannot serve our networks." ;;
     pl:aa_no_override) axw_t="AppArmor: %s nie ma lokalnego uzupełnienia; dodaj reguły z apparmor.rules ręcznie, inaczej dnsmasq nie obsłuży naszych sieci." ;;
     es:aa_no_override) axw_t="AppArmor: %s no tiene anulación local; añade a mano las reglas de apparmor.rules, o dnsmasq no podrá servir nuestras redes." ;;
+    de:autostart_off) axw_t="Der Autostart ist aus, das gespeicherte Profil bleibt. Wieder einschalten: axross-wifi autostart enable NAME" ;;
     de:aa_reload) axw_t="AppArmor: lade das Profil von dnsmasq selbst neu: apparmor_parser -r %s" ;;
+    en:autostart_off) axw_t="Autostart is off, the stored profile is kept. To switch it on again: axross-wifi autostart enable NAME" ;;
     en:aa_reload) axw_t="AppArmor: reload the profile of dnsmasq yourself: apparmor_parser -r %s" ;;
+    pl:autostart_off) axw_t="Autostart jest wyłączony, zapisany profil zostaje. Aby włączyć ponownie: axross-wifi autostart enable NAME" ;;
     pl:aa_reload) axw_t="AppArmor: przeładuj profil dnsmasq samodzielnie: apparmor_parser -r %s" ;;
+    es:autostart_off) axw_t="El arranque automático está desactivado; el perfil guardado se conserva. Para activarlo: axross-wifi autostart enable NAME" ;;
     es:aa_reload) axw_t="AppArmor: recarga tú el perfil de dnsmasq: apparmor_parser -r %s" ;;
     de:aa_failed) axw_t="AppArmor: das Profil von dnsmasq ließ sich mit unseren Regeln nicht laden; unsere Zeile wurde wieder entfernt: %s" ;;
     en:aa_failed) axw_t="AppArmor: the profile of dnsmasq did not load with our rules; our line was taken out again: %s" ;;

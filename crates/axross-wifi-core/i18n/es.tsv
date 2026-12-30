@@ -179,6 +179,7 @@ cli.zone.host_access	acceso al equipo {value}: none, ssh, all
 cli.zone.in_use	hay redes en la zona {id}: muévelas primero
 client.bad_profile_name	{name} no es un nombre de perfil (letras minúsculas, dígitos, «-»)
 client.helper.busy	el asistente aún no ha respondido a la última pregunta
+client.helper.denied	no permitido ({detail}). Donde nadie puede pedir la contraseña, por ejemplo por SSH, ejecútalo con sudo: sudo axross-wifi … (root tiene sus propios perfiles; «sudo axross-wifi down» siempre funciona)
 client.helper.error	el asistente: {detail}
 client.helper.job_running	la tarea {job} sigue en ejecución tras {seconds} s (consulta `axross-wifi status`)
 client.helper.no_answer	sin respuesta

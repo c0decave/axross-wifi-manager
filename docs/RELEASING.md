@@ -3,18 +3,12 @@
 A release is built by CI and signed by the maintainer. The signing key never goes to CI, into a repository or into
 a package.
 
-## The key (once, before the first tag)
+## The key
 
-**No key is pinned yet.** On your own machine (Python 3.11+ with `cryptography`), outside every checkout, in a
-folder of mode 0700:
-
-```sh
-python3 -I scripts/sign_release.py keygen --key PATH/axross-wifi-signing.pem --encrypt
-```
-
-It prints the public half. Put the `line:` value on a line of `security/release-keys.txt` and the same base64 into
-`release.toml` (`[keys] field_keys`, replacing `REPLACE_WITH_BASE64_PUBLIC_KEY`), commit, and keep a backup of the
-private key offline. Until then `release.yml` stops at its first job (`scripts/ci/check_release_key.py`).
+The public half is pinned in `security/release-keys.txt` and in `release.toml` (`[keys] field_keys`);
+`release.yml` stops at its first job when they are missing or differ (`scripts/ci/check_release_key.py`).
+The private half is held by the maintainer, outside every checkout; keep a backup offline. A new key is made
+with `python3 -I scripts/sign_release.py keygen --key PATH --encrypt`.
 
 ## Steps
 
@@ -39,7 +33,14 @@ private key offline. Until then `release.yml` stops at its first job (`scripts/c
    python3 -I scripts/sign_release.py release vX.Y.Z --key PATH/axross-wifi-signing.pem
    ```
 
-4. Look at the draft, then publish: the same command with `--publish`.
+
+   **Without `--publish`.** The signer takes only tags like `vX.Y.Z-rc.1` for pre-releases: its `--publish`
+   would turn the draft of `v0.1.0` into a full, "Latest" release. Signing alone leaves the flag alone.
+4. Look at the draft, then publish it as a pre-release:
+
+   ```sh
+   gh release edit vX.Y.Z --draft=false --prerelease --latest=false
+   ```
 
 ## Updates
 

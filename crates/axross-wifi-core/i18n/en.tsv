@@ -179,6 +179,7 @@ cli.zone.host_access	host access {value}: none, ssh, all
 cli.zone.in_use	networks are in zone {id}: move them first
 client.bad_profile_name	{name} is not a profile name (lower-case letters, digits, '-')
 client.helper.busy	the helper has not answered the last question yet
+client.helper.denied	not allowed ({detail}). Where nobody can ask for the password, over SSH for example, run it with sudo: sudo axross-wifi … (root has profiles of its own; "sudo axross-wifi down" always works)
 client.helper.error	the helper: {detail}
 client.helper.job_running	job {job} is still running after {seconds} s (see `axross-wifi status`)
 client.helper.no_answer	no answer

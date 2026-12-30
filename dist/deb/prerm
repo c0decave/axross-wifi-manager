@@ -11,5 +11,6 @@ if [ "$1" = remove ] || [ "$1" = deconfigure ]; then
     fi
     if [ -d /run/axross-wifi ]; then /usr/libexec/axross-wifi-helper --cleanup || true; fi
   fi
+  rm -f /run/axross-wifi/boot-up
   /usr/share/axross-wifi-manager/apparmor.sh remove || true
 fi

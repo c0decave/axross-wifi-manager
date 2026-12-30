@@ -36,6 +36,7 @@ cp -a %{axw_stage}/. %{buildroot}/
 /usr/share/man/man1/axross-wifi-manager.1*
 /usr/share/man/man8/axross-wifi-helper.8*
 /usr/share/axross-wifi-manager/
+%dir /usr/share/doc/axross-wifi-manager
 %doc /usr/share/doc/axross-wifi-manager/README.md
 %doc /usr/share/doc/axross-wifi-manager/THIRD_PARTY_LICENSES.md
 %license /usr/share/doc/axross-wifi-manager/LICENSE
@@ -50,6 +51,7 @@ fi
 
 %post
 /usr/share/axross-wifi-manager/apparmor.sh add || :
+/usr/share/axross-wifi-manager/notice.sh || :
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload || :
   systemctl reload dbus.service 2>/dev/null || :
@@ -66,6 +68,7 @@ if [ "$1" = 0 ]; then
     fi
     if [ -d /run/axross-wifi ]; then /usr/libexec/axross-wifi-helper --cleanup || :; fi
   fi
+  rm -f /run/axross-wifi/boot-up
   /usr/share/axross-wifi-manager/apparmor.sh remove || :
 fi
 

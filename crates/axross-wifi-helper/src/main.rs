@@ -91,6 +91,10 @@ fn service() -> Result<(), String> {
         .name("scans".into())
         .spawn(move || worker::scanner(scan_sys, s2, scan_rx))
         .map_err(|e| e.to_string())?;
+    // queued before anyone can reach us: it runs first, unless a stop (urgent) comes before it
+    if std::path::Path::new(worker::BOOT_UP).exists() {
+        let _ = shared.queue("restore", |job| worker::Cmd::Restore { job });
+    }
     let conn = zbus::blocking::connection::Builder::system()
         .and_then(|b| b.name(service::BUS_NAME))
         .and_then(|b| b.serve_at(service::OBJECT_PATH, service::Manager { shared: shared.clone() }))
@@ -98,7 +102,8 @@ fn service() -> Result<(), String> {
         .map_err(|e| format!("D-Bus: {e}"))?;
     let managers = managers::Managers::new();
     let enable = |on: bool| managers.systemd_enable(worker::AUTOSTART_UNIT, on);
-    worker::run(ex, shared, queues, Some(IDLE_EXIT), &enable);
+    let restarting = || managers.helper_is_restarting();
+    worker::run(ex, shared, queues, Some(IDLE_EXIT), &enable, &restarting);
     drop(conn);
     Ok(())
 }
@@ -109,6 +114,8 @@ fn cleanup() -> Result<(), String> {
     let mut ex = Executor::new(sys, log);
     ex.cleanup_from_journal();
     real::RealSystem::remove_stale_leases(None);
+    // (run by hand and by the removal scripts: nothing is to come back)
+    let _ = std::fs::remove_file(worker::BOOT_UP);
     Ok(())
 }
 

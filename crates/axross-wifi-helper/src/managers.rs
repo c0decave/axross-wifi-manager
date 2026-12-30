@@ -268,6 +268,15 @@ impl Managers {
         Ok(v)
     }
 
+    /// Whether the job systemd runs on our unit is a restart (and not a stop).
+    pub fn helper_is_restarting(&self) -> bool {
+        type Listed = (u32, String, String, String, OwnedObjectPath, OwnedObjectPath);
+        let jobs: Option<Vec<Listed>> = self
+            .proxy("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager")
+            .and_then(|p| p.call("ListJobs", &()).ok());
+        jobs.is_some_and(|j| restart_job(j.iter().map(|x| (x.1.as_str(), x.2.as_str()))))
+    }
+
     /// Enable or disable a systemd unit file (autostart).
     pub fn systemd_enable(&self, unit: &str, enable: bool) -> Result<(), String> {
         let p = self
@@ -283,6 +292,11 @@ impl Managers {
         let _: () = p.call("Reload", &()).map_err(|e| format!("systemd: {e}"))?;
         Ok(())
     }
+}
+
+/// The helper's unit has a restart job among `(unit, job type)`.
+pub fn restart_job<'a>(mut jobs: impl Iterator<Item = (&'a str, &'a str)>) -> bool {
+    jobs.any(|(unit, kind)| unit == "axross-wifi-helper.service" && kind.ends_with("restart"))
 }
 
 /// Sorts after the usual admin drop-ins (`override.conf`, `10-…`); one that
@@ -427,5 +441,15 @@ mod tests {
         );
         assert_eq!(super::systemd_command(&["iwd".into()]), None, "not an absolute path");
         assert_eq!(super::systemd_command(&["/usr/libexec/iwd".into(), "x\ny".into()]), None);
+    }
+
+    #[test]
+    fn only_a_restart_of_our_unit_counts_as_one() {
+        use super::restart_job;
+        let ours = "axross-wifi-helper.service";
+        assert!(restart_job([(ours, "restart")].into_iter()));
+        assert!(restart_job([("x.service", "stop"), (ours, "try-restart")].into_iter()));
+        assert!(!restart_job([(ours, "stop")].into_iter()));
+        assert!(!restart_job([("other.service", "restart")].into_iter()));
     }
 }

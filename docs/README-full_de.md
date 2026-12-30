@@ -46,12 +46,13 @@ Die Skripte des Archivs zeigen jede Datei und fragen erst; sie überschreiben ni
 
 - Nur mit simulierten Radios ausprobiert. Echte Karten und Treiber (vor allem USB-Sticks) können sich anders verhalten.
 - Kein arm64-Build.
-- Nach einem Absturz räumt der Helfer auf, startet das Autostart-Profil aber erst beim nächsten Systemstart wieder.
+- Beim Wechsel vom Archiv zum Paket (oder nach Entfernen und neuem Installieren) ist der Autostart aus: führe `axross-wifi autostart enable NAME` erneut aus.
+- Nach einem Absturz oder Neustart des Helfers kommt das Autostart-Profil nur wieder, wenn genau es lief (nicht nach `down`, `systemctl stop` oder einem anderen Profil).
 - Ubuntu 22.04: dort lässt sich das .deb nicht installieren (kein Paket dhcpcd-base); ab 24.04.
 - Jeder lokale Benutzer kann Zustand und Protokoll des Helfers lesen (Netzwerknamen und Regeln, keine Passwörter).
 - Clients deiner Netzwerke fragen den Namensdienst deines Rechners und können so Namen erfahren, die er kennt (VPN, /etc/hosts).
 - `apt remove` und `dnf remove` behalten das Autostart-Profil mit seinen Passwörtern: `sudo rm -rf /var/lib/axross-wifi` (oder `apt purge`).
-- Wenn du das Netz verlierst: `axross-wifi down` oder `sudo systemctl stop axross-wifi-helper`; ein Neustart macht alles rückgängig außer dem Autostart (`sudo systemctl disable axross-wifi-autostart`).
+- Wenn du das Netz verlierst: `sudo axross-wifi down` (über SSH braucht `axross-wifi` immer `sudo`) oder `sudo systemctl stop axross-wifi-helper`; ein Neustart macht alles rückgängig außer dem Autostart (`sudo systemctl disable axross-wifi-autostart`).
 
 ## Radios, Profile, Netzwerke
 
@@ -74,6 +75,7 @@ Die Skripte des Archivs zeigen jede Datei und fragen erst; sie überschreiben ni
 
 - `axross-wifi up lab` fragt polkit (dein Passwort) und startet das Profil. Danach fragt es: „Diese Änderungen behalten? Sonst geht alles in 30 s auf den letzten bestätigten Stand zurück“. „Nein“ setzt sofort zurück, keine Antwort setzt nach Ablauf der Zeit zurück. Zurücksetzen betrifft **die ganze Änderung**: Netzwerke, Programme, übernommene Karten, sysctls, Routen und die Firewall.
 - **Deine eigene Verbindung:** Eine Karte, die gerade eine Verbindung von einem anderen Rechner trägt (deine SSH-Sitzung, auch über ein VPN auf dieser Karte), wird nie übernommen, außer das Radio sagt `force_session_takeover = true`, und dann nur mit der Rückfrage. Die Karte mit deinem Internet bleibt deine, außer `allow_uplink_takeover = true`. Mit `--yes` wird eine Änderung, die so eine Karte übernimmt, nie sofort behalten.
+- Über SSH, auf der reinen Konsole oder ohne polkit-Agent kann niemand nach dem Passwort fragen: nimm `sudo` (root hat eigene Profile; `sudo axross-wifi down` braucht keins).
 - `axross-wifi down` beendet alles und gibt die Karten zurück. Stürzt der Helfer ab, räumt er beim nächsten Start anhand seines Journals auf.
 - Ohne Autostart (`axross-wifi autostart enable NAME`) überlebt nichts einen Neustart.
 

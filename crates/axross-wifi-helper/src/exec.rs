@@ -116,6 +116,11 @@ pub struct Executor<S: System> {
     /// The last confirmed state (the revert target); `None`: nothing was
     /// confirmed, a revert tears everything down.
     confirmed: Option<Plan>,
+    /// The worker's mark of the profile being applied, of the one running and
+    /// of the confirmed one: tells whether the boot profile is what stands.
+    tag: Option<u64>,
+    plan_tag: Option<u64>,
+    confirmed_tag: Option<u64>,
     units: BTreeMap<String, UnitState>,
     unit_defs: BTreeMap<String, Unit>,
     journal: Journal,
@@ -214,6 +219,9 @@ impl<S: System> Executor<S> {
             log,
             plan: None,
             confirmed: None,
+            tag: None,
+            plan_tag: None,
+            confirmed_tag: None,
             units: BTreeMap::new(),
             unit_defs: BTreeMap::new(),
             journal: Journal::default(),
@@ -233,6 +241,11 @@ impl<S: System> Executor<S> {
         }
     }
 
+    /// A line of the worker's for the helper's log.
+    pub fn log_line(&self, line: &str) {
+        self.note(line);
+    }
+
     fn note(&self, line: impl Into<String>) {
         if let Ok(mut l) = self.log.lock() {
             l.push("helper", &line.into());
@@ -241,6 +254,16 @@ impl<S: System> Executor<S> {
 
     pub fn profile(&self) -> Option<&str> {
         self.plan.as_ref().map(|p| p.profile.as_str())
+    }
+
+    /// Mark the next apply with the profile it comes from.
+    pub fn set_tag(&mut self, tag: u64) {
+        self.tag = Some(tag);
+    }
+
+    /// The mark of the confirmed state.
+    pub fn confirmed_tag(&self) -> Option<u64> {
+        self.confirmed.as_ref().and(self.confirmed_tag)
     }
 
     pub fn plan(&self) -> Option<&Plan> {
@@ -356,6 +379,7 @@ impl<S: System> Executor<S> {
         }
         let changed = self.confirmed.as_ref().map(fingerprint) != Some(fingerprint(&plan));
         self.plan = Some(plan);
+        self.plan_tag = self.tag;
         if confirm && changed {
             self.counter += 1;
             let id = format!("c{}-{}", self.sys.now_ms(), self.counter);
@@ -374,6 +398,7 @@ impl<S: System> Executor<S> {
         } else {
             self.pending = None;
             self.confirmed = self.plan.clone();
+            self.confirmed_tag = self.plan_tag;
             self.save_journal();
             Ok(None)
         }
@@ -395,6 +420,7 @@ impl<S: System> Executor<S> {
         }
         self.pending = None;
         self.confirmed = self.plan.clone();
+        self.confirmed_tag = self.plan_tag;
         self.note(format!("change {id} confirmed"));
         Ok(())
     }
@@ -422,6 +448,7 @@ impl<S: System> Executor<S> {
             Some(c) => match self.reconcile(&c) {
                 Ok(()) => {
                     self.plan = Some(c);
+                    self.plan_tag = self.confirmed_tag;
                     self.save_journal();
                     self.note("back to the last confirmed state");
                 }

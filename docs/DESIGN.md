@@ -742,3 +742,11 @@ There is **no** tokio, no argument-parsing crate (the CLI parses by hand; every 
 
 - pinned by commit SHA, the same pins as axross-amp: `actions/checkout`, `actions/setup-python`, `actions/cache`, `actions/upload-artifact`;
 - the gate itself is checked out from `c0decave/axross` at a pinned commit.
+
+## Autostart after a helper restart
+
+The marker `/run/axross-wifi/boot-up` exists while the confirmed state is the stored boot profile (same profile
+and secrets). A helper that finds it at start applies the stored profile (unattended, as at boot), unless a
+remote session is on a card it would take. `down`, `autostart disable`, another kept profile, `--cleanup` and the
+removal scripts delete it; so does a stop, while a restart (systemd's job on the unit) keeps it. It is deleted
+before the restore, so a profile that brings the helper down is tried once.

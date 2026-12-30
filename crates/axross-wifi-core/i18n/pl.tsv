@@ -183,6 +183,7 @@ cli.zone.host_access	dostęp do hosta {value}: none, ssh, all
 cli.zone.in_use	w strefie {id} są sieci: najpierw je przenieś
 client.bad_profile_name	{name} nie jest nazwą profilu (małe litery, cyfry, „-”)
 client.helper.busy	pomocnik nie odpowiedział jeszcze na ostatnie pytanie
+client.helper.denied	brak uprawnień ({detail}). Gdy nie ma jak zapytać o hasło, np. przez SSH, uruchom przez sudo: sudo axross-wifi … (root ma własne profile; „sudo axross-wifi down” działa zawsze)
 client.helper.error	pomocnik: {detail}
 client.helper.job_running	zadanie {job} nadal trwa po {seconds} s (zobacz `axross-wifi status`)
 client.helper.no_answer	brak odpowiedzi

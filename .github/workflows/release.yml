@@ -2,7 +2,7 @@
 # built for Linux x86_64 in AlmaLinux 9 (glibc 2.34 as the floor, checked), packed as an archive with
 # install.sh / uninstall.sh, a .deb and an .rpm, installed and removed again in fresh Debian, Ubuntu,
 # Fedora and AlmaLinux containers and on a runner with systemd, the SHA-256 sums written, their
-# provenance attested, and a GitHub release made as a draft with this workflow's own token. The
+# provenance attested, and a GitHub pre-release made as a draft with this workflow's own token. The
 # maintainer signs SHA256SUMS on their own machine and publishes (docs/RELEASING.md); no key reaches
 # CI. Nothing is built before the supply-chain gate and the tests (ci.yml) pass.
 
@@ -226,4 +226,4 @@ jobs:
       - name: The GitHub release, as a draft (signed and published by hand)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "axross-wifi-manager $VERSION" --notes-file notes.md release/*
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --prerelease --title "axross-wifi-manager $VERSION" --notes-file notes.md release/*

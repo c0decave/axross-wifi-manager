@@ -169,6 +169,27 @@ class Install(Base):
         self.uninstall("--yes", "--purge")
         self.assertFalse(state.exists())
 
+    def test_autostart_that_is_off_is_said_after_installing_and_removing(self):
+        state = self.dest / "var/lib/axross-wifi/autostart.toml"
+        state.parent.mkdir(parents=True)
+        state.write_text("stored")
+        self.assertIn("autostart enable NAME", self.install("--yes"))
+        link = self.dest / "etc/systemd/system/multi-user.target.wants/axross-wifi-autostart.service"
+        link.parent.mkdir(parents=True)
+        link.symlink_to("/nonexistent")
+        self.assertNotIn("autostart enable NAME", self.install("--yes"))
+        self.assertIn("autostart enable NAME", self.uninstall("--yes"))
+        for script in ("dist/deb/postinst", "dist/rpm/axross-wifi-manager.spec"):
+            self.assertIn("/notice.sh", (ROOT / script).read_text(), script)
+
+    def test_the_marker_of_a_running_boot_profile_goes_with_the_removal(self):
+        self.install("--yes")
+        marker = self.dest / "run/axross-wifi/boot-up"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("")
+        self.uninstall("--yes")
+        self.assertFalse(marker.exists())
+
     def test_uninstall_without_an_installation_does_nothing(self):
         out = self.run_script(ROOT / "dist/uninstall.sh", "--yes", ok=False)
         self.assertIn("installed nothing", out)
@@ -207,7 +228,7 @@ class Texts(Base):
 
     def test_every_message_used_exists(self):
         used = set()
-        for name in ("install.sh", "uninstall.sh", "apparmor.sh"):
+        for name in ("install.sh", "uninstall.sh", "apparmor.sh", "notice.sh"):
             used |= set(re.findall(r"\b(?:msg|die) (\w+)", (ROOT / "dist" / name).read_text()))
         self.assertLessEqual(used - {"KEY"}, set(self.keys("en")))
 
@@ -215,6 +236,40 @@ class Texts(Base):
         for lang, word in (("de", "geändert"), ("pl", "zmieniono"), ("es", "cambiado"), ("fr", "geändert"),
                            ("en", "changed")):
             self.assertIn(word, self.install("--dry-run", lang=lang), lang)
+
+
+class Outside(Base):
+    """What lies beside an unpacked archive is never run."""
+
+    def archive(self):
+        out = self.tmp / "out"
+        subprocess.run([str(ROOT / "scripts/pack/pack_tar.sh"), str(self.bin), VERSION, str(out)], check=True,
+                       capture_output=True)
+        where = self.tmp / "unpacked"
+        where.mkdir()
+        subprocess.run(["tar", "-C", str(where), "-xzf", str(out / f"axross-wifi-manager-{VERSION}-linux-x86_64.tar.gz")],
+                       check=True)
+        planted = where / "scripts/stage_files.sh"
+        planted.parent.mkdir()
+        self.marker = self.tmp / "ran"
+        planted.write_text(f"#!/bin/sh\ntouch {self.marker}\n")
+        planted.chmod(0o755)
+        (where / "Cargo.toml").write_text("planted")
+        return where / f"axross-wifi-manager-{VERSION}-linux-x86_64"
+
+    def test_an_argument_to_the_archive_is_refused(self):
+        top = self.archive()
+        self.run_script(top / "install.sh", "--dry-run", str(self.bin), ok=False)
+        self.run_script(top / "install.sh", "--yes", "yes", ok=False)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(tree(self.dest), {})
+
+    def test_an_archive_without_its_files_runs_nothing_beside_it(self):
+        top = self.archive()
+        shutil.rmtree(top / "root")
+        (top.parent / "Cargo.toml").unlink()
+        self.run_script(top / "install.sh", "--yes", str(self.bin), ok=False)
+        self.assertFalse(self.marker.exists())
 
 
 class Packing(Base):
@@ -226,7 +281,8 @@ class Packing(Base):
     def test_the_rpm_lists_every_staged_file(self):
         spec = (ROOT / "dist/rpm/axross-wifi-manager.spec").read_text()
         listed = spec.split("%files\n")[1].split("\n%pre\n")[0].split("\n")
-        listed = [line.split()[-1] for line in listed if line]
+        owned = [line.split()[-1] for line in listed if line.startswith("%dir ")]
+        listed = [line.split()[-1] for line in listed if line and not line.startswith("%dir ")]
         dropped = {"/usr/share/axross-wifi-manager/uninstall.sh"}
         for name in tree(self.stage()):
             path = "/" + name
@@ -234,6 +290,14 @@ class Packing(Base):
                 continue
             self.assertTrue(
                 any(fnmatch.fnmatch(path, p) or (p.endswith("/") and path.startswith(p)) for p in listed), path)
+
+        # every folder of the package's own is owned, or rpm leaves it behind
+        for folder in self.stage_folders():
+            self.assertTrue(folder in owned or folder + "/" in listed, f"%dir {folder}")
+
+    def stage_folders(self):
+        root = self.tmp / "stage"
+        return ["/" + str(p.relative_to(root)) for p in root.rglob("*axross*") if p.is_dir()]
 
     def test_the_archive_installs_on_its_own(self):
         out = self.tmp / "out"
@@ -288,6 +352,25 @@ class Packing(Base):
                           (ROOT / ".github/workflows/release.yml").read_text())
 
 
+class PreRelease(unittest.TestCase):
+    """0.1.0 is published as a pre-release, by gh: the shared signer's --publish would not."""
+
+    def test_the_draft_is_a_pre_release_and_the_doc_publishes_it_as_one(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        self.assertIn("--draft --prerelease", workflow)
+        doc = (ROOT / "docs/RELEASING.md").read_text()
+        self.assertIn("gh release edit vX.Y.Z --draft=false --prerelease --latest=false", doc)
+        self.assertNotRegex(doc, r"sign_release\.py release [^\n]*--publish")
+        self.assertIn("publish_latest = false", (ROOT / "release.toml").read_text())
+
+    def test_signing_alone_changes_nothing_but_the_signature(self):
+        source = (ROOT / "scripts/sign_release.py").read_text()
+        body = source[source.index("\ndef release("):source.index("\ndef cmd_verify(")]
+        # the one change of the release itself is made under `if publish:`
+        self.assertEqual(body.count('"PATCH"'), 1)
+        self.assertGreater(body.index('"PATCH"'), body.index("\n    if publish:"))
+
+
 class ReleaseKey(unittest.TestCase):
     def check(self, pins, fields):
         with tempfile.TemporaryDirectory() as top:
@@ -296,6 +379,11 @@ class ReleaseKey(unittest.TestCase):
             (Path(top) / "release.toml").write_text(f"field_keys = [{fields}]\n")
             return subprocess.run(["python3", "-I", str(ROOT / "scripts/ci/check_release_key.py"), top],
                                   capture_output=True).returncode
+
+    def test_the_repository_pins_a_key(self):
+        done = subprocess.run(["python3", "-I", str(ROOT / "scripts/ci/check_release_key.py"), str(ROOT)],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout)
 
     def test_a_pinned_key_passes_and_placeholders_do_not(self):
         key = base64.b64encode(bytes(range(1, 33))).decode()

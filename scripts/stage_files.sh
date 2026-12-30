@@ -40,6 +40,7 @@ for page in "$DIST"/man/*.[18]; do
 done
 put 0755 "$DIST/apparmor.sh" /usr/share/axross-wifi-manager/apparmor.sh
 put 0644 "$DIST/apparmor/usr.sbin.dnsmasq.axross-wifi" /usr/share/axross-wifi-manager/apparmor.rules
+put 0755 "$DIST/notice.sh" /usr/share/axross-wifi-manager/notice.sh
 put 0755 "$DIST/uninstall.sh" /usr/share/axross-wifi-manager/uninstall.sh
 put 0644 "$DIST/i18n.sh" /usr/share/axross-wifi-manager/i18n.sh
 put 0644 "$HERE/LICENSE" /usr/share/doc/axross-wifi-manager/LICENSE

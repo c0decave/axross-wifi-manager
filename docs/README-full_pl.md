@@ -46,12 +46,13 @@ Skrypty z archiwum pokazują każdy plik i najpierw pytają; nigdy nie nadpisuj�
 
 - Sprawdzony tylko na symulowanych radiach. Prawdziwe karty i sterowniki (zwłaszcza klucze USB) mogą zachowywać się inaczej.
 - Brak wersji arm64.
-- Po awarii pomocnik sprząta po sobie, ale profil autostartu uruchomi dopiero przy następnym starcie systemu.
+- Po przejściu z archiwum na pakiet (albo po usunięciu i ponownej instalacji) autostart jest wyłączony: uruchom ponownie `axross-wifi autostart enable NAME`.
+- Po awarii lub restarcie pomocnika profil autostartu wraca tylko wtedy, gdy to właśnie on działał (nie po `down`, `systemctl stop` ani innym profilu).
 - Ubuntu 22.04: pakiet .deb się tam nie zainstaluje (brak pakietu dhcpcd-base); od 24.04.
 - Każdy lokalny użytkownik może odczytać stan i dziennik pomocnika (nazwy sieci i reguły, bez haseł).
 - Klienci twoich sieci pytają resolver nazw twojego komputera, więc mogą poznać nazwy, które on zna (VPN, /etc/hosts).
 - `apt remove` i `dnf remove` zostawiają profil autostartu z hasłami: `sudo rm -rf /var/lib/axross-wifi` (albo `apt purge`).
-- Jeśli stracisz sieć: `axross-wifi down` albo `sudo systemctl stop axross-wifi-helper`; restart cofa wszystko poza autostartem (`sudo systemctl disable axross-wifi-autostart`).
+- Jeśli stracisz sieć: `sudo axross-wifi down` (przez SSH `axross-wifi` wymaga `sudo`) albo `sudo systemctl stop axross-wifi-helper`; restart cofa wszystko poza autostartem (`sudo systemctl disable axross-wifi-autostart`).
 
 ## Radia, profile, sieci
 
@@ -74,6 +75,7 @@ Skrypty z archiwum pokazują każdy plik i najpierw pytają; nigdy nie nadpisuj�
 
 - `axross-wifi up lab` pyta polkit (o twoje hasło) i uruchamia profil. Potem pyta: „Zachować te zmiany? W przeciwnym razie za 30 s wszystko wróci do ostatniego potwierdzonego stanu”. „Nie” cofa od razu, brak odpowiedzi cofa po upływie czasu. Cofnięcie dotyczy **całej zmiany**: sieci, programów, przejętych kart, sysctl, tras i zapory.
 - **Twoje własne połączenie:** karta, która właśnie obsługuje połączenie z innego komputera (twoja sesja SSH, także przez VPN na tej karcie), nigdy nie jest przejmowana, chyba że radio ma `force_session_takeover = true`, i wtedy tylko z pytaniem o zachowanie. Karta z twoim internetem pozostaje twoja, chyba że `allow_uplink_takeover = true`. Z `--yes` zmiana przejmująca taką kartę nigdy nie jest zachowywana od razu.
+- Przez SSH, na samej konsoli lub bez agenta polkit nie ma jak zapytać o hasło: użyj `sudo` (root ma własne profile; `sudo axross-wifi down` nie potrzebuje żadnego).
 - `axross-wifi down` zatrzymuje wszystko i oddaje karty. Gdy pomocnik się zawiesi, przy następnym starcie posprząta według swojego dziennika.
 - Bez autostartu (`axross-wifi autostart enable NAME`) nic nie przetrwa ponownego uruchomienia.
 

@@ -30,6 +30,10 @@ pub const AUTOSTART_PROFILE: &str = "/var/lib/axross-wifi/autostart.toml";
 pub const AUTOSTART_SECRETS: &str = "/var/lib/axross-wifi/autostart.secrets.toml";
 pub const AUTOSTART_UNIT: &str = "axross-wifi-autostart.service";
 
+/// Present while the confirmed state is the boot profile: a helper that starts and finds it
+/// brings the profile up again (it crashed, was killed, or was restarted, by needrestart after a
+/// library update for example). `/run` is empty after a boot, where the autostart unit does it.
+pub const BOOT_UP: &str = "/run/axross-wifi/boot-up";
 /// Queued work at most (apply, autostart).
 pub const WORK_QUEUE: usize = 8;
 /// Scans queued or running at most, in all.
@@ -63,6 +67,10 @@ pub enum Cmd {
         profile: Option<(Box<Profile>, Secrets)>,
     },
     StartAutostart {
+        job: u64,
+    },
+    /// The helper started and found [`BOOT_UP`].
+    Restore {
         job: u64,
     },
     /// Tear down and end (SIGTERM).
@@ -286,15 +294,90 @@ pub fn make_plan<S: System>(ex: &mut Executor<S>, profile: &Profile, secrets: &S
     Ok(plan::plan(profile, Some(secrets), &caps, &host, &survey))
 }
 
+/// What the worker knows about the boot profile.
+pub struct Boot<'a> {
+    /// The mark of the stored profile.
+    stored: Option<u64>,
+    /// [`BOOT_UP`] was written for it.
+    up: bool,
+    /// Whether the stop under way is the first half of a restart.
+    restarting: &'a dyn Fn() -> bool,
+}
+
+fn tag_of(profile: &Profile, secrets: &Secrets) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    profile.to_toml().hash(&mut h);
+    secrets.to_toml().hash(&mut h);
+    h.finish()
+}
+
+fn stored_boot<S: System>(ex: &mut Executor<S>) -> Result<(Profile, Secrets), String> {
+    let p = ex.sys.read_file(AUTOSTART_PROFILE)?.ok_or("no autostart profile")?;
+    let s = ex.sys.read_file(AUTOSTART_SECRETS)?.unwrap_or_default();
+    Ok((Profile::from_toml(&p)?, Secrets::from_toml(&s)?))
+}
+
+impl<'a> Boot<'a> {
+    pub fn new<S: System>(ex: &mut Executor<S>, restarting: &'a dyn Fn() -> bool) -> Boot<'a> {
+        let stored = stored_boot(ex).ok().map(|(p, s)| tag_of(&p, &s));
+        Boot { stored, up: false, restarting }
+    }
+
+    /// Write or remove the marker when the confirmed state starts or stops being the boot
+    /// profile. Only on a change: a marker left by the helper before this one stays for
+    /// [`Cmd::Restore`].
+    fn sync<S: System>(&mut self, ex: &mut Executor<S>) {
+        let up = self.stored.is_some() && ex.confirmed_tag() == self.stored;
+        if up == self.up {
+            return;
+        }
+        self.up = up;
+        if up {
+            let _ = ex.sys.write_file(BOOT_UP, "", 0o600);
+        } else {
+            self.forget(ex);
+        }
+    }
+
+    fn forget<S: System>(&mut self, ex: &mut Executor<S>) {
+        self.up = false;
+        let _ = ex.sys.remove_file(BOOT_UP);
+    }
+}
+
+/// The boot profile again, after the helper was restarted. Never over a card that carries a
+/// remote session now: that connection works, and the restore would cut it.
+fn restore<S: System>(ex: &mut Executor<S>) -> Result<(), String> {
+    let (profile, secrets) = stored_boot(ex)?;
+    let plan = make_plan(ex, &profile, &secrets)?;
+    let caps = ex.sys.caps()?;
+    let sessions = ex.sys.host(&caps)?.session_ifaces;
+    let carries = plan
+        .radios
+        .iter()
+        .flat_map(|r| r.takeovers.iter().map(|t| &t.ifname).chain(r.park.iter()))
+        .find(|n| sessions.contains(*n));
+    if let Some(card) = carries {
+        return Err(format!(
+            "{card} carries a remote session now: the boot profile is left down (bring it up with `axross-wifi up`)"
+        ));
+    }
+    ex.set_tag(tag_of(&profile, &secrets));
+    ex.apply_unattended(plan).map(|_| ())
+}
+
 fn handle<S: System>(
     ex: &mut Executor<S>,
     shared: &Shared,
     cmd: Cmd,
     managers: &dyn Fn(bool) -> Result<(), String>,
+    boot: &mut Boot,
 ) -> bool {
     match cmd {
         Cmd::Apply { job, profile, secrets, uid, confirm } => {
             set_job(shared, job, "running", "", None);
+            ex.set_tag(tag_of(&profile, &secrets));
             // the radios this apply takes are off limits for scans while it
             // runs (a scan could take one off its channel mid-apply)
             let r = make_plan(ex, &profile, &secrets).and_then(|p| {
@@ -314,6 +397,8 @@ fn handle<S: System>(
         }
         Cmd::Stop { job } => {
             set_job(shared, job, "running", "", None);
+            // the user takes it down: nothing brings it back before the next boot
+            boot.forget(ex);
             ex.stop_all();
             set_job(shared, job, "done", "stopped", None);
         }
@@ -327,6 +412,7 @@ fn handle<S: System>(
         },
         Cmd::Autostart { job, profile } => {
             set_job(shared, job, "running", "", None);
+            let tag = profile.as_ref().map(|(p, s)| tag_of(p, s));
             let r = match profile {
                 Some((p, s)) => ex
                     .sys
@@ -341,18 +427,23 @@ fn handle<S: System>(
                     .and_then(|_| managers(false)),
             };
             match r {
-                Ok(()) => set_job(shared, job, "done", "autostart updated", None),
+                Ok(()) => {
+                    boot.stored = tag;
+                    if tag.is_none() {
+                        boot.forget(ex);
+                    }
+                    set_job(shared, job, "done", "autostart updated", None)
+                }
                 Err(e) => set_job(shared, job, "failed", &e, None),
             }
         }
         Cmd::StartAutostart { job } => {
             set_job(shared, job, "running", "", None);
             let r = (|| {
-                let p = ex.sys.read_file(AUTOSTART_PROFILE)?.ok_or("no autostart profile")?;
-                let s = ex.sys.read_file(AUTOSTART_SECRETS)?.unwrap_or_default();
-                let profile = Profile::from_toml(&p)?;
-                let secrets = Secrets::from_toml(&s)?;
+                let (profile, secrets) = stored_boot(ex)?;
                 let plan = make_plan(ex, &profile, &secrets)?;
+                boot.stored = Some(tag_of(&profile, &secrets));
+                ex.set_tag(tag_of(&profile, &secrets));
                 // at boot nobody can confirm: the stored profile takes what
                 // it explicitly allows (docs/DESIGN.md § 7.3)
                 ex.apply_unattended(plan)
@@ -362,7 +453,29 @@ fn handle<S: System>(
                 Err(e) => set_job(shared, job, "failed", &e, None),
             }
         }
+        Cmd::Restore { job } => {
+            // (a stop that came first has removed the marker)
+            if ex.profile().is_none() && matches!(ex.sys.read_file(BOOT_UP), Ok(Some(_))) {
+                set_job(shared, job, "running", "", None);
+                // consumed first: a profile that brings the helper down is not tried for ever
+                boot.forget(ex);
+                ex.log_line("the helper was restarted: bringing the boot profile up again");
+                match restore(ex) {
+                    Ok(()) => set_job(shared, job, "done", "boot profile restored", None),
+                    Err(e) => {
+                        ex.log_line(&format!("the boot profile was not restored: {e}"));
+                        set_job(shared, job, "failed", &e, None)
+                    }
+                }
+            } else {
+                set_job(shared, job, "done", "nothing to restore", None);
+            }
+        }
         Cmd::Shutdown => {
+            // a restart keeps the marker for the next helper; a stop takes the profile down
+            if !(boot.restarting)() {
+                boot.forget(ex);
+            }
             ex.stop_all();
             return false;
         }
@@ -378,7 +491,9 @@ pub fn run<S: System>(
     q: Queues,
     idle_exit: Option<Duration>,
     managers: &dyn Fn(bool) -> Result<(), String>,
+    restarting: &dyn Fn() -> bool,
 ) {
+    let mut boot = Boot::new(&mut ex, restarting);
     let mut idle_ms: u64 = 0;
     loop {
         // urgent first, always
@@ -400,7 +515,7 @@ pub fn run<S: System>(
         match cmd {
             Some(c) => {
                 idle_ms = 0;
-                if !handle(&mut ex, &shared, c, managers) {
+                if !handle(&mut ex, &shared, c, managers, &mut boot) {
                     update(&mut ex, &shared);
                     return;
                 }
@@ -409,12 +524,13 @@ pub fn run<S: System>(
         }
         // an urgent answer that came in meanwhile counts before the deadline
         while let Ok(c) = q.urgent.try_recv() {
-            if !handle(&mut ex, &shared, c, managers) {
+            if !handle(&mut ex, &shared, c, managers, &mut boot) {
                 update(&mut ex, &shared);
                 return;
             }
         }
         ex.tick();
+        boot.sync(&mut ex);
         update(&mut ex, &shared);
         let scanning = shared.snapshot.lock().map(|s| !s.scans_running.is_empty()).unwrap_or(false);
         if let Some(limit) = idle_exit
@@ -526,7 +642,7 @@ mod tests {
             .queue("apply", |job| Cmd::Apply { job, profile: Box::new(profile), secrets, uid: 1000, confirm: true })
             .unwrap();
         let s2 = shared.clone();
-        let t = std::thread::spawn(move || run(ex, s2, q, None, &|_| Ok(())));
+        let t = std::thread::spawn(move || run(ex, s2, q, None, &|_| Ok(()), &|| false));
         let job = wait_job(&shared, j);
         assert_eq!(job.state, "done", "{}", job.message);
         let id = job.confirm_id.expect("a confirmation id");
@@ -595,7 +711,7 @@ mod tests {
             .unwrap();
         let s = shared.queue("stop", |job| Cmd::Stop { job }).unwrap();
         let s2 = shared.clone();
-        let t = std::thread::spawn(move || run(ex, s2, q, None, &|_| Ok(())));
+        let t = std::thread::spawn(move || run(ex, s2, q, None, &|_| Ok(()), &|| false));
         assert_eq!(wait_job(&shared, s).state, "done");
         assert_eq!(wait_job(&shared, a).state, "done");
         let mut status: serde_json::Value = serde_json::Value::Null;
@@ -642,5 +758,130 @@ mod tests {
         assert!(shared.queue_scan(1000, "phy1".into(), false).unwrap_err().contains("every"));
         shared.set_scanner(std::sync::mpsc::sync_channel(1).0);
         drop(t);
+    }
+    /// A helper of its own on the files the one before left, driven command by command.
+    fn helper(files: std::collections::BTreeMap<String, (String, u32)>) -> (Arc<Shared>, Executor<FakeSystem>) {
+        let (shared, _q, mut ex) = setup();
+        ex.sys.files = files;
+        (shared, ex)
+    }
+
+    fn boot_profile() -> (Profile, Secrets) {
+        let mut s = fixtures::secrets();
+        s.0.insert("lab-sae".into(), "lab sae password".into());
+        (Profile::from_toml(fixtures::PROFILE).unwrap(), s)
+    }
+
+    fn step(shared: &Shared, ex: &mut Executor<FakeSystem>, boot: &mut Boot, make: impl FnOnce(u64) -> Cmd) -> Job {
+        let id = shared.new_job("test");
+        // as `run` does: nothing follows a shutdown
+        if handle(ex, shared, make(id), &|_| Ok(()), boot) {
+            boot.sync(ex);
+        }
+        shared.snapshot.lock().unwrap().jobs[&id].clone()
+    }
+
+    fn enable(p: Profile, s: Secrets) -> impl FnOnce(u64) -> Cmd {
+        move |job| Cmd::Autostart { job, profile: Some((Box::new(p), s)) }
+    }
+
+    fn up(p: Profile, s: Secrets) -> impl FnOnce(u64) -> Cmd {
+        move |job| Cmd::Apply { job, profile: Box::new(p), secrets: s, uid: 1000, confirm: false }
+    }
+
+    const STOPS: &dyn Fn() -> bool = &|| false;
+    const RESTARTS: &dyn Fn() -> bool = &|| true;
+
+    /// A helper that ran the boot profile; returns the files it leaves.
+    fn ran(end: Option<&dyn Fn() -> bool>, down: bool) -> std::collections::BTreeMap<String, (String, u32)> {
+        let (shared, mut ex) = helper(Default::default());
+        let mut boot = Boot::new(&mut ex, end.unwrap_or(STOPS));
+        let (p, s) = boot_profile();
+        assert_eq!(step(&shared, &mut ex, &mut boot, enable(p.clone(), s.clone())).state, "done");
+        let j = step(&shared, &mut ex, &mut boot, up(p, s));
+        assert_eq!(j.state, "done", "{}", j.message);
+        assert!(ex.sys.files.contains_key(BOOT_UP));
+        if down {
+            step(&shared, &mut ex, &mut boot, |job| Cmd::Stop { job });
+        }
+        // (no `end`: killed, nothing of the helper runs)
+        if end.is_some() {
+            step(&shared, &mut ex, &mut boot, |_| Cmd::Shutdown);
+        }
+        ex.sys.files.clone()
+    }
+
+    fn restored(files: std::collections::BTreeMap<String, (String, u32)>, sessions: Vec<String>) -> bool {
+        let (shared, mut ex) = helper(files);
+        ex.sys.host.session_ifaces = sessions;
+        let mut boot = Boot::new(&mut ex, STOPS);
+        step(&shared, &mut ex, &mut boot, |job| Cmd::Restore { job });
+        ex.profile().is_some()
+    }
+
+    #[test]
+    fn the_boot_profile_comes_back_after_a_crash_or_a_restart_only() {
+        assert!(restored(ran(None, false), vec![]), "killed");
+        assert!(restored(ran(Some(RESTARTS), false), vec![]), "systemctl restart, needrestart");
+        assert!(!restored(ran(Some(STOPS), false), vec![]), "systemctl stop");
+        assert!(!restored(ran(None, true), vec![]), "taken down, then killed");
+        assert!(!restored(ran(Some(RESTARTS), true), vec![]), "taken down, then restarted");
+    }
+
+    /// `down` right after a crash: the stop is urgent and runs before the queued restore.
+    #[test]
+    fn a_stop_that_comes_before_the_restore_wins() {
+        let (shared, mut ex) = helper(ran(None, false));
+        let mut boot = Boot::new(&mut ex, STOPS);
+        step(&shared, &mut ex, &mut boot, |job| Cmd::Stop { job });
+        step(&shared, &mut ex, &mut boot, |job| Cmd::Restore { job });
+        assert!(ex.profile().is_none());
+    }
+
+    #[test]
+    fn a_card_with_a_remote_session_is_not_taken_back() {
+        let mut p = boot_profile().0;
+        p.radios[1].force_session_takeover = true;
+        let (shared, mut ex) = helper(Default::default());
+        let mut boot = Boot::new(&mut ex, STOPS);
+        let s = boot_profile().1;
+        step(&shared, &mut ex, &mut boot, enable(p.clone(), s.clone()));
+        step(&shared, &mut ex, &mut boot, up(p, s));
+        let files = ex.sys.files.clone();
+        assert!(restored(files.clone(), vec![]));
+        // the plan itself allows it (the flag): only the restore holds back
+        assert!(!restored(files, vec!["wlan2".into()]));
+    }
+
+    #[test]
+    fn the_marker_follows_what_is_confirmed() {
+        let (shared, mut ex) = helper(Default::default());
+        let mut boot = Boot::new(&mut ex, STOPS);
+        let (p, s) = boot_profile();
+        // up first, autostart switched on after it
+        step(&shared, &mut ex, &mut boot, up(p.clone(), s.clone()));
+        assert!(!ex.sys.files.contains_key(BOOT_UP));
+        step(&shared, &mut ex, &mut boot, enable(p.clone(), s.clone()));
+        assert!(ex.sys.files.contains_key(BOOT_UP));
+        // another profile, not yet kept: the boot profile is still the confirmed state
+        let mut other = p.clone();
+        other.networks.truncate(1);
+        let s2 = s.clone();
+        let o2 = other.clone();
+        step(&shared, &mut ex, &mut boot, move |job| Cmd::Apply {
+            job,
+            profile: Box::new(o2),
+            secrets: s2,
+            uid: 1000,
+            confirm: true,
+        });
+        assert!(ex.sys.files.contains_key(BOOT_UP));
+        // kept
+        step(&shared, &mut ex, &mut boot, up(other, s.clone()));
+        assert!(!ex.sys.files.contains_key(BOOT_UP), "the user runs something else");
+        step(&shared, &mut ex, &mut boot, up(p, s));
+        assert!(ex.sys.files.contains_key(BOOT_UP));
+        step(&shared, &mut ex, &mut boot, |job| Cmd::Autostart { job, profile: None });
+        assert!(!ex.sys.files.contains_key(BOOT_UP), "autostart off");
     }
 }

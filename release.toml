@@ -5,9 +5,8 @@ repo = "c0decave/axross-wifi-manager"
 [keys]
 pins = "security/release-keys.txt"
 format = "lines"
-# MAINTAINER: replace with the public half of your release key, the same line as in
-# security/release-keys.txt (docs/RELEASING.md). Never the private half.
-field_keys = ["REPLACE_WITH_BASE64_PUBLIC_KEY"]
+# The public half, as in security/release-keys.txt (docs/RELEASING.md). Never the private half.
+field_keys = ["POkMDP4zM6zz3Ir7xGyJ+XD3f9m+0qTAxj91G8ySDaY="]
 
 # [sums]: no version line; the file names below bind SHA256SUMS to the tag.
 
@@ -24,7 +23,11 @@ required = [
 ]
 
 [release]
+# 0.1.0 goes out as a GitHub pre-release (release.yml makes the draft so). The signer knows only tags
+# like vX.Y.Z-rc.1 as pre-releases and its --publish would turn the draft of vX.Y.Z into a full release:
+# sign without --publish and publish with gh (docs/RELEASING.md). publish_latest = false is the net.
 prerelease = false
+publish_latest = false
 
 [release.attest]
 workflow = ".github/workflows/release.yml"

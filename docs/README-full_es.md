@@ -46,12 +46,13 @@ Los scripts del archivo muestran cada fichero y preguntan antes; nunca sobrescri
 
 - Probado solo con radios simuladas. Las tarjetas y controladores reales (sobre todo las memorias USB Wi-Fi) pueden comportarse de otra forma.
 - No hay compilación para arm64.
-- Tras un fallo, el asistente limpia lo que dejó, pero no vuelve a levantar el perfil de arranque hasta el siguiente inicio.
+- Al pasar del archivo a un paquete (o al quitar e instalar de nuevo) el arranque automático queda desactivado: ejecuta otra vez `axross-wifi autostart enable NAME`.
+- Tras un fallo o reinicio del asistente, el perfil de arranque vuelve solo si era lo que estaba en marcha (no tras `down`, `systemctl stop` u otro perfil).
 - Ubuntu 22.04: el .deb no se instala allí (no existe el paquete dhcpcd-base); a partir de 24.04.
 - Cualquier usuario local puede leer el estado y el registro del asistente (nombres de red y reglas, sin contraseñas).
 - Los clientes de tus redes consultan el resolutor de nombres de tu equipo y pueden averiguar nombres que este conoce (VPN, /etc/hosts).
 - `apt remove` y `dnf remove` conservan el perfil de arranque con sus contraseñas: `sudo rm -rf /var/lib/axross-wifi` (o `apt purge`).
-- Si pierdes la red: `axross-wifi down` o `sudo systemctl stop axross-wifi-helper`; un reinicio lo deshace todo salvo el arranque automático (`sudo systemctl disable axross-wifi-autostart`).
+- Si pierdes la red: `sudo axross-wifi down` (por SSH, `axross-wifi` necesita `sudo`) o `sudo systemctl stop axross-wifi-helper`; un reinicio lo deshace todo salvo el arranque automático (`sudo systemctl disable axross-wifi-autostart`).
 
 ## Radios, perfiles, redes
 
@@ -74,6 +75,7 @@ Los scripts del archivo muestran cada fichero y preguntan antes; nunca sobrescri
 
 - `axross-wifi up lab` pregunta a polkit (tu contraseña) y levanta el perfil. Después pregunta: «¿Conservar estos cambios? Si no, todo vuelve al último estado confirmado en 30 s». «No» revierte al instante; sin respuesta revierte al agotarse el tiempo. Revertir afecta a **todo el cambio**: redes, programas, tarjetas tomadas, sysctl, rutas y el cortafuegos.
 - **Tu propia conexión:** una tarjeta que lleva ahora mismo una conexión desde otro equipo (tu sesión SSH, también a través de una VPN sobre esa tarjeta) no se toma nunca, salvo que el radio diga `force_session_takeover = true`, y entonces solo con la pregunta de conservar. La tarjeta que lleva tu internet sigue siendo tuya, salvo `allow_uplink_takeover = true`. Con `--yes`, un cambio que toma una tarjeta así nunca se conserva al instante.
+- Por SSH, en una consola simple o sin agente de polkit nadie puede pedir la contraseña: usa `sudo` (root tiene sus propios perfiles; `sudo axross-wifi down` no necesita ninguno).
 - `axross-wifi down` lo detiene todo y devuelve las tarjetas. Si el asistente se cae, limpia al arrancar de nuevo según su diario.
 - Sin inicio automático (`axross-wifi autostart enable NAME`) nada sobrevive a un reinicio.
 

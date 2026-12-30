@@ -79,6 +79,9 @@ pub fn localize(e: &str) -> String {
         tr("client.helper.not_running", &[]).text
     } else if e == BUSY {
         tr("client.helper.busy", &[]).text
+    } else if e.starts_with("AccessDenied: not authorized") || e.starts_with("AccessDenied: polkit") {
+        // over SSH, or without a polkit agent, nobody can be asked for the password
+        tr("client.helper.denied", &[("detail", arg(e))]).text
     } else if let Some(d) = e.strip_prefix(HELPER_PREFIX) {
         tr("client.helper.error", &[("detail", arg(d))]).text
     } else {
@@ -286,6 +289,15 @@ pub fn job_of(status: &serde_json::Value, id: u64) -> Option<Job> {
 #[cfg(test)]
 mod tests {
     /// Review 2 (N10): a hung read holds one thread, not one per poll.
+    #[test]
+    fn a_refusal_says_to_use_sudo() {
+        for e in ["AccessDenied: not authorized for io.github.c0decave.axross-wifi.apply", "AccessDenied: polkit: x"] {
+            let said = super::localize(e);
+            assert!(said.contains("sudo axross-wifi") && said.contains("SSH") && said.contains(e), "{said}");
+        }
+        assert_eq!(super::localize("AccessDenied: only root starts it"), "AccessDenied: only root starts it");
+    }
+
     #[test]
     fn one_read_at_a_time() {
         let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

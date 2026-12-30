@@ -13,7 +13,7 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf -- "$STAGE"' EXIT
 DIR="$STAGE/$NAME"
 "$HERE/scripts/stage_files.sh" "$BIN" "$DIR/root"
-install -m 0755 -- "$HERE/dist/install.sh" "$HERE/dist/uninstall.sh" "$HERE/dist/apparmor.sh" "$DIR/"
+install -m 0755 -- "$HERE/dist/install.sh" "$HERE/dist/uninstall.sh" "$HERE/dist/apparmor.sh" "$HERE/dist/notice.sh" "$DIR/"
 install -m 0644 -- "$HERE/dist/i18n.sh" "$HERE/LICENSE" "$HERE/README.md" "$HERE/THIRD_PARTY_LICENSES.md" "$DIR/"
 mkdir -p -- "$OUT"
 tar -C "$STAGE" --owner=0 --group=0 --numeric-owner --sort=name -czf "$OUT/$NAME.tar.gz" "$NAME"

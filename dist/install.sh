@@ -46,9 +46,12 @@ main() {
 
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  if [ -d "$HERE/root" ] && [ -z "$bin" ]; then
+  if [ -d "$HERE/root" ]; then
+    # the release archive installs what it holds, and runs nothing from outside itself
+    [ -z "$bin" ] || { msg usage_install >&2; die nothing_changed; }
     stage=$HERE/root
   else
+    [ -f "$HERE/../Cargo.toml" ] || die no_files "$HERE/root"
     bin=${bin:-target/release}
     [ -x "$bin/axross-wifi-helper" ] || die no_files "$bin"
     stage=$tmp/root
@@ -112,6 +115,7 @@ main() {
     PATH=$PATH:/usr/sbin:/sbin command -v "$p" >/dev/null 2>&1 || missing="$missing $p"
   done
   [ -z "$missing" ] || msg missing "$missing"
+  AXW_DESTDIR=$D "$D/usr/share/axross-wifi-manager/notice.sh"
   msg installed /usr/share/axross-wifi-manager/uninstall.sh
 }
 main "$@"

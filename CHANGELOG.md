@@ -4,12 +4,12 @@ axross-wifi-manager brings up and manages several Wi-Fi networks at once on Linu
 
 ## 0.1.0 - 2026-12-30
 
-The first release, a preview. Linux only (x86_64, systemd, glibc 2.34 or later).
+The first release, a preview (a GitHub pre-release). Linux only (x86_64, systemd, glibc 2.34 or later).
 
 **Read before installing:** it has been tried only with simulated radios (mac80211_hwsim), never on real Wi-Fi
 cards; try it where you can reach the machine without Wi-Fi. There is no arm64 build. The program does not look
 for updates. Every local user can read the helper's status and log; clients of your networks can ask your
-computer's name resolver. After a crash of the helper it cleans up, but the autostart profile comes back only at the next boot.
+computer's name resolver. After a crash or restart of the helper the autostart profile comes back only if it was what ran.
 If you lose the network: `axross-wifi down`, or `sudo systemctl stop axross-wifi-helper`.
 
 ### Release files
@@ -19,6 +19,12 @@ If you lose the network: `axross-wifi down`, or `sudo systemctl stop axross-wifi
 - Man pages, icons, `--self-test` in all three programs.
 
 ### Fixed (since the last preview state)
+- The autostart profile is brought up again after the helper crashed, was killed or was restarted (by
+  `needrestart` too), if it was what ran; never after `down` or `systemctl stop`, and not over a card that carries
+  a remote session.
+- Where polkit cannot ask (SSH, no agent), the refusal says to use `sudo`.
+- The archive's `install.sh` takes no folder argument (it could run a script lying beside the archive), and says
+  when autostart is off. The `.rpm` owns its documentation folder.
 - The helper under systemd lost its journal when it crashed, was killed or restarted (systemd removed
   `/run/axross-wifi`), so the next start could not undo what was left: interfaces, routes, forwarding settings,
   firewall tables, cards. The folder is now kept (`RuntimeDirectoryPreserve`).

@@ -39,12 +39,13 @@ Die Skripte des Archivs zeigen jede Datei und fragen erst; sie überschreiben ni
 
 - Nur mit simulierten Radios ausprobiert. Echte Karten und Treiber (vor allem USB-Sticks) können sich anders verhalten.
 - Kein arm64-Build.
-- Nach einem Absturz räumt der Helfer auf, startet das Autostart-Profil aber erst beim nächsten Systemstart wieder.
+- Beim Wechsel vom Archiv zum Paket (oder nach Entfernen und neuem Installieren) ist der Autostart aus: führe `axross-wifi autostart enable NAME` erneut aus.
+- Nach einem Absturz oder Neustart des Helfers kommt das Autostart-Profil nur wieder, wenn genau es lief (nicht nach `down`, `systemctl stop` oder einem anderen Profil).
 - Ubuntu 22.04: dort lässt sich das .deb nicht installieren (kein Paket dhcpcd-base); ab 24.04.
 - Jeder lokale Benutzer kann Zustand und Protokoll des Helfers lesen (Netzwerknamen und Regeln, keine Passwörter).
 - Clients deiner Netzwerke fragen den Namensdienst deines Rechners und können so Namen erfahren, die er kennt (VPN, /etc/hosts).
 - `apt remove` und `dnf remove` behalten das Autostart-Profil mit seinen Passwörtern: `sudo rm -rf /var/lib/axross-wifi` (oder `apt purge`).
-- Wenn du das Netz verlierst: `axross-wifi down` oder `sudo systemctl stop axross-wifi-helper`; ein Neustart macht alles rückgängig außer dem Autostart (`sudo systemctl disable axross-wifi-autostart`).
+- Wenn du das Netz verlierst: `sudo axross-wifi down` (über SSH braucht `axross-wifi` immer `sudo`) oder `sudo systemctl stop axross-wifi-helper`; ein Neustart macht alles rückgängig außer dem Autostart (`sudo systemctl disable axross-wifi-autostart`).
 
 ## Schnellstart
 

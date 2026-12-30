@@ -46,6 +46,8 @@ main() {
     case $answer in j|J|y|Y|t|T|s|S) ;; *) die nothing_changed ;; esac
   fi
 
+  # a helper that starts later (an installation again) brings nothing back
+  rm -f "$D/run/axross-wifi/boot-up"
   if [ -z "$D" ] && [ -d /run/systemd/system ]; then
     systemctl disable axross-wifi-autostart.service 2>/dev/null || true
     systemctl stop axross-wifi-autostart.service 2>/dev/null || true
@@ -78,6 +80,7 @@ main() {
   if [ -d "$D/var/lib/axross-wifi" ]; then
     if [ "$purge" = 1 ]; then rm -rf "$D/var/lib/axross-wifi"; else msg kept_state /var/lib/axross-wifi; fi
   fi
+  [ ! -f "$D/var/lib/axross-wifi/autostart.toml" ] || msg autostart_off
   msg user_files
   msg removed
 }

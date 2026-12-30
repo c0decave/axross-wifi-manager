@@ -76,12 +76,13 @@ The archive scripts list every file and ask first; they never overwrite a file t
 
 - Tried only with simulated radios. Real cards and drivers (USB sticks above all) may behave differently.
 - No arm64 build.
-- After a crash of the helper it cleans up, but the autostart profile is not brought up again until the next boot.
+- Moving from the archive to a package (or removing and installing again) switches autostart off: run `axross-wifi autostart enable NAME` again.
+- After a crash or restart of the helper the autostart profile is brought up again only if it was what ran (not after `down`, `systemctl stop`, or another profile).
 - Ubuntu 22.04: the .deb does not install there (no dhcpcd-base package); 24.04 and later.
 - Every local user can read the helper's status and log (network names and rules, no passwords).
 - Clients of your networks ask your computer's name resolver, so they can learn names it knows (VPN, /etc/hosts).
 - `apt remove` and `dnf remove` keep the autostart profile with its passwords: `sudo rm -rf /var/lib/axross-wifi` (or `apt purge`).
-- If you lose the network: `axross-wifi down`, or `sudo systemctl stop axross-wifi-helper`; a reboot undoes everything except autostart (`sudo systemctl disable axross-wifi-autostart`).
+- If you lose the network: `sudo axross-wifi down` (over SSH `axross-wifi` needs `sudo`), or `sudo systemctl stop axross-wifi-helper`; a reboot undoes everything except autostart (`sudo systemctl disable axross-wifi-autostart`).
 
 From source (Rust 1.95 or newer):
 
@@ -307,6 +308,8 @@ axross-wifi net down lab guest    # one network off; the rest keeps running
 axross-wifi down            # everything off, cards handed back
 ```
 
+**Over SSH, on a plain console, or without a polkit agent** nobody can ask you for the password, so `up`, `down` and every other change is refused: run them with `sudo`. Root has profiles and secrets of its own (`/root/.config/axross-wifi/`); `sudo -E` with your folder is refused. `sudo axross-wifi down` needs no profile.
+
 **Keep or revert.** When anything changes, `up` asks:
 
 > Keep these changes? Everything goes back to the last confirmed state in 30 s otherwise [y/N]
@@ -365,6 +368,8 @@ axross-wifi autostart disable
 ```
 
 Without autostart, nothing survives a reboot.
+
+If the helper crashes, is killed or is restarted (also by `needrestart` after a library update), it brings the autostart profile up again when that was what ran: not after `down`, not after `systemctl stop`, not while you keep another profile running, and not over a card that carries a remote session at that moment. Moving from the archive to a package, or removing and installing again, switches autostart off: enable it again.
 
 ## The GUI
 
