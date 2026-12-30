@@ -30,10 +30,22 @@ pub const AUTOSTART_PROFILE: &str = "/var/lib/axross-wifi/autostart.toml";
 pub const AUTOSTART_SECRETS: &str = "/var/lib/axross-wifi/autostart.secrets.toml";
 pub const AUTOSTART_UNIT: &str = "axross-wifi-autostart.service";
 
-/// Present while the confirmed state is the boot profile: a helper that starts and finds it
-/// brings the profile up again (it crashed, was killed, or was restarted, by needrestart after a
-/// library update for example). `/run` is empty after a boot, where the autostart unit does it.
+/// Kept while the confirmed state is the boot profile: `up SECONDS` since the boot, rewritten
+/// every few seconds; `restart SECONDS` is what a helper that systemd restarts leaves for its
+/// successor. A helper brings the profile up again only if the mark is fresh and it was started
+/// by the service's own restart (systemd after a crash, or the handover): never because some
+/// later D-Bus call started it. `/run` is empty after a boot, where the autostart unit does it.
 pub const BOOT_UP: &str = "/run/axross-wifi/boot-up";
+/// When the boot profile was restored (seconds since the boot, one per line).
+pub const RESTORES: &str = "/run/axross-wifi/restores";
+/// A mark older than this is not believed.
+const FRESH_SECS: u64 = 30;
+const HEARTBEAT_SECS: u64 = 5;
+/// At most so many restores in [`RESTORE_WINDOW_SECS`]; then the profile stays down.
+const MAX_RESTORES: usize = 3;
+const RESTORE_WINDOW_SECS: u64 = 600;
+/// A restore waits this long, so that a `down` given right after a crash comes first.
+pub const RESTORE_DELAY: Duration = Duration::from_secs(5);
 /// Queued work at most (apply, autostart).
 pub const WORK_QUEUE: usize = 8;
 /// Scans queued or running at most, in all.
@@ -125,6 +137,18 @@ pub struct Shared {
     pub snapshot: Mutex<Snapshot>,
     pub log: Arc<Mutex<Log>>,
     pub next_job: AtomicU64,
+    /// `Stop` calls that have arrived and are not decided (polkit may ask): no restore meanwhile.
+    stops: AtomicU64,
+    restore_delay: Mutex<Duration>,
+}
+
+/// Holds a restore back while a stop is being decided.
+pub struct StopHold<'a>(&'a Shared);
+
+impl Drop for StopHold<'_> {
+    fn drop(&mut self) {
+        self.0.stops.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 pub struct Queues {
@@ -143,8 +167,15 @@ impl Shared {
             snapshot: Mutex::new(Snapshot::default()),
             log,
             next_job: AtomicU64::new(1),
+            stops: AtomicU64::new(0),
+            restore_delay: Mutex::new(RESTORE_DELAY),
         };
         (s, Queues { urgent: ur, work: wr })
+    }
+
+    pub fn hold_restore(&self) -> StopHold<'_> {
+        self.stops.fetch_add(1, Ordering::SeqCst);
+        StopHold(self)
     }
 
     /// A sender the signal handler can use (urgent).
@@ -300,6 +331,8 @@ pub struct Boot<'a> {
     stored: Option<u64>,
     /// [`BOOT_UP`] was written for it.
     up: bool,
+    /// When it was last written.
+    beat: u64,
     /// Whether the stop under way is the first half of a restart.
     restarting: &'a dyn Fn() -> bool,
 }
@@ -307,7 +340,10 @@ pub struct Boot<'a> {
 fn tag_of(profile: &Profile, secrets: &Secrets) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    profile.to_toml().hash(&mut h);
+    // (where the nodes sit on the window's canvas is not part of what runs)
+    let mut p = profile.clone();
+    p.layout.clear();
+    p.to_toml().hash(&mut h);
     secrets.to_toml().hash(&mut h);
     h.finish()
 }
@@ -321,22 +357,24 @@ fn stored_boot<S: System>(ex: &mut Executor<S>) -> Result<(Profile, Secrets), St
 impl<'a> Boot<'a> {
     pub fn new<S: System>(ex: &mut Executor<S>, restarting: &'a dyn Fn() -> bool) -> Boot<'a> {
         let stored = stored_boot(ex).ok().map(|(p, s)| tag_of(&p, &s));
-        Boot { stored, up: false, restarting }
+        Boot { stored, up: false, beat: 0, restarting }
     }
 
-    /// Write or remove the marker when the confirmed state starts or stops being the boot
-    /// profile. Only on a change: a marker left by the helper before this one stays for
-    /// [`Cmd::Restore`].
+    /// Write or remove the mark when the confirmed state starts or stops being the boot profile,
+    /// and keep it fresh. Nothing while there is nothing to say: a mark left by the helper before
+    /// this one is [`Boot::take_marker`]'s.
     fn sync<S: System>(&mut self, ex: &mut Executor<S>) {
         let up = self.stored.is_some() && ex.confirmed_tag() == self.stored;
-        if up == self.up {
+        if !up {
+            if self.up {
+                self.forget(ex);
+            }
             return;
         }
-        self.up = up;
-        if up {
-            let _ = ex.sys.write_file(BOOT_UP, "", 0o600);
-        } else {
-            self.forget(ex);
+        let Some(now) = ex.sys.boot_secs() else { return };
+        if !self.up || now.saturating_sub(self.beat) >= HEARTBEAT_SECS {
+            self.up = ex.sys.write_file(BOOT_UP, &format!("up {now}"), 0o600).is_ok();
+            self.beat = now;
         }
     }
 
@@ -344,6 +382,47 @@ impl<'a> Boot<'a> {
         self.up = false;
         let _ = ex.sys.remove_file(BOOT_UP);
     }
+
+    /// At the start, once: whether the profile is to be restored. The mark is removed in any
+    /// case, so a crash before the restore is done is not tried again. In doubt: no.
+    fn take_marker<S: System>(&mut self, ex: &mut Executor<S>, auto_restarted: bool) -> bool {
+        let Ok(Some(mark)) = ex.sys.read_file(BOOT_UP) else { return false };
+        self.forget(ex);
+        let now = ex.sys.boot_secs();
+        let mut words = mark.split_whitespace();
+        let kind = words.next().unwrap_or_default();
+        let at: Option<u64> = words.next().and_then(|w| w.parse().ok());
+        let fresh = matches!((now, at), (Some(now), Some(at)) if now >= at && now - at <= FRESH_SECS);
+        if !fresh || !(kind == "restart" || (kind == "up" && auto_restarted)) {
+            ex.log_line("the boot profile ran before, but this start is not the service's own restart: left down");
+            return false;
+        }
+        true
+    }
+}
+
+/// Count this restore; an error once there were too many (a helper that keeps crashing must
+/// not take the cards again and again).
+fn count_restore<S: System>(ex: &mut Executor<S>) -> Result<(), String> {
+    let now = ex.sys.boot_secs().ok_or("the time since the boot is unknown")?;
+    let mut times: Vec<u64> = ex
+        .sys
+        .read_file(RESTORES)?
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.parse().ok())
+        .filter(|t| now.saturating_sub(*t) < RESTORE_WINDOW_SECS)
+        .collect();
+    if times.len() >= MAX_RESTORES {
+        return Err(format!(
+            "the helper was restarted {MAX_RESTORES} times within {} minutes: the boot profile stays down, everything is \
+             undone. See `journalctl -u axross-wifi-helper`, then bring it up with `axross-wifi up`",
+            RESTORE_WINDOW_SECS / 60
+        ));
+    }
+    times.push(now);
+    let text: String = times.iter().map(|t| format!("{t}\n")).collect();
+    ex.sys.write_file(RESTORES, &text, 0o600)
 }
 
 /// The boot profile again, after the helper was restarted. Never over a card that carries a
@@ -454,13 +533,10 @@ fn handle<S: System>(
             }
         }
         Cmd::Restore { job } => {
-            // (a stop that came first has removed the marker)
-            if ex.profile().is_none() && matches!(ex.sys.read_file(BOOT_UP), Ok(Some(_))) {
+            if ex.profile().is_none() {
                 set_job(shared, job, "running", "", None);
-                // consumed first: a profile that brings the helper down is not tried for ever
-                boot.forget(ex);
                 ex.log_line("the helper was restarted: bringing the boot profile up again");
-                match restore(ex) {
+                match count_restore(ex).and_then(|_| restore(ex)) {
                     Ok(()) => set_job(shared, job, "done", "boot profile restored", None),
                     Err(e) => {
                         ex.log_line(&format!("the boot profile was not restored: {e}"));
@@ -472,11 +548,14 @@ fn handle<S: System>(
             }
         }
         Cmd::Shutdown => {
-            // a restart keeps the marker for the next helper; a stop takes the profile down
-            if !(boot.restarting)() {
-                boot.forget(ex);
-            }
+            // a restart hands the profile over to the next helper; a stop takes it down
+            let hand_over = boot.up && (boot.restarting)();
+            boot.forget(ex);
             ex.stop_all();
+            // (written after the tear-down, which may take long: the successor wants it fresh)
+            if hand_over && let Some(now) = ex.sys.boot_secs() {
+                let _ = ex.sys.write_file(BOOT_UP, &format!("restart {now}"), 0o600);
+            }
             return false;
         }
     }
@@ -492,8 +571,11 @@ pub fn run<S: System>(
     idle_exit: Option<Duration>,
     managers: &dyn Fn(bool) -> Result<(), String>,
     restarting: &dyn Fn() -> bool,
+    auto_restarted: bool,
 ) {
     let mut boot = Boot::new(&mut ex, restarting);
+    let delay = shared.restore_delay.lock().map(|d| *d).unwrap_or(RESTORE_DELAY);
+    let mut restore_at = boot.take_marker(&mut ex, auto_restarted).then(|| Instant::now() + delay);
     let mut idle_ms: u64 = 0;
     loop {
         // urgent first, always
@@ -514,6 +596,9 @@ pub fn run<S: System>(
         };
         match cmd {
             Some(c) => {
+                if matches!(c, Cmd::Stop { .. }) {
+                    restore_at = None;
+                }
                 idle_ms = 0;
                 if !handle(&mut ex, &shared, c, managers, &mut boot) {
                     update(&mut ex, &shared);
@@ -524,9 +609,29 @@ pub fn run<S: System>(
         }
         // an urgent answer that came in meanwhile counts before the deadline
         while let Ok(c) = q.urgent.try_recv() {
+            if matches!(c, Cmd::Stop { .. }) {
+                restore_at = None;
+            }
             if !handle(&mut ex, &shared, c, managers, &mut boot) {
                 update(&mut ex, &shared);
                 return;
+            }
+        }
+        if restore_at.is_some_and(|t| Instant::now() >= t) {
+            // (read before the queue is emptied: a stop is queued before its hold ends)
+            let held = shared.stops.load(Ordering::SeqCst) > 0;
+            while let Ok(c) = q.urgent.try_recv() {
+                if matches!(c, Cmd::Stop { .. }) {
+                    restore_at = None;
+                }
+                if !handle(&mut ex, &shared, c, managers, &mut boot) {
+                    update(&mut ex, &shared);
+                    return;
+                }
+            }
+            if !held && restore_at.take().is_some() {
+                let job = shared.new_job("restore");
+                handle(&mut ex, &shared, Cmd::Restore { job }, managers, &mut boot);
             }
         }
         ex.tick();
@@ -642,7 +747,7 @@ mod tests {
             .queue("apply", |job| Cmd::Apply { job, profile: Box::new(profile), secrets, uid: 1000, confirm: true })
             .unwrap();
         let s2 = shared.clone();
-        let t = std::thread::spawn(move || run(ex, s2, q, None, &|_| Ok(()), &|| false));
+        let t = std::thread::spawn(move || run(ex, s2, q, None, &|_| Ok(()), &|| false, false));
         let job = wait_job(&shared, j);
         assert_eq!(job.state, "done", "{}", job.message);
         let id = job.confirm_id.expect("a confirmation id");
@@ -711,7 +816,7 @@ mod tests {
             .unwrap();
         let s = shared.queue("stop", |job| Cmd::Stop { job }).unwrap();
         let s2 = shared.clone();
-        let t = std::thread::spawn(move || run(ex, s2, q, None, &|_| Ok(()), &|| false));
+        let t = std::thread::spawn(move || run(ex, s2, q, None, &|_| Ok(()), &|| false, false));
         assert_eq!(wait_job(&shared, s).state, "done");
         assert_eq!(wait_job(&shared, a).state, "done");
         let mut status: serde_json::Value = serde_json::Value::Null;
@@ -789,12 +894,16 @@ mod tests {
         move |job| Cmd::Apply { job, profile: Box::new(p), secrets: s, uid: 1000, confirm: false }
     }
 
+    type Files = std::collections::BTreeMap<String, (String, u32)>;
+
     const STOPS: &dyn Fn() -> bool = &|| false;
     const RESTARTS: &dyn Fn() -> bool = &|| true;
 
-    /// A helper that ran the boot profile; returns the files it leaves.
-    fn ran(end: Option<&dyn Fn() -> bool>, down: bool) -> std::collections::BTreeMap<String, (String, u32)> {
+    /// A helper that ran the boot profile; returns the files it leaves. `end`: how it was
+    /// stopped (`None`: killed, nothing of it runs).
+    fn ran(end: Option<&dyn Fn() -> bool>, down: bool) -> Files {
         let (shared, mut ex) = helper(Default::default());
+        ex.sys.boot = 100;
         let mut boot = Boot::new(&mut ex, end.unwrap_or(STOPS));
         let (p, s) = boot_profile();
         assert_eq!(step(&shared, &mut ex, &mut boot, enable(p.clone(), s.clone())).state, "done");
@@ -804,38 +913,123 @@ mod tests {
         if down {
             step(&shared, &mut ex, &mut boot, |job| Cmd::Stop { job });
         }
-        // (no `end`: killed, nothing of the helper runs)
         if end.is_some() {
             step(&shared, &mut ex, &mut boot, |_| Cmd::Shutdown);
         }
         ex.sys.files.clone()
     }
 
-    fn restored(files: std::collections::BTreeMap<String, (String, u32)>, sessions: Vec<String>) -> bool {
+    /// The next helper on these files, at `now`; returns it too.
+    fn start(files: Files, now: u64, auto: bool, sessions: Vec<String>) -> (bool, Files) {
         let (shared, mut ex) = helper(files);
+        ex.sys.boot = now;
         ex.sys.host.session_ifaces = sessions;
         let mut boot = Boot::new(&mut ex, STOPS);
-        step(&shared, &mut ex, &mut boot, |job| Cmd::Restore { job });
-        ex.profile().is_some()
+        if boot.take_marker(&mut ex, auto) {
+            step(&shared, &mut ex, &mut boot, |job| Cmd::Restore { job });
+        }
+        (ex.profile().is_some(), ex.sys.files.clone())
+    }
+
+    fn restored(files: Files, sessions: Vec<String>) -> bool {
+        start(files, 106, true, sessions).0
     }
 
     #[test]
     fn the_boot_profile_comes_back_after_a_crash_or_a_restart_only() {
-        assert!(restored(ran(None, false), vec![]), "killed");
-        assert!(restored(ran(Some(RESTARTS), false), vec![]), "systemctl restart, needrestart");
-        assert!(!restored(ran(Some(STOPS), false), vec![]), "systemctl stop");
-        assert!(!restored(ran(None, true), vec![]), "taken down, then killed");
-        assert!(!restored(ran(Some(RESTARTS), true), vec![]), "taken down, then restarted");
+        assert!(start(ran(None, false), 106, true, vec![]).0, "killed, restarted by systemd");
+        assert!(start(ran(Some(RESTARTS), false), 101, false, vec![]).0, "systemctl restart, needrestart");
+        assert!(!start(ran(Some(STOPS), false), 101, true, vec![]).0, "systemctl stop");
+        assert!(!start(ran(None, true), 106, true, vec![]).0, "taken down, then killed");
+        assert!(!start(ran(Some(RESTARTS), true), 101, true, vec![]).0, "taken down, then restarted");
     }
 
-    /// `down` right after a crash: the stop is urgent and runs before the queued restore.
+    /// N1: stopped while it was dead (no code ran): whatever starts it later, it stays down.
     #[test]
-    fn a_stop_that_comes_before_the_restore_wins() {
-        let (shared, mut ex) = helper(ran(None, false));
+    fn a_later_start_does_not_bring_the_profile_up() {
+        let (up, files) = start(ran(None, false), 106, false, vec![]);
+        assert!(!up, "started by a D-Bus call, not by systemd's restart");
+        assert!(!files.contains_key(BOOT_UP), "and the mark is gone for good");
+        assert!(!start(ran(None, false), 100 + FRESH_SECS + 1, true, vec![]).0, "an old mark");
+        assert!(!start(ran(Some(RESTARTS), false), 3600, false, vec![]).0, "an old handover");
+    }
+
+    /// N1: the running helper keeps the mark fresh.
+    #[test]
+    fn the_mark_is_kept_fresh() {
+        let (shared, mut ex) = helper(Default::default());
         let mut boot = Boot::new(&mut ex, STOPS);
-        step(&shared, &mut ex, &mut boot, |job| Cmd::Stop { job });
-        step(&shared, &mut ex, &mut boot, |job| Cmd::Restore { job });
-        assert!(ex.profile().is_none());
+        let (p, s) = boot_profile();
+        step(&shared, &mut ex, &mut boot, enable(p.clone(), s.clone()));
+        step(&shared, &mut ex, &mut boot, up(p, s));
+        ex.sys.boot = 5000;
+        boot.sync(&mut ex);
+        assert_eq!(ex.sys.files[BOOT_UP].0, "up 5000");
+    }
+
+    /// N2: crash after crash, three restores, then it stays down.
+    #[test]
+    fn restores_are_limited() {
+        let mut files = ran(None, false);
+        let mut ups = Vec::new();
+        for i in 0..6 {
+            let now = 106 + i * 10;
+            let (up, mut left) = start(files.clone(), now, true, vec![]);
+            ups.push(up);
+            // it crashed again: the mark it wrote while up (or would have)
+            left.insert(BOOT_UP.into(), (format!("up {}", now + 5), 0o600));
+            files = left;
+        }
+        assert_eq!(ups, [true, true, true, false, false, false]);
+        files.insert(BOOT_UP.into(), ("up 2000".into(), 0o600));
+        assert!(start(files, 2001, true, vec![]).0, "ten quiet minutes later");
+    }
+
+    /// N3: `down` right after a crash comes before the restore, also while polkit still asks.
+    #[test]
+    fn a_stop_under_way_holds_the_restore_back() {
+        for stops in [false, true] {
+            let (shared, q, ex) = setup();
+            let mut ex = ex;
+            ex.sys.files = ran(None, false);
+            ex.sys.boot = 106;
+            *shared.restore_delay.lock().unwrap() = Duration::from_millis(200);
+            let hold = shared.hold_restore();
+            let s2 = shared.clone();
+            let t = std::thread::spawn(move || run(ex, s2, q, None, &|_| Ok(()), &|| false, true));
+            std::thread::sleep(Duration::from_millis(600));
+            assert!(shared.snapshot.lock().unwrap().jobs.is_empty(), "held: no restore yet");
+            if stops {
+                let j = shared.queue("stop", |job| Cmd::Stop { job }).unwrap();
+                assert_eq!(wait_job(&shared, j).state, "done");
+            }
+            drop(hold);
+            std::thread::sleep(Duration::from_millis(600));
+            let restored = shared.snapshot.lock().unwrap().jobs.values().any(|j| j.what == "restore");
+            assert_eq!(restored, !stops, "a stop cancels it; a refused one only delays it");
+            shared.queue("shutdown", |_| Cmd::Shutdown).unwrap();
+            t.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn the_stop_call_holds_the_restore_before_polkit_is_asked() {
+        let service = include_str!("service.rs");
+        let stop = &service[service.find("async fn stop(").unwrap()..];
+        assert!(stop.find("hold_restore()").unwrap() < stop.find("authorize(").unwrap());
+    }
+
+    /// N4: moving a node on the canvas is not another setup.
+    #[test]
+    fn a_moved_node_keeps_the_mark() {
+        let (shared, mut ex) = helper(Default::default());
+        let mut boot = Boot::new(&mut ex, STOPS);
+        let (p, s) = boot_profile();
+        step(&shared, &mut ex, &mut boot, enable(p.clone(), s.clone()));
+        let mut moved = p;
+        moved.layout.insert("net:guest".into(), [10.0, 20.0]);
+        step(&shared, &mut ex, &mut boot, up(moved, s));
+        assert!(ex.sys.files.contains_key(BOOT_UP));
     }
 
     #[test]
@@ -843,6 +1037,7 @@ mod tests {
         let mut p = boot_profile().0;
         p.radios[1].force_session_takeover = true;
         let (shared, mut ex) = helper(Default::default());
+        ex.sys.boot = 100;
         let mut boot = Boot::new(&mut ex, STOPS);
         let s = boot_profile().1;
         step(&shared, &mut ex, &mut boot, enable(p.clone(), s.clone()));

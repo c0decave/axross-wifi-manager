@@ -352,6 +352,13 @@ class Packing(Base):
                           (ROOT / ".github/workflows/release.yml").read_text())
 
 
+class ReleaseNotes(unittest.TestCase):
+    def test_the_recovery_command_has_sudo(self):
+        notes = (ROOT / "CHANGELOG.md").read_text()
+        self.assertIn("`sudo axross-wifi down`", notes)
+        self.assertNotIn("network: `axross-wifi down`", notes)
+
+
 class PreRelease(unittest.TestCase):
     """0.1.0 is published as a pre-release, by gh: the shared signer's --publish would not."""
 

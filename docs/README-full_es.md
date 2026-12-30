@@ -47,7 +47,7 @@ Los scripts del archivo muestran cada fichero y preguntan antes; nunca sobrescri
 - Probado solo con radios simuladas. Las tarjetas y controladores reales (sobre todo las memorias USB Wi-Fi) pueden comportarse de otra forma.
 - No hay compilación para arm64.
 - Al pasar del archivo a un paquete (o al quitar e instalar de nuevo) el arranque automático queda desactivado: ejecuta otra vez `axross-wifi autostart enable NAME`.
-- Tras un fallo o reinicio del asistente, el perfil de arranque vuelve solo si era lo que estaba en marcha (no tras `down`, `systemctl stop` u otro perfil).
+- Tras un fallo o reinicio del asistente, el perfil de arranque vuelve solo si era lo que estaba en marcha, como máximo 3 veces en 10 minutos (no tras `down`, `systemctl stop` u otro perfil).
 - Ubuntu 22.04: el .deb no se instala allí (no existe el paquete dhcpcd-base); a partir de 24.04.
 - Cualquier usuario local puede leer el estado y el registro del asistente (nombres de red y reglas, sin contraseñas).
 - Los clientes de tus redes consultan el resolutor de nombres de tu equipo y pueden averiguar nombres que este conoce (VPN, /etc/hosts).

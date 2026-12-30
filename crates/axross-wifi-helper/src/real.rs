@@ -1229,6 +1229,10 @@ impl System for RealSystem {
     fn now_ms(&mut self) -> u64 {
         self.start.elapsed().as_millis() as u64
     }
+
+    fn boot_secs(&mut self) -> Option<u64> {
+        fs::read_to_string("/proc/uptime").ok()?.split(['.', ' ']).next()?.parse().ok()
+    }
 }
 
 #[cfg(test)]

@@ -745,8 +745,11 @@ There is **no** tokio, no argument-parsing crate (the CLI parses by hand; every 
 
 ## Autostart after a helper restart
 
-The marker `/run/axross-wifi/boot-up` exists while the confirmed state is the stored boot profile (same profile
-and secrets). A helper that finds it at start applies the stored profile (unattended, as at boot), unless a
-remote session is on a card it would take. `down`, `autostart disable`, another kept profile, `--cleanup` and the
-removal scripts delete it; so does a stop, while a restart (systemd's job on the unit) keeps it. It is deleted
-before the restore, so a profile that brings the helper down is tried once.
+`/run/axross-wifi/boot-up` is kept while the confirmed state is the stored boot profile (same profile and secrets,
+the canvas layout aside): `up SECONDS`, rewritten every 5 s. A helper that starts restores the profile only if the
+mark is younger than 30 s and either systemd restarted it (`NRestarts` above zero) or the helper before it was
+restarted by a job and left `restart SECONDS`. A later D-Bus activation finds a stale mark or a zero counter and
+stays down. The mark is removed at that decision, so a crash during the restore is tried once; at most 3 restores
+in 10 minutes. The restore waits 5 s and is held while a `Stop` is being authorised, which cancels it. It also
+stays down when a card it would take carries a remote session. `down`, `autostart disable`, another kept profile,
+a stop, `--cleanup` and the removal scripts delete the mark.

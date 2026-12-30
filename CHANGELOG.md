@@ -10,7 +10,7 @@ The first release, a preview (a GitHub pre-release). Linux only (x86_64, systemd
 cards; try it where you can reach the machine without Wi-Fi. There is no arm64 build. The program does not look
 for updates. Every local user can read the helper's status and log; clients of your networks can ask your
 computer's name resolver. After a crash or restart of the helper the autostart profile comes back only if it was what ran.
-If you lose the network: `axross-wifi down`, or `sudo systemctl stop axross-wifi-helper`.
+If you lose the network: `sudo axross-wifi down`, or `sudo systemctl stop axross-wifi-helper`.
 
 ### Release files
 - A `.deb`, an `.rpm` and an archive with `install.sh` / `uninstall.sh` (both list what they do, never overwrite
@@ -20,8 +20,8 @@ If you lose the network: `axross-wifi down`, or `sudo systemctl stop axross-wifi
 
 ### Fixed (since the last preview state)
 - The autostart profile is brought up again after the helper crashed, was killed or was restarted (by
-  `needrestart` too), if it was what ran; never after `down` or `systemctl stop`, and not over a card that carries
-  a remote session.
+  `needrestart` too), if it was what ran; only by the service's own restart, at most 3 times in 10 minutes, never
+  after `down` or `systemctl stop`, and not over a card that carries a remote session.
 - Where polkit cannot ask (SSH, no agent), the refusal says to use `sudo`.
 - The archive's `install.sh` takes no folder argument (it could run a script lying beside the archive), and says
   when autostart is off. The `.rpm` owns its documentation folder.

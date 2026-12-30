@@ -25,6 +25,8 @@ pub struct FakeSystem {
     pub bss_of: BTreeMap<Pid, Vec<String>>,
     pub next_pid: Pid,
     pub now: u64,
+    /// Seconds since the boot.
+    pub boot: u64,
     /// Fail the first call whose op text contains this.
     pub fail_on: Option<String>,
     pub gateways: BTreeMap<String, std::net::IpAddr>,
@@ -364,5 +366,8 @@ impl System for FakeSystem {
     }
     fn now_ms(&mut self) -> u64 {
         self.now
+    }
+    fn boot_secs(&mut self) -> Option<u64> {
+        Some(self.boot)
     }
 }

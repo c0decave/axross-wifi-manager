@@ -23,16 +23,26 @@ for _ in $(seq 1 30); do
 done
 systemctl is-active --quiet axross-wifi-helper.service || fail "not restarted after a kill"
 [ -f /run/axross-wifi/ci-marker ] || fail "the journal folder was removed when the helper was killed"
-# the marker of a running boot profile: a restart keeps it (and the new helper tries the restore),
-# a stop removes it
-touch /run/axross-wifi/boot-up
-systemctl restart axross-wifi-helper.service
-sleep 2
-journalctl -u axross-wifi-helper --no-pager | grep -q 'boot profile was not restored' || fail "a restart did not try the restore"
-touch /run/axross-wifi/boot-up
+# the mark of a running boot profile (there is no profile here, so a restore only says it failed)
+mark() { echo "up $(cut -d. -f1 /proc/uptime)" > /run/axross-wifi/boot-up; }
+restores() { journalctl -u axross-wifi-helper --no-pager | grep -c 'boot profile was not restored' || true; }
+call() { busctl --system call io.github.c0decave.AxrossWifi1 /io/github/c0decave/AxrossWifi1 org.freedesktop.DBus.Peer Ping >/dev/null; }
+# systemd's own restart after a crash tries the restore
+before=$(restores)
+mark
+systemctl kill --signal=KILL axross-wifi-helper.service
+sleep 20
+[ "$(restores)" -gt "$before" ] || fail "systemd's restart did not try the restore"
+# a stop while it is dead, then a D-Bus activation: it must stay down
+before=$(restores)
+mark
+systemctl kill --signal=KILL axross-wifi-helper.service
+sleep 1
 systemctl stop axross-wifi-helper.service
-[ ! -e /run/axross-wifi/boot-up ] || fail "a stop kept the marker"
-systemctl start axross-wifi-helper.service || fail "the helper does not start again"
+call || fail "the helper is not activated over D-Bus"
+sleep 12
+[ "$(restores)" = "$before" ] || fail "a D-Bus activation after a stop tried the restore"
+[ ! -e /run/axross-wifi/boot-up ] || fail "the mark stayed"
 apt-get purge -y -qq axross-wifi-manager >/dev/null
 ! systemctl is-active --quiet axross-wifi-helper.service || fail "still running after the removal"
 [ ! -e /usr/libexec/axross-wifi-helper ] || fail "helper still there"

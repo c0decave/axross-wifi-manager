@@ -277,6 +277,29 @@ impl Managers {
         jobs.is_some_and(|j| restart_job(j.iter().map(|x| (x.1.as_str(), x.2.as_str()))))
     }
 
+    /// Whether systemd started our unit by its own `Restart=` (its restart counter, which a
+    /// manual stop or start sets back to zero): not for a D-Bus activation after a stop.
+    pub fn helper_was_auto_restarted(&self) -> bool {
+        let count = || -> Option<u32> {
+            let mgr = self.proxy(
+                "org.freedesktop.systemd1",
+                "/org/freedesktop/systemd1",
+                "org.freedesktop.systemd1.Manager",
+            )?;
+            let unit: OwnedObjectPath = mgr.call("LoadUnit", &("axross-wifi-helper.service",)).ok()?;
+            Proxy::new(
+                self.conn.as_ref()?,
+                "org.freedesktop.systemd1",
+                unit.as_str(),
+                "org.freedesktop.systemd1.Service",
+            )
+            .ok()?
+            .get_property("NRestarts")
+            .ok()
+        };
+        count().is_some_and(|n| n > 0)
+    }
+
     /// Enable or disable a systemd unit file (autostart).
     pub fn systemd_enable(&self, unit: &str, enable: bool) -> Result<(), String> {
         let p = self

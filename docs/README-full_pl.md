@@ -47,7 +47,7 @@ Skrypty z archiwum pokazują każdy plik i najpierw pytają; nigdy nie nadpisuj�
 - Sprawdzony tylko na symulowanych radiach. Prawdziwe karty i sterowniki (zwłaszcza klucze USB) mogą zachowywać się inaczej.
 - Brak wersji arm64.
 - Po przejściu z archiwum na pakiet (albo po usunięciu i ponownej instalacji) autostart jest wyłączony: uruchom ponownie `axross-wifi autostart enable NAME`.
-- Po awarii lub restarcie pomocnika profil autostartu wraca tylko wtedy, gdy to właśnie on działał (nie po `down`, `systemctl stop` ani innym profilu).
+- Po awarii lub restarcie pomocnika profil autostartu wraca tylko wtedy, gdy to właśnie on działał, najwyżej 3 razy w 10 minut (nie po `down`, `systemctl stop` ani innym profilu).
 - Ubuntu 22.04: pakiet .deb się tam nie zainstaluje (brak pakietu dhcpcd-base); od 24.04.
 - Każdy lokalny użytkownik może odczytać stan i dziennik pomocnika (nazwy sieci i reguły, bez haseł).
 - Klienci twoich sieci pytają resolver nazw twojego komputera, więc mogą poznać nazwy, które on zna (VPN, /etc/hosts).

@@ -125,4 +125,6 @@ pub trait System: Send {
     fn sleep(&mut self, d: Duration);
     /// Milliseconds since some fixed point.
     fn now_ms(&mut self) -> u64;
+    /// Seconds since the boot, suspend included (the same for every process); `None`: unknown.
+    fn boot_secs(&mut self) -> Option<u64>;
 }

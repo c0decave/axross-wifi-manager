@@ -77,7 +77,7 @@ The archive scripts list every file and ask first; they never overwrite a file t
 - Tried only with simulated radios. Real cards and drivers (USB sticks above all) may behave differently.
 - No arm64 build.
 - Moving from the archive to a package (or removing and installing again) switches autostart off: run `axross-wifi autostart enable NAME` again.
-- After a crash or restart of the helper the autostart profile is brought up again only if it was what ran (not after `down`, `systemctl stop`, or another profile).
+- After a crash or restart of the helper the autostart profile is brought up again only if it was what ran, at most 3 times in 10 minutes (not after `down`, `systemctl stop`, or another profile).
 - Ubuntu 22.04: the .deb does not install there (no dhcpcd-base package); 24.04 and later.
 - Every local user can read the helper's status and log (network names and rules, no passwords).
 - Clients of your networks ask your computer's name resolver, so they can learn names it knows (VPN, /etc/hosts).

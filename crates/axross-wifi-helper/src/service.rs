@@ -130,6 +130,8 @@ impl Manager {
 
     /// Tear everything down and hand the cards back.
     async fn stop(&self, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] conn: &Connection) -> fdo::Result<u64> {
+        // a restore that waits (right after a crash) is held while this is decided
+        let _hold = self.shared.hold_restore();
         authorize(conn, &hdr, ACTION_APPLY).await?;
         queued(self.shared.queue("stop", |job| Cmd::Stop { job }))
     }

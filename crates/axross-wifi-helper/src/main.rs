@@ -91,10 +91,6 @@ fn service() -> Result<(), String> {
         .name("scans".into())
         .spawn(move || worker::scanner(scan_sys, s2, scan_rx))
         .map_err(|e| e.to_string())?;
-    // queued before anyone can reach us: it runs first, unless a stop (urgent) comes before it
-    if std::path::Path::new(worker::BOOT_UP).exists() {
-        let _ = shared.queue("restore", |job| worker::Cmd::Restore { job });
-    }
     let conn = zbus::blocking::connection::Builder::system()
         .and_then(|b| b.name(service::BUS_NAME))
         .and_then(|b| b.serve_at(service::OBJECT_PATH, service::Manager { shared: shared.clone() }))
@@ -103,7 +99,9 @@ fn service() -> Result<(), String> {
     let managers = managers::Managers::new();
     let enable = |on: bool| managers.systemd_enable(worker::AUTOSTART_UNIT, on);
     let restarting = || managers.helper_is_restarting();
-    worker::run(ex, shared, queues, Some(IDLE_EXIT), &enable, &restarting);
+    // (asked only when a mark is there; if systemd does not say, it was no restart of ours)
+    let auto = std::path::Path::new(worker::BOOT_UP).exists() && managers.helper_was_auto_restarted();
+    worker::run(ex, shared, queues, Some(IDLE_EXIT), &enable, &restarting, auto);
     drop(conn);
     Ok(())
 }
