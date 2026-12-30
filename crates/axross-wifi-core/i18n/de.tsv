@@ -65,7 +65,7 @@ cli.help.caps	was jedes Radio unterstützt (--record: speichert, was der\nKernel
 cli.help.confirm	eine ausstehende Änderung behalten
 cli.help.down	alles abbauen, die Karten zurückgeben
 cli.help.fw_show	die Firewall (für NAME erzeugt oder die laufende)
-cli.help.lang	die Sprache der Texte (auch AXROSS_LANG; sonst die Einstellung,\ndann die Systemsprache, sonst Deutsch)
+cli.help.lang	die Sprache der Texte (vor AXROSS_LANG; danach die Einstellung,\ndie Systemsprache, sonst Deutsch)
 cli.help.net_add	--bridge: in ein kabelgebundenes LAN (eine vorhandene Bridge\nwie br0 oder ein Port ohne Adresse wie eth1): kein eigenes\nSubnetz und kein DHCP; das Netzwerk kommt in eine Uplink-Zone;\n--server-domain: eine EAP-Station akzeptiert nur diesen\nServernamen (domain_suffix_match)
 cli.help.net_updown	Netzwerk aktivieren/deaktivieren (wird angewendet, wenn NAME läuft)
 cli.help.profile_check	gegen die Radios prüfen
@@ -238,7 +238,7 @@ gui.canvas.hint	Ziehe von einem Port: Netzwerk zu Radio, Netzwerk zu Zone, Zone 
 gui.canvas.no_profile	Noch kein Profil: Tippe oben in der Leiste einen Namen ein und drücke „Neu“.
 gui.cli.help.detach	Aus einem Terminal gestartet, geht das Fenster in den Hintergrund und die Eingabe-\naufforderung kommt zurück (seine Ausgabe: ~/.local/state/axross-wifi-manager/detached.log).
 gui.cli.help.foreground	im Terminal bleiben
-gui.cli.help.lang	die Sprache des Fensters (auch AXROSS_LANG)
+gui.cli.help.lang	die Sprache des Fensters (vor AXROSS_LANG und der Einstellung)
 gui.cli.replay_needs_file	--replay DATEI
 gui.cli.unknown_option	unbekannte Option {option}
 gui.confirm.body	Die Netzwerke, die Firewall oder das Routing haben sich geändert. Wenn du noch erreichst, was du brauchst, behalte sie.

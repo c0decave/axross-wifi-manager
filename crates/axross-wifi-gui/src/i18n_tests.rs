@@ -313,3 +313,16 @@ fn findings_follow_the_language() {
     assert!(de.contains("keine Zone"), "{de}");
     let _ = parse_allow("");
 }
+
+/// A language chosen in the window does not go over the one of this run's `--lang` (it is saved for
+/// the next start).
+#[test]
+fn the_window_choice_leaves_the_command_line_language() {
+    let _lang = in_lang(Lang::En);
+    i18n::start(axross_wifi_core::text::CATALOGS, Some(Lang::De), Some("pl"));
+    crate::apply_language("es");
+    let chosen = crate::t_probe("gui.tab.networks");
+    // (forgotten again before anything can fail: other tests choose languages too)
+    i18n::start(axross_wifi_core::text::CATALOGS, None, None);
+    assert_eq!(chosen, "Netzwerke");
+}

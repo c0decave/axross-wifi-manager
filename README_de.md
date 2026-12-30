@@ -16,7 +16,7 @@ Das Programm prüft, was jeder USB-Stick und jede PCIe-Karte kann, plant Adresse
 
 (Der Demomodus auf simulierten Radios; die CI zeichnet diese Bilder mit einem Software-Rasterizer und prüft, dass die eingecheckten aktuell sind.)
 
-**Sprachen:** Deutsch, Englisch, Polnisch und Spanisch, im Fenster, auf der Kommandozeile (auch `--help`) und in diesen READMEs. Die Sprache ist die deines Systems (Deutsch, wenn es keine der vier ist); `--lang xx`, `AXROSS_LANG` oder die Liste in der oberen Leiste des Fensters ändern sie (das Fenster schaltet sofort um und merkt es sich).
+**Sprachen:** Deutsch, Englisch, Polnisch und Spanisch, im Fenster, auf der Kommandozeile (auch `--help`) und in diesen READMEs. Die Sprache ist die deines Systems (Deutsch, wenn es keine der vier ist); `--lang xx`, sonst `AXROSS_LANG`, sonst die Liste in der oberen Leiste des Fensters ändern sie (in dieser Reihenfolge; das Fenster schaltet sofort um und merkt es sich).
 
 ## Schnellstart
 

@@ -65,7 +65,7 @@ cli.help.caps	what every radio supports (--record: save what the\nkernel said; i
 cli.help.confirm	keep a pending change
 cli.help.down	tear everything down, hand the cards back
 cli.help.fw_show	the firewall (generated for NAME, or the running one)
-cli.help.lang	the language of the texts (also AXROSS_LANG; else the setting,\nthen the system language, else German)
+cli.help.lang	the language of the texts (before AXROSS_LANG; then the setting,\nthe system language, else German)
 cli.help.net_add	--bridge: into a wired LAN (an existing bridge such\nas br0, or an unaddressed port such as eth1): no own\nsubnet or DHCP; the network goes in an uplink zone;\n--server-domain: an EAP station accepts only this\nserver name (domain_suffix_match)
 cli.help.net_updown	enable/disable a network (applied if NAME runs)
 cli.help.profile_check	validate against the radios
@@ -238,7 +238,7 @@ gui.canvas.hint	Drag from a port: network to radio, network to zone, zone to zon
 gui.canvas.no_profile	No profile yet: type a name in the top bar and press New.
 gui.cli.help.detach	Started from a terminal, the window goes to the background and the prompt comes\nback (its output: ~/.local/state/axross-wifi-manager/detached.log).
 gui.cli.help.foreground	stay in the terminal
-gui.cli.help.lang	the language of the window (also AXROSS_LANG)
+gui.cli.help.lang	the language of the window (before AXROSS_LANG and the setting)
 gui.cli.replay_needs_file	--replay FILE
 gui.cli.unknown_option	unknown option {option}
 gui.confirm.body	The networks, the firewall or the routing changed. If you can still reach what you need, keep them.

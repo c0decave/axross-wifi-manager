@@ -9,9 +9,10 @@
 //!   comment line; blank lines are skipped; in a text `\n`, `\t` and `\\` are escapes, `{name}` is a
 //!   placeholder, `{{` and `}}` are literal braces. Keys are stable identifiers
 //!   (`menu.file.open`); plural keys carry the suffixes `.one .few .many .other`.
-//! - **Language:** [`init`] picks, in this order: the override (`--lang` or the setting),
-//!   `AXROSS_LANG`, `LC_ALL`, `LC_MESSAGES`, `LANG`, the Windows UI language, macOS
-//!   `AppleLanguages`, then **de**.
+//! - **Language:** in this order: `--lang`, `AXROSS_LANG`, the saved setting, `LC_ALL`,
+//!   `LC_MESSAGES`, `LANG`, the Windows UI language, macOS `AppleLanguages`, then **de**.
+//!   A tool calls [`start`] at the start and [`choose`] for the choice in its menu; both keep
+//!   that order (see [`override_of`]).
 //! - **Lookup:** the chosen language, then de, then en, then the key itself (plus one debug log
 //!   line per missing key); never a panic.
 //!
@@ -21,6 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock, RwLock};
 
 // ---------------------------------------------------------------------------------------------
@@ -86,7 +88,7 @@ impl Lang {
 /// Where the chosen language came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// `--lang` or the setting.
+    /// The override given to [`detect`]: `--lang`, or the setting (see [`override_of`]).
     Override,
     /// `AXROSS_LANG`.
     AxrossLang,
@@ -100,7 +102,7 @@ pub enum Source {
 
 /// The value of `--lang` for a command line: `Ok(None)` when there is no `--lang`, `Err` with a
 /// message when the value is missing or not one of `de en pl es`. Accepts `--lang xx` and
-/// `--lang=xx`. The caller passes the result of `Some(v)` to [`init`] as the override.
+/// `--lang=xx`. The caller passes the result to [`start`].
 pub fn lang_from_args<S: AsRef<str>>(args: &[S]) -> Result<Option<Lang>, String> {
     let mut i = 0;
     let mut found = None;
@@ -306,6 +308,69 @@ fn windows_languages() -> Vec<String> {
         }
     }
     out
+}
+
+// ---------------------------------------------------------------------------------------------
+// The order of the choice: --lang, AXROSS_LANG, the setting, the system, de
+
+/// `--lang` of this run, as [`start`] got it: 0 none, else the place in [`Lang::ALL`] plus one.
+static COMMAND_LINE: AtomicU8 = AtomicU8::new(0);
+
+fn command_line() -> Option<Lang> {
+    let i = usize::from(COMMAND_LINE.load(Ordering::Relaxed));
+    Lang::ALL.get(i.checked_sub(1)?).copied()
+}
+
+/// `AXROSS_LANG` names one of the four.
+fn variable_decides(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    env("AXROSS_LANG").as_deref().and_then(Lang::from_tag).is_some()
+}
+
+/// [`override_of`] with the environment injected.
+pub fn override_with(
+    cli: Option<Lang>,
+    setting: Option<&str>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    if let Some(l) = cli {
+        return Some(l.code().to_string());
+    }
+    if variable_decides(env) {
+        return None; // detection reads the variable itself
+    }
+    setting.map(str::to_string)
+}
+
+/// The override for [`init`] and [`detect`]: `--lang`, else the saved setting - but the setting
+/// only where `AXROSS_LANG` names none of the four. `auto` or an empty setting means none.
+pub fn override_of(cli: Option<Lang>, setting: Option<&str>) -> Option<String> {
+    override_with(cli, setting, &|k| std::env::var(k).ok())
+}
+
+/// The start of a program: remember `--lang` for [`choose`] and [`forced_by`], then [`init`]
+/// with [`override_of`] `cli` and the saved `setting`.
+pub fn start(catalogs: Catalogs, cli: Option<Lang>, setting: Option<&str>) -> Lang {
+    let place = cli.map_or(0, |l| l.index() as u8 + 1);
+    COMMAND_LINE.store(place, Ordering::Relaxed);
+    init(catalogs, override_of(cli, setting).as_deref())
+}
+
+/// A language chosen in the menu (`None` or `auto`: the system's) takes effect at once, unless
+/// `--lang` or `AXROSS_LANG` decide this run. Returns the language now in use.
+pub fn choose(setting: Option<&str>) -> Lang {
+    let (lang, _) = detect(override_of(command_line(), setting).as_deref());
+    set_lang(lang);
+    lang
+}
+
+/// What decides this run before the setting does, for a note beside the menu's choice:
+/// `--lang` or `AXROSS_LANG` (`None`: the setting counts).
+pub fn forced_by() -> Option<&'static str> {
+    if command_line().is_some() {
+        Some("--lang")
+    } else {
+        variable_decides(&|k| std::env::var(k).ok()).then_some("AXROSS_LANG")
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1045,6 +1110,25 @@ mod tests {
         // "auto" and "" mean no override
         assert_eq!(pick(Some("auto"), &[("LANG", "pl")], &[]), (Lang::Pl, LocaleEnv));
         assert_eq!(pick(Some(""), &[], &[]), (Lang::De, Fallback));
+    }
+
+    #[test]
+    fn lang_then_the_variable_then_the_setting_then_the_system() {
+        // (the whole order: override_with, then detect_with, as `start` and `choose` do it)
+        let all = |cli, setting: Option<&str>, pairs: &'static [(&'static str, &'static str)]| {
+            let over = override_with(cli, setting, &env_of(pairs));
+            pick(over.as_deref(), pairs, &["es-ES"]).0
+        };
+        let env: &[(&str, &str)] = &[("AXROSS_LANG", "en"), ("LANG", "de_DE.UTF-8")];
+        assert_eq!(all(Some(Lang::Es), Some("pl"), env), Lang::Es);
+        assert_eq!(all(None, Some("pl"), env), Lang::En);
+        assert_eq!(all(None, Some("auto"), env), Lang::En);
+        // a variable that names none of the four is as if unset
+        for env in [&[("AXROSS_LANG", "")][..], &[("AXROSS_LANG", "auto")], &[("AXROSS_LANG", "fr")], &[]] {
+            assert_eq!(all(None, Some("pl"), env), Lang::Pl, "{env:?}");
+        }
+        assert_eq!(all(None, Some("auto"), &[("LANG", "de_DE.UTF-8")]), Lang::De);
+        assert_eq!(all(None, None, &[]), Lang::Es);
     }
 
     #[test]

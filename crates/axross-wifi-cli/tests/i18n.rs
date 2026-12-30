@@ -72,7 +72,7 @@ fn the_help_comes_in_every_language() {
 }
 
 #[test]
-fn the_language_is_chosen_in_the_order_flag_setting_variable_locale() {
+fn the_language_is_chosen_in_the_order_flag_variable_setting_locale() {
     let h = Home::new("order");
     let usage = |env: &[(&str, &str)], args: &[&str]| run(&h.0, env, args).1;
     // nothing set: German
@@ -84,10 +84,13 @@ fn the_language_is_chosen_in_the_order_flag_setting_variable_locale() {
     // the variable over the locale, the flag over both
     assert!(usage(&[("AXROSS_LANG", "en"), ("LANG", "pl_PL.UTF-8")], &["help"]).contains("USAGE"));
     assert!(usage(&[("AXROSS_LANG", "en")], &["--lang=es", "help"]).contains("USO"));
-    // the language chosen in the window (settings.json) comes before the variable
+    // the variable comes before the language chosen in the window (settings.json), and that before
+    // the locale; a variable that names none of the four does not count
     std::fs::create_dir_all(h.0.join("axross-wifi")).unwrap();
     std::fs::write(h.0.join("axross-wifi/settings.json"), "{\"language\": \"pl\"}\n").unwrap();
-    assert!(usage(&[("AXROSS_LANG", "en")], &["help"]).contains("UŻYCIE"));
+    assert!(usage(&[("AXROSS_LANG", "en")], &["help"]).contains("USAGE"));
+    assert!(usage(&[("AXROSS_LANG", "fr"), ("LANG", "es_ES.UTF-8")], &["help"]).contains("UŻYCIE"));
+    assert!(usage(&[("LANG", "es_ES.UTF-8")], &["help"]).contains("UŻYCIE"));
     assert!(usage(&[("AXROSS_LANG", "en")], &["--lang", "de", "help"]).contains("AUFRUF"));
     // "auto" means: not chosen
     std::fs::write(h.0.join("axross-wifi/settings.json"), "{\"language\": \"auto\"}\n").unwrap();

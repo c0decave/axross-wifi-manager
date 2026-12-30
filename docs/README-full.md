@@ -407,8 +407,8 @@ When a change is pending, a dialog asks **"Keep these changes?"** with **Keep** 
 The window, the command line (`--help` and every message) and the polkit prompts speak German, English, Polish and Spanish. The language is the first of these that decides:
 
 1. `--lang de|en|pl|es` on the command line (also `--lang=pl`);
-2. the language chosen in the window's top bar, kept in `~/.config/axross-wifi/settings.json` (the window switches at once; "System" means: not chosen);
-3. `AXROSS_LANG`;
+2. `AXROSS_LANG`;
+3. the language chosen in the window's top bar, kept in `~/.config/axross-wifi/settings.json` (the window switches at once; "System" means: not chosen);
 4. the locale (`LC_ALL`, `LC_MESSAGES`, `LANG`);
 5. German.
 

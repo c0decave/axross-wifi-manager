@@ -12,7 +12,7 @@ axross-wifi-manager brings up and manages several Wi-Fi networks at once on Linu
 - **A failed apply** that had made an interface anew (another radio, address or mode) left it in the failed plan's shape; an interface made anew lost its router address and its uplink route. Both are put right.
 
 ### Added
-- **Languages: German, English, Polish, Spanish.** The window, the command line (`--help` and every message), the polkit prompts, the menu entry, the AppStream texts and the READMEs. The language is your system's (German when it is none of the four); `--lang xx`, `AXROSS_LANG` or the list in the window's top bar change it (the window switches at once and remembers it). SSIDs, interface names, MAC addresses, country codes and the words of hostapd, wpa_supplicant and nl80211 are shown as they are; `--json` and the helper's log stay English. The catalogs are checked in CI (`scripts/kit/check_catalogs.py`).
+- **Languages: German, English, Polish, Spanish.** The window, the command line (`--help` and every message), the polkit prompts, the menu entry, the AppStream texts and the READMEs. The language is your system's (German when it is none of the four); `--lang xx`, else `AXROSS_LANG`, else the list in the window's top bar change it, in this order (the window switches at once and remembers it). SSIDs, interface names, MAC addresses, country codes and the words of hostapd, wpa_supplicant and nl80211 are shown as they are; `--json` and the helper's log stay English. The catalogs are checked in CI (`scripts/kit/check_catalogs.py`).
 - **Capabilities over nl80211** (own netlink layer, no privileges):
   - interface types and combinations, bands and channels, HT/VHT/HE/EHT;
   - ciphers, features, the regulatory domain, device facts from sysfs;

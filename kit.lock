@@ -1,12 +1,12 @@
 {
   "kit_lock": 1,
   "source": "axross-shared",
-  "commit": "cc245c46cf05e40107da0c988c3fd01fc9a7daf0",
+  "commit": "72b6202f85314b30a537ea1676534491a977d896",
   "files": [
     {
       "path": "crates/axross-wifi-core/src/i18n.rs",
       "from": "i18n/i18n.rs",
-      "sha256": "d5d4e51ab138cf9cc2058db828b3692ea52fe9cafb4d4f8e55a5cac5114756cb"
+      "sha256": "b117ceb6fb3f915af705145b48c29a0b6616a551a472dd9e51ee1f62b32a95c8"
     },
     {
       "path": "crates/axross-wifi-core/src/testdata/allow.txt",
