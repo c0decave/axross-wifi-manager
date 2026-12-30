@@ -92,7 +92,7 @@ Die Skripte des Archivs zeigen jede Datei und fragen erst; sie überschreiben ni
 
 ## Sprachen
 
-Das Fenster, die Kommandozeile (`--help` und jede Meldung) und die polkit-Abfragen sprechen Deutsch, Englisch, Polnisch und Spanisch. Die Reihenfolge: `--lang de|en|pl|es`, dann die im Fenster gewählte Sprache (`~/.config/axross-wifi/settings.json`), dann `AXROSS_LANG`, dann die Systemsprache, sonst Deutsch. SSIDs, Schnittstellennamen, MAC-Adressen, Ländercodes und das, was hostapd, wpa_supplicant, nl80211 und das System sagen, werden unverändert gezeigt. Was ein Programm liest (`--json`, Log und Journal des Helfers) bleibt englisch.
+Das Fenster, die Kommandozeile (`--help` und jede Meldung) und die polkit-Abfragen sprechen Deutsch, Englisch, Polnisch und Spanisch. Die Reihenfolge: `--lang de|en|pl|es`, dann `AXROSS_LANG`, dann die im Fenster gewählte Sprache (`~/.config/axross-wifi/settings.json`), dann die Systemsprache, sonst Deutsch. SSIDs, Schnittstellennamen, MAC-Adressen, Ländercodes und das, was hostapd, wpa_supplicant, nl80211 und das System sagen, werden unverändert gezeigt. Was ein Programm liest (`--json`, Log und Journal des Helfers) bleibt englisch.
 
 ## Bauen und testen
 

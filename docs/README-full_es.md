@@ -92,7 +92,7 @@ Los scripts del archivo muestran cada fichero y preguntan antes; nunca sobrescri
 
 ## Idiomas
 
-La ventana, la línea de órdenes (`--help` y cada mensaje) y los avisos de polkit hablan alemán, inglés, polaco y español. El orden: `--lang de|en|pl|es`, luego el idioma elegido en la ventana (`~/.config/axross-wifi/settings.json`), luego `AXROSS_LANG`, luego el idioma del sistema, si no alemán. Los SSID, los nombres de interfaz, las direcciones MAC, los códigos de país y lo que dicen hostapd, wpa_supplicant, nl80211 y el sistema se muestran tal cual. Lo que lee un programa (`--json`, el registro y el diario del asistente) sigue en inglés.
+La ventana, la línea de órdenes (`--help` y cada mensaje) y los avisos de polkit hablan alemán, inglés, polaco y español. El orden: `--lang de|en|pl|es`, luego `AXROSS_LANG`, luego el idioma elegido en la ventana (`~/.config/axross-wifi/settings.json`), luego el idioma del sistema, si no alemán. Los SSID, los nombres de interfaz, las direcciones MAC, los códigos de país y lo que dicen hostapd, wpa_supplicant, nl80211 y el sistema se muestran tal cual. Lo que lee un programa (`--json`, el registro y el diario del asistente) sigue en inglés.
 
 ## Compilar y probar
 

@@ -11,7 +11,7 @@ mod term;
 fn main() -> ExitCode {
     term::no_core_dumps();
     let mut argv: Vec<String> = std::env::args().skip(1).collect();
-    // The language: `--lang`, else the one chosen in the window, else AXROSS_LANG, the system's,
+    // The language: `--lang`, else AXROSS_LANG, else the one chosen in the window, the system's,
     // German. What a program reads (`--json`) is English in every language.
     let saved = axross_wifi_client::store::Store::user().ok().and_then(|s| s.language());
     if let Err(msg) = text::start(&mut argv, saved.as_deref()) {

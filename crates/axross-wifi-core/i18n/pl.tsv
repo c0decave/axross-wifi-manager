@@ -69,7 +69,7 @@ cli.help.caps	co obsługuje każde radio (--record: zapisuje to, co podało\nją
 cli.help.confirm	zachowuje oczekującą zmianę
 cli.help.down	zatrzymuje wszystko, zwraca karty
 cli.help.fw_show	zapora (wygenerowana dla NAME albo działająca)
-cli.help.lang	język tekstów (także AXROSS_LANG; w przeciwnym razie ustawienie,\npotem język systemu, a na końcu niemiecki)
+cli.help.lang	język tekstów (przed AXROSS_LANG; potem ustawienie,\njęzyk systemu, w przeciwnym razie niemiecki)
 cli.help.net_add	--bridge: do przewodowej sieci LAN (istniejący most\ntaki jak br0 lub port bez adresu taki jak eth1): bez własnej\npodsieci i DHCP; sieć trafia do strefy uplinku;\n--server-domain: stacja EAP akceptuje tylko tę\nnazwę serwera (domain_suffix_match)
 cli.help.net_updown	włącza/wyłącza sieć (stosowane, jeśli NAME działa)
 cli.help.profile_check	sprawdza zgodność z radiami
@@ -248,7 +248,7 @@ gui.canvas.hint	Przeciągnij od portu: sieć do radia, sieć do strefy, strefa d
 gui.canvas.no_profile	Brak profilu: wpisz nazwę na górnym pasku i naciśnij „Nowy”.
 gui.cli.help.detach	Uruchomione z terminala okno przechodzi do tła, a znak zachęty wraca\n(jego wyjście: ~/.local/state/axross-wifi-manager/detached.log).
 gui.cli.help.foreground	zostań w terminalu
-gui.cli.help.lang	język okna (także AXROSS_LANG)
+gui.cli.help.lang	język okna (przed AXROSS_LANG i ustawieniem)
 gui.cli.replay_needs_file	--replay PLIK
 gui.cli.unknown_option	nieznana opcja {option}
 gui.confirm.body	Zmieniły się sieci, zapora lub routing. Jeśli nadal masz dostęp do tego, czego potrzebujesz, zachowaj zmiany.

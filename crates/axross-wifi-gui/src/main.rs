@@ -38,12 +38,10 @@ fn no_core_dumps() {
     }
 }
 
-/// A language chosen in the window (`auto`: the system's, else German) takes effect at once: every
-/// text is looked up per frame.
+/// A language chosen in the window (`auto`: the system's, else German) takes effect at once - every
+/// text is looked up per frame - unless `--lang` or `AXROSS_LANG` decide this run.
 pub(crate) fn apply_language(setting: &str) {
-    let over = (setting != "auto").then_some(setting);
-    let (lang, _) = i18n::detect(over);
-    i18n::set_lang(lang);
+    i18n::choose(Some(setting));
 }
 
 /// The `--help` text, in the language in use.
@@ -90,7 +88,7 @@ fn main() -> eframe::Result<()> {
     // out of the environment)
     let marker = detach::take_marker();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    // the language: `--lang`, else the one chosen in the window, else AXROSS_LANG, the system's
+    // the language: `--lang`, else AXROSS_LANG, else the one chosen in the window, the system's
     // (the detached child gets `--lang` again with the other arguments and decides the same)
     let saved = Store::user().ok().and_then(|s| s.language());
     if let Err(msg) = text::start(&mut args, saved.as_deref()) {

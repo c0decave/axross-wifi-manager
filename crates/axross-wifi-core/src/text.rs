@@ -12,8 +12,7 @@ pub const CATALOGS: i18n::Catalogs = i18n_catalogs!("../i18n");
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
-/// Choose the language: `over` (`--lang`, the setting; `None` or "auto" for the system's), then
-/// `AXROSS_LANG`, then the system's, else German. Call it before the first text is built.
+/// Choose the language: `over` (`None` or "auto" for none), then `AXROSS_LANG`, then the system's, else German. Call it before the first text is built.
 pub fn init(over: Option<&str>) -> Lang {
     STARTED.store(true, Ordering::SeqCst);
     i18n::init(CATALOGS, over.filter(|s| !s.is_empty() && *s != "auto"))
@@ -63,7 +62,7 @@ pub fn num(x: usize) -> Value {
 }
 
 /// The start of a program: take `--lang xx` (or `--lang=xx`) out of `args`, then choose the
-/// language: that flag, else `saved` (the setting), else `AXROSS_LANG`, the system's language,
+/// language: that flag, else `AXROSS_LANG`, else `saved` (the setting), the system's language,
 /// German. `Err` is the message to print before the program ends with status 2.
 pub fn start(args: &mut Vec<String>, saved: Option<&str>) -> Result<Lang, String> {
     let flag = i18n::lang_from_args(args)?;
@@ -77,6 +76,6 @@ pub fn start(args: &mut Vec<String>, saved: Option<&str>) -> Result<Lang, String
         }
     }
     *args = kept;
-    let over = flag.map(|l| l.code().to_string()).or_else(|| saved.map(str::to_string));
-    Ok(init(over.as_deref()))
+    STARTED.store(true, Ordering::SeqCst);
+    Ok(i18n::start(CATALOGS, flag, saved))
 }

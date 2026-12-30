@@ -16,7 +16,7 @@ Program sprawdza, co potrafi każda karta USB i PCIe, planuje adresy, DHCP i DNS
 
 (Tryb demo na symulowanych radiach; CI rysuje te obrazy programowym rasteryzerem i sprawdza, czy zapisane w repozytorium są aktualne.)
 
-**Języki:** niemiecki, angielski, polski i hiszpański, w oknie, w wierszu poleceń (także `--help`) i w tych plikach README. Język to język twojego systemu (niemiecki, jeśli nie jest to żaden z czterech); zmieniają go `--lang xx`, `AXROSS_LANG` lub lista na górnym pasku okna (okno przełącza się od razu i zapamiętuje wybór).
+**Języki:** niemiecki, angielski, polski i hiszpański, w oknie, w wierszu poleceń (także `--help`) i w tych plikach README. Język to język twojego systemu (niemiecki, jeśli nie jest to żaden z czterech); zmieniają go, w tej kolejności, `--lang xx`, `AXROSS_LANG` i lista na górnym pasku okna (okno przełącza się od razu i zapamiętuje wybór).
 
 ## Instalacja
 

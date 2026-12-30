@@ -16,7 +16,7 @@ It checks what each USB stick or PCIe card can do, plans addresses, DHCP and DNS
 
 (The demo mode on simulated radios; CI renders these with a software rasterizer and checks the committed ones are current. The same pictures in [German](docs/screenshots/canvas-de.png), [Polish](docs/screenshots/canvas-pl.png) and [Spanish](docs/screenshots/canvas-es.png) are in `docs/screenshots/`.)
 
-**Languages:** German, English, Polish and Spanish, in the window, on the command line (`--help` too) and in these READMEs. The language is your system's (German when it is none of the four); `--lang xx`, `AXROSS_LANG` or the list in the window's top bar change it (the window switches at once and remembers it).
+**Languages:** German, English, Polish and Spanish, in the window, on the command line (`--help` too) and in these READMEs. The language is your system's (German when it is none of the four); `--lang xx`, else `AXROSS_LANG`, else the list in the window's top bar change it (in this order; the window switches at once and remembers it).
 
 ## Install
 

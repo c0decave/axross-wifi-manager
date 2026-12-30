@@ -92,7 +92,7 @@ Skrypty z archiwum pokazują każdy plik i najpierw pytają; nigdy nie nadpisuj�
 
 ## Języki
 
-Okno, wiersz poleceń (`--help` i każdy komunikat) oraz monity polkit mówią po niemiecku, angielsku, polsku i hiszpańsku. Kolejność: `--lang de|en|pl|es`, potem język wybrany w oknie (`~/.config/axross-wifi/settings.json`), potem `AXROSS_LANG`, potem język systemu, w przeciwnym razie niemiecki. SSID, nazwy interfejsów, adresy MAC, kody krajów oraz to, co mówią hostapd, wpa_supplicant, nl80211 i system, są pokazywane bez zmian. To, co czyta program (`--json`, dziennik i journal pomocnika), pozostaje po angielsku.
+Okno, wiersz poleceń (`--help` i każdy komunikat) oraz monity polkit mówią po niemiecku, angielsku, polsku i hiszpańsku. Kolejność: `--lang de|en|pl|es`, potem `AXROSS_LANG`, potem język wybrany w oknie (`~/.config/axross-wifi/settings.json`), potem język systemu, w przeciwnym razie niemiecki. SSID, nazwy interfejsów, adresy MAC, kody krajów oraz to, co mówią hostapd, wpa_supplicant, nl80211 i system, są pokazywane bez zmian. To, co czyta program (`--json`, dziennik i journal pomocnika), pozostaje po angielsku.
 
 ## Budowanie i testy
 

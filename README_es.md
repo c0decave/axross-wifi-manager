@@ -16,7 +16,7 @@ El programa comprueba qué puede hacer cada tarjeta USB o PCIe, planifica direcc
 
 (El modo demo con radios simulados; la CI dibuja estas imágenes con un rasterizador por software y comprueba que las guardadas en el repositorio están al día.)
 
-**Idiomas:** alemán, inglés, polaco y español, en la ventana, en la línea de órdenes (también `--help`) y en estos README. El idioma es el de tu sistema (alemán si no es ninguno de los cuatro); `--lang xx`, `AXROSS_LANG` o la lista de la barra superior de la ventana lo cambian (la ventana cambia al instante y lo recuerda).
+**Idiomas:** alemán, inglés, polaco y español, en la ventana, en la línea de órdenes (también `--help`) y en estos README. El idioma es el de tu sistema (alemán si no es ninguno de los cuatro); lo cambian, por este orden, `--lang xx`, `AXROSS_LANG` o la lista de la barra superior de la ventana (la ventana cambia al instante y lo recuerda).
 
 ## Instalación
 

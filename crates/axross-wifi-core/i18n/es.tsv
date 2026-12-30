@@ -65,7 +65,7 @@ cli.help.caps	qué admite cada radio (--record: guarda lo que dijo el\nnúcleo; 
 cli.help.confirm	conserva un cambio pendiente
 cli.help.down	lo desmonta todo y devuelve las tarjetas
 cli.help.fw_show	el cortafuegos (generado para NAME o el que está en marcha)
-cli.help.lang	el idioma de los textos (también AXROSS_LANG; si no, el ajuste,\nluego el idioma del sistema, y si no, alemán)
+cli.help.lang	el idioma de los textos (antes que AXROSS_LANG; luego el ajuste,\nel idioma del sistema, y si no, alemán)
 cli.help.net_add	--bridge: hacia una LAN cableada (un puente existente\ncomo br0 o un puerto sin dirección como eth1): sin subred\nni DHCP propios; la red va a una zona de uplink;\n--server-domain: una estación EAP acepta solo este\nnombre de servidor (domain_suffix_match)
 cli.help.net_updown	activa/desactiva una red (se aplica si NAME está en marcha)
 cli.help.profile_check	valida contra los radios
@@ -238,7 +238,7 @@ gui.canvas.hint	Arrastra desde un puerto: red a radio, red a zona, zona a zona o
 gui.canvas.no_profile	Aún no hay perfil: escribe un nombre en la barra superior y pulsa «Nuevo».
 gui.cli.help.detach	Iniciada desde un terminal, la ventana pasa a segundo plano y vuelve el\nindicador (su salida: ~/.local/state/axross-wifi-manager/detached.log).
 gui.cli.help.foreground	quedarse en el terminal
-gui.cli.help.lang	el idioma de la ventana (también AXROSS_LANG)
+gui.cli.help.lang	el idioma de la ventana (antes que AXROSS_LANG y el ajuste)
 gui.cli.replay_needs_file	--replay ARCHIVO
 gui.cli.unknown_option	opción desconocida {option}
 gui.confirm.body	Han cambiado las redes, el cortafuegos o el enrutamiento. Si aún puedes llegar a lo que necesitas, consérvalos.
