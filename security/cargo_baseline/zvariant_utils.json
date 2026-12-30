@@ -1,47 +1,53 @@
 {
  "name": "zvariant_utils",
  "versions": {
-  "4.2.0": {
+  "4.2.1": {
    "accepted_findings": [],
    "archive": {
     "build_scripts": {},
     "files": 22,
     "links": "",
-    "manifest": "4f091e0ce0ccaf74b504d92c2e31dbcdc6efb274b45e02f44690aa9e3b0ae0c7",
+    "manifest": "e4bacbd2441620bde717a947cc817f93fdd0dd7fb4eca0d051d53c8f3e328a9a",
     "native": {},
     "native_profiles": {},
     "native_sources": {},
     "proc_macro": false,
-    "sha256": "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3",
+    "sha256": "4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da",
     "vcs": {
      "git": {
-      "sha1": "0f4db6980bc1566278618a46c9ffa7f5f025c18a"
+      "sha1": "a07f1a9cc1676d06da997ee43b2c92c143c8d5fc"
      },
      "path_in_vcs": "zvariant_utils"
     }
    },
    "crates_io": {
-    "checksum": "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3",
-    "crate_size": 25869,
-    "created_at": "2026-08-18T11:45:57.255393Z",
+    "checksum": "4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da",
+    "crate_size": 26002,
+    "created_at": "2026-12-29T11:09:40.747962Z",
     "description": "Various utilities used internally by the zvariant crate.",
     "license": "MIT",
-    "published_by": "zeenix",
     "repository": "https://github.com/z-galaxy/zbus/",
-    "rust_version": "1.87"
+    "rust_version": "1.87",
+    "trustpub": {
+     "provider": "github",
+     "repository": "z-galaxy/zbus",
+     "run_id": "52506341745",
+     "sha": "a07f1a9cc1676d06da997ee43b2c92c143c8d5fc"
+    }
    },
    "name": "zvariant_utils",
    "reviewed": {
     "by": "claude",
-    "date": "2026-11-17",
-    "note": "Nothing flagged: no build-time code. No binary; checksum = crates.io's; published by zeenix on 2026-08-18."
+    "date": "2026-12-30",
+    "note": "Diff against the previously reviewed version read from the git tags; .crate compared file by file with commit a07f1a9cc167 (differences only in what cargo package writes); checksum = crates.io's; trusted publishing, run 52506341745; no build script, no new dependency or feature. Generated code errors on too few fields instead of panicking."
    },
    "scans": {
     "capa": {},
     "keys": [],
     "yara": []
    },
-   "version": "4.2.0"
+   "version": "4.2.1",
+   "young_release": "Young release (published 2026-12-29) taken for the fixes of RUSTSEC-2026-0724, -0740 and -0741 (GHSA-pw6x-mf6v-82h4, GHSA-v9rf-3vmw-55xv: a bus peer can cut off the connection); owner approved on 2026-12-30 after the diff review. Exception for exactly this version, expires 2027-01-12 (14 days old then)."
   }
  }
 }

@@ -1,7 +1,7 @@
 {
  "name": "zbus_macros",
  "versions": {
-  "5.19.0": {
+  "5.19.2": {
    "accepted_findings": [
     "rs-url|src/lib.rs|89baa5d886eb399b",
     "rs-url|src/proxy.rs|0a982a5934215e1c",
@@ -13,43 +13,49 @@
    ],
    "archive": {
     "build_scripts": {},
-    "files": 13,
+    "files": 14,
     "links": "",
-    "manifest": "a6494979cb16f829f9e0a2098c6a68531679712c66371c12417918a336b8db91",
+    "manifest": "7f9bef871a913c56ffa62a0568e9f8ed5f02aa7c165afdf36a85cc7a96182ae0",
     "native": {},
     "native_profiles": {},
     "native_sources": {},
     "proc_macro": true,
-    "sha256": "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40",
+    "sha256": "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd",
     "vcs": {
      "git": {
-      "sha1": "7518d73db4dbf830ec1c9c43865bf8aeae9a8ffd"
+      "sha1": "a07f1a9cc1676d06da997ee43b2c92c143c8d5fc"
      },
      "path_in_vcs": "zbus_macros"
     }
    },
    "crates_io": {
-    "checksum": "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40",
-    "crate_size": 39517,
-    "created_at": "2026-08-09T17:48:14.994171Z",
+    "checksum": "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd",
+    "crate_size": 40037,
+    "created_at": "2026-12-29T11:10:01.942281Z",
     "description": "proc-macros for zbus",
     "license": "MIT",
-    "published_by": "zeenix",
     "repository": "https://github.com/z-galaxy/zbus/",
-    "rust_version": "1.87"
+    "rust_version": "1.87",
+    "trustpub": {
+     "provider": "github",
+     "repository": "z-galaxy/zbus",
+     "run_id": "52506341745",
+     "sha": "a07f1a9cc1676d06da997ee43b2c92c143c8d5fc"
+    }
    },
    "name": "zbus_macros",
    "reviewed": {
     "by": "claude",
-    "date": "2026-11-17",
-    "note": "proc macro: generates code from its input only (no file, network, process or environment access in src/). No binary; checksum = crates.io's; published by zeenix on 2026-08-09."
+    "date": "2026-12-30",
+    "note": "Diff against the previously reviewed version read from the git tags; .crate compared file by file with commit a07f1a9cc167 (differences only in what cargo package writes); checksum = crates.io's; trusted publishing, run 52506341745; no build script, no new dependency or feature. Proc macro: only a doc comment added to generated signal methods."
    },
    "scans": {
     "capa": {},
     "keys": [],
     "yara": []
    },
-   "version": "5.19.0"
+   "version": "5.19.2",
+   "young_release": "Young release (published 2026-12-29) taken for the fixes of RUSTSEC-2026-0724, -0740 and -0741 (GHSA-pw6x-mf6v-82h4, GHSA-v9rf-3vmw-55xv: a bus peer can cut off the connection); owner approved on 2026-12-30 after the diff review. Exception for exactly this version, expires 2027-01-12 (14 days old then)."
   }
  }
 }
