@@ -58,6 +58,8 @@ fi
 echo "== a profile, as the user (secrets in the file)"
 export XDG_CONFIG_HOME="$W/user"
 export AXW_SECRETS=file
+# (the checks below look for the English texts; without it the CLI speaks German here)
+export AXROSS_LANG=en
 "$AXW" profile new dbus
 "$AXW" radio add dbus r1 --phy phy0 --channel 6
 "$AXW" zone add dbus lan
