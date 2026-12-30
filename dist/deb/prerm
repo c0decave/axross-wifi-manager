@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = deconfigure ]; then
+  if [ -d /run/systemd/system ]; then
+    systemctl disable axross-wifi-autostart.service 2>/dev/null || true
+    # stopping hands the cards back; if it cannot stop, the package stays
+    systemctl stop axross-wifi-autostart.service axross-wifi-helper.service 2>/dev/null || true
+    if systemctl is-active --quiet axross-wifi-helper.service; then
+      (. /usr/share/axross-wifi-manager/i18n.sh; msg stop_failed) >&2
+      exit 1
+    fi
+    if [ -d /run/axross-wifi ]; then /usr/libexec/axross-wifi-helper --cleanup || true; fi
+  fi
+  /usr/share/axross-wifi-manager/apparmor.sh remove || true
+fi

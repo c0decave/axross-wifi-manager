@@ -1,0 +1,14 @@
+Package: axross-wifi-manager
+Version: @VERSION@
+Architecture: amd64
+Maintainer: c0decave <c0decave@users.noreply.github.com>
+Installed-Size: @SIZE@
+Section: net
+Priority: optional
+Homepage: https://github.com/c0decave/axross-wifi-manager
+Depends: libc6 (>= 2.34), libgcc-s1, systemd, dbus, udev, polkitd, hostapd, wpasupplicant, dnsmasq-base, dhcpcd-base, nftables, iw
+Recommends: libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, pkexec
+Description: several Wi-Fi networks at once
+ Access points with several SSIDs per card, Wi-Fi uplinks, 802.11s mesh and
+ IBSS, addresses, DHCP, DNS and nftables rules; a window and a command line.
+ A small helper runs as root under systemd and asks polkit before every change.

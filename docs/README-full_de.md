@@ -27,6 +27,32 @@ Es gibt eine Oberfläche (egui, mit einer Leinwand) und eine Kommandozeile, die 
 - Aus dem Quelltext: `cargo build --release`, dann `sudo dist/install.sh target/release`.
 - Der Helfer startet, wenn der erste Befehl ihn braucht, und endet nach fünf Minuten Leerlauf, wenn nichts läuft.
 
+Nur Linux (x86_64, systemd, glibc 2.34 oder neuer). Lade es von den [Releases](https://github.com/c0decave/axross-wifi-manager/releases):
+
+```sh
+# Debian 12+, Ubuntu 24.04+
+sudo apt install ./axross-wifi-manager_0.1.0_amd64.deb
+# Fedora (AlmaLinux / RHEL 9 mit EPEL)
+sudo dnf install ./axross-wifi-manager-0.1.0-1.x86_64.rpm
+# jede andere Distribution mit systemd
+tar xzf axross-wifi-manager-0.1.0-linux-x86_64.tar.gz
+sudo ./axross-wifi-manager-0.1.0-linux-x86_64/install.sh
+sudo /usr/share/axross-wifi-manager/uninstall.sh    # entfernt es wieder (--purge: auch das Autostart-Profil)
+```
+
+Die Skripte des Archivs zeigen jede Datei und fragen erst; sie überschreiben nie eine Datei, die sie nicht selbst geschrieben haben. Die Pakete installieren die nötigen Programme mit; beim Archiv installierst du hostapd, wpa_supplicant, dnsmasq, dhcpcd, nftables und iw selbst. Das Programm sucht nie nach Updates und ersetzt sich nie selbst: aktualisiere mit deiner Paketverwaltung oder einem neuen Download.
+
+### Bekannte Grenzen von 0.1.0
+
+- Nur mit simulierten Radios ausprobiert. Echte Karten und Treiber (vor allem USB-Sticks) können sich anders verhalten.
+- Kein arm64-Build.
+- Nach einem Absturz räumt der Helfer auf, startet das Autostart-Profil aber erst beim nächsten Systemstart wieder.
+- Ubuntu 22.04: dort lässt sich das .deb nicht installieren (kein Paket dhcpcd-base); ab 24.04.
+- Jeder lokale Benutzer kann Zustand und Protokoll des Helfers lesen (Netzwerknamen und Regeln, keine Passwörter).
+- Clients deiner Netzwerke fragen den Namensdienst deines Rechners und können so Namen erfahren, die er kennt (VPN, /etc/hosts).
+- `apt remove` und `dnf remove` behalten das Autostart-Profil mit seinen Passwörtern: `sudo rm -rf /var/lib/axross-wifi` (oder `apt purge`).
+- Wenn du das Netz verlierst: `axross-wifi down` oder `sudo systemctl stop axross-wifi-helper`; ein Neustart macht alles rückgängig außer dem Autostart (`sudo systemctl disable axross-wifi-autostart`).
+
 ## Radios, Profile, Netzwerke
 
 - `axross-wifi caps` zeigt pro Radio, was der Kernel über nl80211 meldet: Schnittstellentypen, Kombinationen (wie viele Zugangspunkte, Stationen und Meshes gleichzeitig laufen), Bänder, Kanäle, Verfahren, die Regulierungsdomäne und ein Urteil je Rolle und Sicherheitsmodus (ja, „wahrscheinlich“ oder nein, jeweils mit Grund). Dafür braucht es keine Rechte.

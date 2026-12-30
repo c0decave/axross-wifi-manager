@@ -10,6 +10,7 @@
 //!                                         (tests, the hwsim CI); tears down when FILE
 //!                                         appears or on SIGTERM/SIGINT
 //! axross-wifi-helper --version
+//! axross-wifi-helper --self-test            plan the built-in example (no root, changes nothing)
 //! ```
 #![deny(unsafe_code)]
 
@@ -179,9 +180,16 @@ fn main() -> ExitCode {
             println!("axross-wifi-helper {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
+        Some("--self-test") if args.len() == 1 => match axross_wifi_core::selftest::run() {
+            Ok(()) => {
+                println!("axross-wifi-helper {} ok", env!("CARGO_PKG_VERSION"));
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => Err(format!("self-test: {e}")),
+        },
         Some("--help") | Some("-h") => {
             println!(
-                "axross-wifi-helper [--cleanup | --run-profile PROFILE SECRETS [--until FILE] [--confirm] | --version]"
+                "axross-wifi-helper [--cleanup | --run-profile PROFILE SECRETS [--until FILE] [--confirm] | --version | --self-test]"
             );
             return ExitCode::SUCCESS;
         }

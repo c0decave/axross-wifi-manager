@@ -1,0 +1,16 @@
+# icons_lock 1
+# tool wifi-manager
+# id io.github.c0decave.axross-wifi-manager
+# generator make_icons.py
+# renderer Qt 6.11.0 QtSvg
+e01028ff1ae23e4870d8f9330fec97f6f08d43874a5a97b3adf64d799b255c91  src/wifi-manager-16.svg
+ebdc01e476d6b00c32e76de216359cd6de814f9aa7a76e1339cc61293a7b391c  src/wifi-manager.svg
+1f4022bc21ef05ce96055c93092b758405ee2eb01a1b774de6e44191c972aa19  hicolor/128x128/apps/io.github.c0decave.axross-wifi-manager.png
+b9bc3f778fd900086b45db495d3714bf539c3785c5a26a3fc9a49c2054a5fc06  hicolor/16x16/apps/io.github.c0decave.axross-wifi-manager.png
+11af466c190ff38d75ab6070bfd38c22a7e9d1ed49d85906467d5c38266bcfba  hicolor/24x24/apps/io.github.c0decave.axross-wifi-manager.png
+a69687d96e92fecd741074b2113b0c2df2247ef1541dba45d402319bdf0afdc8  hicolor/256x256/apps/io.github.c0decave.axross-wifi-manager.png
+e4134ff63a11f18e637f501ea71ce5153dbeb007070f1ef34b70b9575f9ce9a9  hicolor/32x32/apps/io.github.c0decave.axross-wifi-manager.png
+73a922393db6037dedd41a12daea193a1a6906077ea3b2125e4dde4679f4a46d  hicolor/48x48/apps/io.github.c0decave.axross-wifi-manager.png
+85b53220998e709b64abd31f7730a3ff1fbaa122265f46ddad21332cb47f6a8f  hicolor/512x512/apps/io.github.c0decave.axross-wifi-manager.png
+6be8bf488f57ab2393f4c4a5a3352d7fdc1f2bc13840183d2de4f527a21c0200  hicolor/64x64/apps/io.github.c0decave.axross-wifi-manager.png
+ebdc01e476d6b00c32e76de216359cd6de814f9aa7a76e1339cc61293a7b391c  hicolor/scalable/apps/io.github.c0decave.axross-wifi-manager.svg

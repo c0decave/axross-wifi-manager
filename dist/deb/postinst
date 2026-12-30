@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  /usr/share/axross-wifi-manager/apparmor.sh add || true
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+    systemctl reload dbus.service 2>/dev/null || true
+    # (a running helper is not restarted on an upgrade: that would take your networks down)
+  fi
+fi

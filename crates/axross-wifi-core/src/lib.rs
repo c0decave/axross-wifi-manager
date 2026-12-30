@@ -35,4 +35,5 @@ mod review2;
 #[cfg(test)]
 mod review3;
 pub mod secrets_check;
+pub mod selftest;
 pub mod suggest;

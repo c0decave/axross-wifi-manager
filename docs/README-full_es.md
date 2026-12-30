@@ -27,6 +27,32 @@ Hay una interfaz gráfica (egui, con un lienzo) y una línea de órdenes que hac
 - Desde el código fuente: `cargo build --release`, luego `sudo dist/install.sh target/release`.
 - El asistente arranca cuando el primer comando lo necesita y termina tras cinco minutos de inactividad si no hay nada en marcha.
 
+Solo Linux (x86_64, systemd, glibc 2.34 o posterior). Descárgalo de las [versiones publicadas](https://github.com/c0decave/axross-wifi-manager/releases):
+
+```sh
+# Debian 12+, Ubuntu 24.04+
+sudo apt install ./axross-wifi-manager_0.1.0_amd64.deb
+# Fedora (AlmaLinux / RHEL 9 con EPEL)
+sudo dnf install ./axross-wifi-manager-0.1.0-1.x86_64.rpm
+# cualquier otra distribución con systemd
+tar xzf axross-wifi-manager-0.1.0-linux-x86_64.tar.gz
+sudo ./axross-wifi-manager-0.1.0-linux-x86_64/install.sh
+sudo /usr/share/axross-wifi-manager/uninstall.sh    # lo quita (--purge: también el perfil de arranque)
+```
+
+Los scripts del archivo muestran cada fichero y preguntan antes; nunca sobrescriben un fichero que no hayan escrito ellos. Los paquetes instalan los programas necesarios; con el archivo, instala tú hostapd, wpa_supplicant, dnsmasq, dhcpcd, nftables e iw. El programa nunca busca actualizaciones ni se sustituye a sí mismo: actualiza con tu gestor de paquetes o con una nueva descarga.
+
+### Límites conocidos de 0.1.0
+
+- Probado solo con radios simuladas. Las tarjetas y controladores reales (sobre todo las memorias USB Wi-Fi) pueden comportarse de otra forma.
+- No hay compilación para arm64.
+- Tras un fallo, el asistente limpia lo que dejó, pero no vuelve a levantar el perfil de arranque hasta el siguiente inicio.
+- Ubuntu 22.04: el .deb no se instala allí (no existe el paquete dhcpcd-base); a partir de 24.04.
+- Cualquier usuario local puede leer el estado y el registro del asistente (nombres de red y reglas, sin contraseñas).
+- Los clientes de tus redes consultan el resolutor de nombres de tu equipo y pueden averiguar nombres que este conoce (VPN, /etc/hosts).
+- `apt remove` y `dnf remove` conservan el perfil de arranque con sus contraseñas: `sudo rm -rf /var/lib/axross-wifi` (o `apt purge`).
+- Si pierdes la red: `axross-wifi down` o `sudo systemctl stop axross-wifi-helper`; un reinicio lo deshace todo salvo el arranque automático (`sudo systemctl disable axross-wifi-autostart`).
+
 ## Radios, perfiles, redes
 
 - `axross-wifi caps` muestra por radio lo que el núcleo comunica por nl80211: tipos de interfaz, combinaciones (cuántos puntos de acceso, estaciones y mallas funcionan a la vez), bandas, canales, cifrados, el dominio regulatorio y un veredicto por cada rol y modo de seguridad (sí, «probable» o no, siempre con el motivo). No necesita privilegios.

@@ -37,6 +37,51 @@
       "path": "scripts/kit/check_catalogs.py",
       "from": "i18n/check_catalogs.py",
       "sha256": "c9753aea266400d2bf1123f3ea8eda10e9a3843e6a71ec95238f6afbb024d713"
+    },
+    {
+      "path": "scripts/kit/check_pins.py",
+      "from": "ci-kit/check_pins.py",
+      "sha256": "07cc399b80fe484140fc5e3312d9a4cdbe13875eb8d6bae8a67acbbbc1b96608"
+    },
+    {
+      "path": "scripts/kit/glibc_floor.py",
+      "from": "ci-kit/glibc_floor.py",
+      "sha256": "00c80d54b9d0a776ec2b051b263d2a85deba6d87bf9874692d288a1045d68f4d"
+    },
+    {
+      "path": "scripts/kit/third_party_licenses.py",
+      "from": "ci-kit/third_party_licenses.py",
+      "sha256": "2c407c3acfb03619791479090874026a1df37ac986466caa204cb52c80cd5202"
+    },
+    {
+      "path": "scripts/licenses/Apache-2.0.txt",
+      "from": "ci-kit/licenses/Apache-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "scripts/licenses/BSL-1.0.txt",
+      "from": "ci-kit/licenses/BSL-1.0.txt",
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+    },
+    {
+      "path": "scripts/licenses/MIT.txt",
+      "from": "ci-kit/licenses/MIT.txt",
+      "sha256": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1"
+    },
+    {
+      "path": "scripts/sign_release.py",
+      "from": "sign-release/sign_release.py",
+      "sha256": "3c9160c8780e112d1b42cccc1a97457ddb5390d0b850955737e935780ae80b4a"
+    },
+    {
+      "path": "tests/data/release-spec/test-keys.txt",
+      "from": "release-spec/vectors/test-keys.txt",
+      "sha256": "89e35a5a0e474af82941162df0dce78983c4719e6d08a495d11a8ea276557229"
+    },
+    {
+      "path": "tests/data/release-spec/vectors.json",
+      "from": "release-spec/vectors/vectors.json",
+      "sha256": "bbec6afb258ef32e77fb5dfdebcbcdc82d764937e61c572147793d650705327d"
     }
   ]
 }

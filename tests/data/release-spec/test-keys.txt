@@ -1,0 +1,5 @@
+# TEST KEYS of the release-spec vectors: their seeds are public (gen_vectors.py).
+# Never pin them in a project. One base64 raw Ed25519 public key per line.
+MzCZij9vstw6mKjzEzev+LkJ+WsZA7J1PC7K2KxJ8eY=  test
+/3fbyycPKcaPieeb23KeNElh3zx1GCIyMYma7gqnJPY=  other
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=  zero

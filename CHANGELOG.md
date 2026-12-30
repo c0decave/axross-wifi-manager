@@ -2,14 +2,26 @@
 
 axross-wifi-manager brings up and manages several Wi-Fi networks at once on Linux.
 
-## Unreleased
+## 0.1.0 - 2026-12-30
 
-### Fixed
-- **A profile whose networks are all bridged** got no `bridge axross_wifi` table: its Wi-Fi clients could answer DHCP and send router advertisements into the LAN, and `isolate_clients` did nothing between our ports. The table is now written whenever a network is bridged.
-- **Policies between system interfaces** (for example a LAN bridge to an uplink) with no routed network of ours wrote no rule at all while forwarding was switched on: open in both directions, no NAT. The edges, their NAT and the guard rules now hold in that case too, and such an edge's replies pass the guard.
-- **A bridge the helper made** (`axwbr*`) no longer puts the host on that LAN: what comes in on it does not reach the host.
-- **Stopping no longer cuts another program's forwarding:** when `net.ipv4.ip_forward` was switched on after our apply (Docker, libvirt or a VPN server starting later), an uplink's forwarding is left on instead of being written back to 0.
-- **A failed apply** that had made an interface anew (another radio, address or mode) left it in the failed plan's shape; an interface made anew lost its router address and its uplink route. Both are put right.
+The first release, a preview. Linux only (x86_64, systemd, glibc 2.34 or later).
+
+**Read before installing:** it has been tried only with simulated radios (mac80211_hwsim), never on real Wi-Fi
+cards; try it where you can reach the machine without Wi-Fi. There is no arm64 build. The program does not look
+for updates. Every local user can read the helper's status and log; clients of your networks can ask your
+computer's name resolver. After a crash of the helper it cleans up, but the autostart profile comes back only at the next boot.
+If you lose the network: `axross-wifi down`, or `sudo systemctl stop axross-wifi-helper`.
+
+### Release files
+- A `.deb`, an `.rpm` and an archive with `install.sh` / `uninstall.sh` (both list what they do, never overwrite
+  foreign files, and remove exactly what they wrote); `SHA256SUMS`, its Ed25519 signature and GitHub's build
+  provenance.
+- Man pages, icons, `--self-test` in all three programs.
+
+### Fixed (since the last preview state)
+- The helper under systemd lost its journal when it crashed, was killed or restarted (systemd removed
+  `/run/axross-wifi`), so the next start could not undo what was left: interfaces, routes, forwarding settings,
+  firewall tables, cards. The folder is now kept (`RuntimeDirectoryPreserve`).
 
 ### Added
 - **Languages: German, English, Polish, Spanish.** The window, the command line (`--help` and every message), the polkit prompts, the menu entry, the AppStream texts and the READMEs. The language is your system's (German when it is none of the four); `--lang xx`, `AXROSS_LANG` or the list in the window's top bar change it (the window switches at once and remembers it). SSIDs, interface names, MAC addresses, country codes and the words of hostapd, wpa_supplicant and nl80211 are shown as they are; `--json` and the helper's log stay English. The catalogs are checked in CI (`scripts/kit/check_catalogs.py`).

@@ -83,7 +83,10 @@ pub fn help() -> String {
                 ("secret rm NAME", None),
             ],
         ),
-        (t!("cli.help.sec.general"), vec![("--lang de|en|pl|es", Some(t!("cli.help.lang"))), ("help, version", None)]),
+        (
+            t!("cli.help.sec.general"),
+            vec![("--lang de|en|pl|es", Some(t!("cli.help.lang"))), ("help, version, --self-test", None)],
+        ),
     ];
     let mut out = format!("{}\n\n{}\n", t!("cli.help.title"), t!("cli.help.usage"));
     for (title, entries) in sections {
@@ -203,6 +206,12 @@ pub fn run(argv: &[String]) -> Result<ExitCode, String> {
         "secret" => secret(&mut a),
         "help" | "--help" | "-h" => {
             out(&help());
+            Ok(ExitCode::SUCCESS)
+        }
+        "--self-test" => {
+            no_more(&mut a)?;
+            axross_wifi_core::selftest::run().map_err(|e| format!("self-test: {e}"))?;
+            out(&format!("axross-wifi {} ok\n", env!("CARGO_PKG_VERSION")));
             Ok(ExitCode::SUCCESS)
         }
         "version" | "--version" | "-V" => {

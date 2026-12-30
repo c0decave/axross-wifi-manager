@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>axross-wifi-manager</title>
+  <defs>
+    <linearGradient id="wifi-ground" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1A1F23"/><stop offset="1" stop-color="#0D1013"/></linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#wifi-ground)"/>
+  <rect x="9.5" y="9.5" width="109" height="109" rx="24.5" fill="none" stroke="#6EBCFC" stroke-width="3" opacity="0.5"/>
+  <!-- one radio, three networks: a beam per network, each its own colour -->
+  <g fill="none" stroke-width="8" stroke-linecap="round">
+    <g stroke="#6EBCFC">
+      <path d="M42.2 80.9A22 22 0 0 1 50.5 66.7"/>
+      <path d="M26.4 78.7A38 38 0 0 1 40.6 54.1"/>
+    </g>
+    <g stroke="#F7B83D">
+      <path d="M55.8 63.6A22 22 0 0 1 72.2 63.6"/>
+      <path d="M49.8 48.8A38 38 0 0 1 78.2 48.8"/>
+    </g>
+    <g stroke="#61CB7C">
+      <path d="M77.5 66.7A22 22 0 0 1 85.8 80.9"/>
+      <path d="M87.4 54.1A38 38 0 0 1 101.6 78.7"/>
+    </g>
+  </g>
+  <!-- the access point: its mast and foot -->
+  <line x1="64" y1="84" x2="64" y2="104" stroke="#ECEFF2" stroke-width="6" stroke-linecap="round"/>
+  <line x1="52" y1="105" x2="76" y2="105" stroke="#ECEFF2" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="64" cy="84" r="8" fill="#ECEFF2"/>
+  <!-- the family mark: the axross constellation X, small, top right -->
+  <g stroke="#14B8A6" stroke-linecap="round">
+    <line x1="98" y1="30" x2="98" y2="21" stroke-width="1.3" opacity="0.75"/>
+    <line x1="98" y1="30" x2="107" y2="30.7" stroke-width="1.3" opacity="0.75"/>
+    <line x1="91" y1="23" x2="105" y2="37" stroke-width="2.4"/>
+    <line x1="105" y1="23" x2="91" y2="37" stroke-width="2.4"/>
+  </g>
+  <g fill="#7DD3FC" opacity="0.45">
+    <circle cx="98" cy="30" r="4.6"/>
+    <circle cx="91" cy="23" r="3"/>
+    <circle cx="105" cy="23" r="2.7"/>
+    <circle cx="91" cy="37" r="2.7"/>
+    <circle cx="105" cy="37" r="3"/>
+  </g>
+  <g fill="#FFFFFF">
+    <circle cx="98" cy="30" r="2.1"/>
+    <circle cx="91" cy="23" r="1.4"/>
+    <circle cx="105" cy="23" r="1.3"/>
+    <circle cx="91" cy="37" r="1.3"/>
+    <circle cx="105" cy="37" r="1.4"/>
+  </g>
+  <g fill="#7DD3FC">
+    <circle cx="98" cy="21" r="1.1"/>
+    <circle cx="107" cy="30.7" r="1.1"/>
+    <circle cx="93.5" cy="33.2" r="0.6" opacity="0.7"/>
+    <circle cx="102.1" cy="26.4" r="0.6" opacity="0.7"/>
+    <circle cx="89" cy="30" r="0.55" opacity="0.6"/>
+  </g>
+</svg>

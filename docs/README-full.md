@@ -11,7 +11,7 @@ axross-wifi-manager brings up **several Wi-Fi networks at once** on Linux:
 
 It checks what each USB stick or PCIe card supports. It plans addresses, DHCP and DNS, suggests and sets routes, and sets nftables rules for "what goes where". There is a GUI (egui, with a canvas to build the setup) and a CLI that can do everything the GUI does.
 
-**Status:** everything described here is built and unit-tested. CI runs the scenarios against simulated radios (mac80211_hwsim, with real hostapd, wpa_supplicant, dnsmasq, dhcpcd and nft), but **it has not been run on real sticks yet.** Independent reviews came before the first preview; their findings are fixed.
+**Status:** 0.1.0, a preview: everything described here is built and unit-tested; CI runs the scenarios against simulated radios (mac80211_hwsim), but **it has never run on real cards.**
 
 ![The canvas](screenshots/canvas.png)
 
@@ -56,6 +56,32 @@ The details are in [DESIGN.md](DESIGN.md).
 You need these from your distribution: `hostapd`, `wpa_supplicant` (`wpasupplicant` on Debian/Ubuntu), `dnsmasq` (`dnsmasq-base` on Debian/Ubuntu), `dhcpcd` (`dhcpcd-base` on Debian/Ubuntu), `nftables`, `iw`, systemd, polkit and D-Bus. Nothing of these is bundled: the helper uses your distribution's programs (dnsmasq keeps its own privilege drop to its user). When one is missing, `profile check` and `up` say which package to install.
 
 **AppArmor.** Where the distribution confines dnsmasq with an enforced AppArmor profile (`/etc/apparmor.d/usr.sbin.dnsmasq`), that profile must allow our instances' folder: `dist/install.sh` installs `dist/apparmor/usr.sbin.dnsmasq.axross-wifi` (`/run/axross-wifi/** rw`) as `/etc/apparmor.d/local/usr.sbin.dnsmasq.d/axross-wifi`, includes it from the profile's local override and reloads the profile, only when it is loaded (one you disabled stays disabled). Packages do the same. Without it dnsmasq fails at start and the apply goes back.
+
+Linux only (x86_64, systemd, glibc 2.34 or later). Download from the [releases](https://github.com/c0decave/axross-wifi-manager/releases):
+
+```sh
+# Debian 12+, Ubuntu 24.04+
+sudo apt install ./axross-wifi-manager_0.1.0_amd64.deb
+# Fedora (AlmaLinux / RHEL 9 with EPEL)
+sudo dnf install ./axross-wifi-manager-0.1.0-1.x86_64.rpm
+# any other distribution with systemd
+tar xzf axross-wifi-manager-0.1.0-linux-x86_64.tar.gz
+sudo ./axross-wifi-manager-0.1.0-linux-x86_64/install.sh
+sudo /usr/share/axross-wifi-manager/uninstall.sh    # removes it again (--purge: also the autostart profile)
+```
+
+The archive scripts list every file and ask first; they never overwrite a file they did not write. Packages install the programs they need; with the archive install hostapd, wpa_supplicant, dnsmasq, dhcpcd, nftables and iw yourself. The program never looks for updates and never replaces itself: update with your package manager or a new download.
+
+### Known limits of 0.1.0
+
+- Tried only with simulated radios. Real cards and drivers (USB sticks above all) may behave differently.
+- No arm64 build.
+- After a crash of the helper it cleans up, but the autostart profile is not brought up again until the next boot.
+- Ubuntu 22.04: the .deb does not install there (no dhcpcd-base package); 24.04 and later.
+- Every local user can read the helper's status and log (network names and rules, no passwords).
+- Clients of your networks ask your computer's name resolver, so they can learn names it knows (VPN, /etc/hosts).
+- `apt remove` and `dnf remove` keep the autostart profile with its passwords: `sudo rm -rf /var/lib/axross-wifi` (or `apt purge`).
+- If you lose the network: `axross-wifi down`, or `sudo systemctl stop axross-wifi-helper`; a reboot undoes everything except autostart (`sudo systemctl disable axross-wifi-autostart`).
 
 From source (Rust 1.95 or newer):
 

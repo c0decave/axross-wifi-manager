@@ -49,7 +49,7 @@ pub(crate) fn apply_language(setting: &str) {
 /// The `--help` text, in the language in use.
 fn help() -> String {
     format!(
-        "axross-wifi-manager [--demo | --replay FILE] [--lang de|en|pl|es] [--foreground]\n\n{}\n{:21}{}\n{:21}{}",
+        "axross-wifi-manager [--demo | --replay FILE] [--lang de|en|pl|es] [--foreground] [--self-test] [--version]\n\n{}\n{:21}{}\n{:21}{}",
         t!("gui.cli.help.detach"),
         "-F, --foreground",
         t!("gui.cli.help.foreground"),
@@ -67,6 +67,21 @@ mod testlang;
 #[cfg(test)]
 fn t_probe(key: &str) -> String {
     axross_wifi_core::i18n::tr(key, &[])
+}
+
+const APP_ID: &str = "io.github.c0decave.axross-wifi-manager";
+
+/// The window's icon (X11 takes it from the window; Wayland from the desktop file).
+fn window_icon() -> Option<egui::IconData> {
+    let png = include_bytes!("../../../dist/icons/hicolor/256x256/apps/io.github.c0decave.axross-wifi-manager.png");
+    eframe::icon_data::from_png_bytes(png).ok()
+}
+
+/// `--self-test`: the program starts, its texts, icon and planner work. Opens no window, reads no
+/// radio, changes nothing.
+fn self_test() -> Result<(), String> {
+    window_icon().ok_or("the window icon does not decode")?;
+    axross_wifi_core::selftest::run()
 }
 
 fn main() -> eframe::Result<()> {
@@ -106,6 +121,16 @@ fn main() -> eframe::Result<()> {
                     }
                 }
             }
+            "--self-test" => match self_test() {
+                Ok(()) => {
+                    println!("axross-wifi-manager {} ok", env!("CARGO_PKG_VERSION"));
+                    return Ok(());
+                }
+                Err(e) => {
+                    eprintln!("axross-wifi-manager: self-test: {e}");
+                    std::process::exit(1);
+                }
+            },
             "--version" => {
                 println!("axross-wifi-manager {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
@@ -140,13 +165,15 @@ fn main() -> eframe::Result<()> {
             std::process::exit(1);
         }
     };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("axross-wifi-manager")
-            .with_app_id("axross-wifi-manager")
-            .with_inner_size([1280.0, 820.0]),
-        ..Default::default()
-    };
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("axross-wifi-manager")
+        // (the desktop file's name: how a Wayland compositor finds the icon)
+        .with_app_id(APP_ID)
+        .with_inner_size([1280.0, 820.0]);
+    if let Some(icon) = window_icon() {
+        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native(
         "axross-wifi-manager",
         options,

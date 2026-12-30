@@ -89,6 +89,9 @@ jobs:
           --src crates/axross-wifi-core/src --src crates/axross-wifi-client/src --src crates/axross-wifi-cli/src
           --src crates/axross-wifi-gui/src --src crates/axross-wifi-helper/src
           --allow crates/axross-wifi-core/i18n/allow.txt --strict
+      # (install.sh, uninstall.sh, the .deb, the archive and the release-key guard, on scratch folders)
+      - name: Packaging scripts
+        run: python3 -I -m unittest discover -s tests/packaging
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast

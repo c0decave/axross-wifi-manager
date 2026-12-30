@@ -1,0 +1,106 @@
+.\" SPDX-License-Identifier: Apache-2.0
+.TH AXROSS-WIFI 1 "2026-12-30" "axross-wifi 0.1.0" "User Commands"
+.SH NAME
+axross-wifi \- several Wi\-Fi networks at once on Linux, from the command line
+.SH SYNOPSIS
+.B axross\-wifi
+.I COMMAND
+.RI [ ARGS "] [" OPTIONS ]
+.SH DESCRIPTION
+Profiles describe radios, networks, zones and policies. Changes go through the privileged helper
+.BR axross\-wifi\-helper (8),
+which asks polkit first and takes the whole change back unless you keep it in time.
+The texts are in German, English, Polish or Spanish.
+.SH COMMANDS
+.nf
+Radios
+  caps [\-\-json] [\-v] [\-\-phy P] [\-\-record F] [\-\-replay F]
+                          what every radio supports (\-\-record: save what the
+                          kernel said; it holds MAC addresses and SSIDs)
+  scan PHY [\-\-json] [\-\-show\-networks]
+                          channel survey for planning (the helper; SSIDs only
+                          with \-\-show\-networks, never stored)
+
+Profiles (files in ~/.config/axross\-wifi)
+  profile list | show NAME | new NAME | rm NAME | path [NAME]
+  profile check NAME [\-\-json] [\-\-replay F]
+                          validate against the radios
+  profile plan NAME [\-\-configs] [\-\-json] [\-\-replay F]
+                          what would be done (secrets redacted)
+  radio add NAME ID (\-\-phy P | \-\-mac M | \-\-usb V:P | \-\-pci SLOT)
+            [\-\-band 2.4|5|6] [\-\-channel N|auto] [\-\-width 20|40|80|160]
+            [\-\-country CC] [\-\-dfs] [\-\-allow\-uplink] [\-\-force\-session]
+            [\-\-release\-from\-iwd]
+                          \-\-allow\-uplink: may take the card of the host's
+                          uplink (its connection drops); \-\-force\-session:
+                          even while it carries a remote session (SSH):
+                          only with the keep\-or\-revert confirmation;
+                          \-\-release\-from\-iwd: may restart iwd without it
+  radio rm NAME ID
+  net list NAME
+  net add NAME ID \-\-role ap|station|mesh|ibss \-\-radio R \-\-ssid S \-\-zone Z
+            [\-\-security open|owe|owe\-transition|wpa2|wpa3|wpa2\-wpa3|wep]
+            [\-\-secret SECRETNAME] [\-\-hidden] [\-\-isolate] [\-\-subnet auto|none|CIDR]
+            [\-\-ipv6 off|slaac|slaac\-dhcp|dhcp] [\-\-dhcp dnsmasq|networkd|none]
+            [\-\-client dhcpcd|networkd|static|none] [\-\-default\-route]
+            [\-\-accept\-broken\-wep] [\-\-bridge BR|IF | \-\-no\-bridge]
+            [\-\-server\-domain DOMAIN]
+                          \-\-bridge: into a wired LAN (an existing bridge such
+                          as br0, or an unaddressed port such as eth1): no own
+                          subnet or DHCP; the network goes in an uplink zone;
+                          \-\-server\-domain: an EAP station accepts only this
+                          server name (domain_suffix_match)
+  net set NAME ID [the same options]
+  net rm NAME ID
+  net up|down NAME ID     enable/disable a network (applied if NAME runs)
+  zone add NAME ID [\-\-uplink] [\-\-if IFNAME]... [\-\-host\-access none|ssh|all]
+  zone rm NAME ID
+  policy list NAME
+  policy add NAME FROM TO allow|nat|internet|deny
+  policy rm NAME FROM TO
+  routes suggest NAME [\-\-apply ID] [\-\-json] [\-\-replay F]
+  fw show [NAME] [\-\-json]
+                          the firewall (generated for NAME, or the running one)
+
+Running (through the helper, after polkit)
+  up NAME [\-\-yes] [\-\-no\-confirm] [\-\-timeout S]
+                          bring the profile up; the whole change is reverted
+                          (to the last kept state) unless you keep it in time
+                          (\-\-yes keeps it at once)
+  down                    tear everything down, hand the cards back
+  confirm ID              keep a pending change
+  revert ID               revert a pending change now (to the last kept state)
+  status [\-\-json]
+  log [\-\-follow]
+  autostart enable NAME | disable | status
+
+Secrets (~/.config/axross\-wifi/secrets.toml, 0600; never on the command line)
+  secret set NAME [\-\-file PATH]
+                          value from the terminal (no echo), stdin, or a file
+  secret list
+  secret rm NAME
+
+General
+  \-\-lang de|en|pl|es      the language of the texts (also AXROSS_LANG; else the setting,
+                          then the system language, else German)
+  help, version, \-\-self\-test
+.fi
+.SH FILES
+.TP
+.I ~/.config/axross\-wifi/profiles/
+Your profiles (TOML, mode 0600); they hold no secrets.
+.TP
+.I ~/.config/axross\-wifi/secrets.toml
+Secrets, only where there is no desktop keyring (mode 0600).
+.SH ENVIRONMENT
+.TP
+.B AXROSS_LANG
+Language: de, en, pl or es.
+.TP
+.B AXW_SECRETS
+.B file
+or
+.BR keyring .
+.SH SEE ALSO
+.BR axross\-wifi\-manager (1),
+.BR axross\-wifi\-helper (8)

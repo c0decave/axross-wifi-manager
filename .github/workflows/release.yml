@@ -1,0 +1,229 @@
+# A release: on a tag vX.Y.Z the three programs (axross-wifi, axross-wifi-manager and the helper) are
+# built for Linux x86_64 in AlmaLinux 9 (glibc 2.34 as the floor, checked), packed as an archive with
+# install.sh / uninstall.sh, a .deb and an .rpm, installed and removed again in fresh Debian, Ubuntu,
+# Fedora and AlmaLinux containers and on a runner with systemd, the SHA-256 sums written, their
+# provenance attested, and a GitHub release made as a draft with this workflow's own token. The
+# maintainer signs SHA256SUMS on their own machine and publishes (docs/RELEASING.md); no key reaches
+# CI. Nothing is built before the supply-chain gate and the tests (ci.yml) pass.
+
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag, Cargo.toml and the CHANGELOG name one version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          CARGO=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$VERSION" = "$CARGO" ] || { echo "::error::tag $TAG but Cargo.toml says $CARGO"; exit 1; }
+          grep -q "^## $VERSION " CHANGELOG.md || { echo "::error::no '## $VERSION' in CHANGELOG.md"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Shared files as recorded, actions pinned, a release key pinned
+        run: |
+          python3 -I scripts/kit/kit_sync.py check
+          python3 -I scripts/kit/check_pins.py
+          python3 -I scripts/ci/check_release_key.py
+
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: [check, ci]
+    runs-on: ubuntu-24.04
+    # (glibc 2.34 as the floor: RHEL 9 and AlmaLinux 9, Ubuntu 22.04, Debian 12 and later; the .deb needs
+    # dhcpcd-base, which Ubuntu 22.04 does not have)
+    container: almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: The build's tools (a C compiler for the linker, rpmbuild, the window's headers)
+        run: dnf install -y --setopt=install_weak_deps=False gcc make pkgconf-pkg-config git python3 findutils file binutils rpm-build libxkbcommon-devel wayland-devel libX11-devel libxcb-devel mesa-libGL-devel
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust 1.99.1 (rustup-init 1.28.2, checked)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSfo rustup-init https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init
+          echo "20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c  rustup-init" | sha256sum -c -
+          chmod +x rustup-init
+          ./rustup-init -y --profile minimal --default-toolchain 1.99.1
+          rm rustup-init
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: cargo build --release --locked
+      - name: They need no newer glibc than 2.34
+        run: |
+          for p in axross-wifi axross-wifi-manager axross-wifi-helper; do
+            python3 -I scripts/kit/glibc_floor.py "target/release/$p" 2.34
+            readelf -d "target/release/$p" | grep NEEDED
+          done
+      - name: The third-party licences as checked in are Cargo.lock's
+        run: python3 -I scripts/kit/third_party_licenses.py --config scripts/third_party_licenses.json --licenses-dir scripts/licenses --root crates/axross-wifi-gui --target x86_64-unknown-linux-gnu --check THIRD_PARTY_LICENSES.md
+      - name: Each program says it runs
+        run: |
+          for p in axross-wifi axross-wifi-manager axross-wifi-helper; do
+            "target/release/$p" --self-test | grep -qx "$p $VERSION ok"
+          done
+      - name: The archive and the .rpm
+        run: |
+          scripts/pack/pack_tar.sh target/release "$VERSION" dist-out
+          scripts/pack/pack_rpm.sh target/release "$VERSION" dist-out
+          mkdir -p bin && cp target/release/axross-wifi target/release/axross-wifi-manager target/release/axross-wifi-helper bin/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-tar-rpm
+          path: dist-out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs
+          path: bin/*
+          if-no-files-found: error
+
+  deb:
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs
+          path: bin
+      - name: The .deb (the programs built above)
+        run: |
+          chmod 0755 bin/*
+          scripts/pack/pack_deb.sh bin "$VERSION" dist-out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-deb
+          path: dist-out/*.deb
+          if-no-files-found: error
+
+  install:
+    needs: [check, build, deb]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # (test machines only: these images are named by tag. Nothing they make is released, and
+          # this job can write nothing but its own log.)
+          - { image: "debian:12", kind: deb }
+          - { image: "debian:12", kind: tar }
+          - { image: "ubuntu:24.04", kind: deb }
+          - { image: "fedora:43", kind: rpm }
+          - { image: "fedora:43", kind: tar }
+          - { image: "almalinux:9", kind: rpm }
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: files
+      - name: Installed, checked and removed in a fresh container
+        env:
+          IMAGE: ${{ matrix.image }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          case $KIND in
+            deb) file="axross-wifi-manager_${VERSION}_amd64.deb" ;;
+            rpm) file="axross-wifi-manager-${VERSION}-1.x86_64.rpm" ;;
+            tar) file="axross-wifi-manager-${VERSION}-linux-x86_64.tar.gz" ;;
+          esac
+          # (AlmaLinux has hostapd and dhcpcd in EPEL)
+          pre=true
+          case $IMAGE in almalinux:*) pre="dnf install -y -q epel-release" ;; esac
+          docker run --rm -e CI=true -v "$PWD:/src:ro" "$IMAGE" \
+            sh -c "$pre && /src/scripts/ci/install-test.sh $KIND /src/files/$file $VERSION"
+
+  systemd:
+    needs: [check, deb]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-deb
+          path: files
+      - name: The .deb with a real systemd (start, kill, restart, remove)
+        run: sudo CI=true scripts/ci/systemd-test.sh "files/axross-wifi-manager_${VERSION}_amd64.deb"
+
+  release:
+    needs: [check, install, systemd]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      # (the provenance attestation: signed with the workflow's OIDC identity)
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release
+      - name: The files and their SHA-256 sums
+        run: |
+          (cd release && sha256sum -- * > SHA256SUMS)
+          cat release/SHA256SUMS
+          python3 -I scripts/sign_release.py check release/SHA256SUMS --version "$VERSION"
+      - name: Provenance (SLSA, by GitHub's attestations) for every file
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS
+      - name: The notes, from the CHANGELOG's section for this version
+        run: |
+          awk -v v="$VERSION" '
+            $0 ~ "^## " v " " { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          test -s notes.md
+      - name: The GitHub release, as a draft (signed and published by hand)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "axross-wifi-manager $VERSION" --notes-file notes.md release/*

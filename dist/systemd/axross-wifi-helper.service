@@ -31,6 +31,10 @@ ProtectSystem=strict
 ReadWritePaths=/run/axross-wifi /var/lib/axross-wifi -/run/udev/rules.d -/run/systemd/network -/run/systemd/system/iwd.service.d -/run/dhcpcd -/var/lib/dhcpcd
 RuntimeDirectory=axross-wifi
 RuntimeDirectoryMode=0700
+# (kept when the service stops or restarts: the journal in it is how the next start undoes what a
+# crashed or killed helper left - interfaces, routes, sysctls, firewall tables, cards. /run is
+# gone after a reboot anyway, and the helper removes its configs itself on a clean stop.)
+RuntimeDirectoryPreserve=yes
 StateDirectory=axross-wifi
 StateDirectoryMode=0700
 ProtectHome=yes

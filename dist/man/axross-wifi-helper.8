@@ -1,0 +1,35 @@
+.\" SPDX-License-Identifier: Apache-2.0
+.TH AXROSS-WIFI-HELPER 8 "2026-12-30" "axross-wifi-helper 0.1.0" "System Administration"
+.SH NAME
+axross-wifi-helper \- the privileged helper of axross\-wifi\-manager
+.SH SYNOPSIS
+.B /usr/libexec/axross\-wifi\-helper
+.RB [ \-\-cleanup " | " \-\-version " | " \-\-self\-test " | " \-\-help ]
+.br
+.B /usr/libexec/axross\-wifi\-helper \-\-run\-profile
+.I PROFILE SECRETS
+.RB [ \-\-until
+.IR FILE ]
+.RB [ \-\-confirm ]
+.SH DESCRIPTION
+A D\-Bus service started by systemd on demand. It runs as root, asks polkit before every change and does
+only what its allowlist permits. You do not start it yourself.
+.SH OPTIONS
+.TP
+.B \-\-cleanup
+Remove what a crashed run left (interfaces, routes, firewall tables, settings) and hand the cards back.
+.TP
+.B \-\-run\-profile
+Apply a profile without D\-Bus (tests).
+.TP
+.B \-\-self\-test
+Plan the built\-in example; needs no root and changes nothing.
+.SH FILES
+.TP
+.I /run/axross\-wifi/
+Generated configurations and the journal of what was changed.
+.TP
+.I /var/lib/axross\-wifi/
+The autostart profile with its secrets (root, 0600).
+.SH SEE ALSO
+.BR axross\-wifi (1)

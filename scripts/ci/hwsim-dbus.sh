@@ -45,7 +45,7 @@ axw_table() {
 
 echo "== install"
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq polkitd > /dev/null
-sudo dist/install.sh "$T"
+sudo dist/install.sh --yes "$T"
 sudo systemctl restart polkit
 # (review 3, CI-H2: a confined dnsmasq must have our paths)
 if command -v aa-status > /dev/null; then

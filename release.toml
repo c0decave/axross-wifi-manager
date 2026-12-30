@@ -1,0 +1,30 @@
+# release.toml of axross-wifi-manager (scripts/sign_release.py, axross-shared)
+project = "axross-wifi-manager"
+repo = "c0decave/axross-wifi-manager"
+
+[keys]
+pins = "security/release-keys.txt"
+format = "lines"
+# MAINTAINER: replace with the public half of your release key, the same line as in
+# security/release-keys.txt (docs/RELEASING.md). Never the private half.
+field_keys = ["REPLACE_WITH_BASE64_PUBLIC_KEY"]
+
+# [sums]: no version line; the file names below bind SHA256SUMS to the tag.
+
+[assets]
+patterns = [
+    "axross-wifi-manager-{version}-linux-x86_64.tar.gz",
+    "axross-wifi-manager_{version}_amd64.deb",
+    "axross-wifi-manager-{version}-1.x86_64.rpm",
+]
+required = [
+    "axross-wifi-manager-{version}-linux-x86_64.tar.gz",
+    "axross-wifi-manager_{version}_amd64.deb",
+    "axross-wifi-manager-{version}-1.x86_64.rpm",
+]
+
+[release]
+prerelease = false
+
+[release.attest]
+workflow = ".github/workflows/release.yml"

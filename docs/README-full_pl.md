@@ -27,6 +27,32 @@ Jest interfejs graficzny (egui, z kanwą) i wiersz poleceń, który potrafi wszy
 - Ze źródeł: `cargo build --release`, potem `sudo dist/install.sh target/release`.
 - Pomocnik startuje, gdy pierwsze polecenie go potrzebuje, i kończy po pięciu minutach bezczynności, jeśli nic nie działa.
 
+Tylko Linux (x86_64, systemd, glibc 2.34 lub nowsza). Pobierz z [wydań](https://github.com/c0decave/axross-wifi-manager/releases):
+
+```sh
+# Debian 12+, Ubuntu 24.04+
+sudo apt install ./axross-wifi-manager_0.1.0_amd64.deb
+# Fedora (AlmaLinux / RHEL 9 z EPEL)
+sudo dnf install ./axross-wifi-manager-0.1.0-1.x86_64.rpm
+# każda inna dystrybucja z systemd
+tar xzf axross-wifi-manager-0.1.0-linux-x86_64.tar.gz
+sudo ./axross-wifi-manager-0.1.0-linux-x86_64/install.sh
+sudo /usr/share/axross-wifi-manager/uninstall.sh    # usuwa go (--purge: także profil autostartu)
+```
+
+Skrypty z archiwum pokazują każdy plik i najpierw pytają; nigdy nie nadpisują pliku, którego same nie zapisały. Pakiety instalują potrzebne programy; przy archiwum zainstaluj sam hostapd, wpa_supplicant, dnsmasq, dhcpcd, nftables i iw. Program nigdy nie szuka aktualizacji i sam się nie podmienia: aktualizuj menedżerem pakietów albo nowym pobraniem.
+
+### Znane ograniczenia 0.1.0
+
+- Sprawdzony tylko na symulowanych radiach. Prawdziwe karty i sterowniki (zwłaszcza klucze USB) mogą zachowywać się inaczej.
+- Brak wersji arm64.
+- Po awarii pomocnik sprząta po sobie, ale profil autostartu uruchomi dopiero przy następnym starcie systemu.
+- Ubuntu 22.04: pakiet .deb się tam nie zainstaluje (brak pakietu dhcpcd-base); od 24.04.
+- Każdy lokalny użytkownik może odczytać stan i dziennik pomocnika (nazwy sieci i reguły, bez haseł).
+- Klienci twoich sieci pytają resolver nazw twojego komputera, więc mogą poznać nazwy, które on zna (VPN, /etc/hosts).
+- `apt remove` i `dnf remove` zostawiają profil autostartu z hasłami: `sudo rm -rf /var/lib/axross-wifi` (albo `apt purge`).
+- Jeśli stracisz sieć: `axross-wifi down` albo `sudo systemctl stop axross-wifi-helper`; restart cofa wszystko poza autostartem (`sudo systemctl disable axross-wifi-autostart`).
+
 ## Radia, profile, sieci
 
 - `axross-wifi caps` pokazuje dla każdego radia to, co jądro zgłasza przez nl80211: typy interfejsów, kombinacje (ile punktów dostępu, stacji i sieci mesh działa naraz), pasma, kanały, szyfry, domenę regulacyjną oraz werdykt dla każdej roli i trybu zabezpieczeń (tak, „prawdopodobnie” albo nie, zawsze z powodem). Nie wymaga to uprawnień.

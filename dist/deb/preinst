@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ -e /var/lib/axross-wifi-install/manifest ]; then
+  echo "axross-wifi-manager: zuerst die Archiv-Installation entfernen / remove the installation from the archive first /" >&2
+  echo "najpierw usuń instalację z archiwum / quita primero la instalación del archivo:" >&2
+  echo "  sudo /usr/share/axross-wifi-manager/uninstall.sh" >&2
+  exit 1
+fi

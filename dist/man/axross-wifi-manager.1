@@ -1,0 +1,41 @@
+.\" SPDX-License-Identifier: Apache-2.0
+.TH AXROSS-WIFI-MANAGER 1 "2026-12-30" "axross-wifi-manager 0.1.0" "User Commands"
+.SH NAME
+axross-wifi-manager \- the window of axross\-wifi\-manager: several Wi\-Fi networks at once
+.SH SYNOPSIS
+.B axross\-wifi\-manager
+.RB [ \-\-demo " | " \-\-replay
+.IR FILE ]
+.RB [ \-\-lang
+.IR LANG ]
+.RB [ \-F " | " \-\-foreground ]
+.br
+.B axross\-wifi\-manager \-\-self\-test " | " \-\-version " | " \-\-help
+.SH DESCRIPTION
+Builds the setup on a canvas and applies it through
+.BR axross\-wifi\-helper (8).
+Started from a terminal, the window goes to the background.
+.SH OPTIONS
+.TP
+.B \-\-demo
+Three simulated radios and an example profile; nothing is changed.
+.TP
+.BI \-\-replay " FILE"
+Radios from a recording made with
+.BR "axross\-wifi caps \-\-record" .
+.TP
+.BI \-\-lang " LANG"
+de, en, pl or es.
+.TP
+.BR \-F ", " \-\-foreground
+Stay in the terminal.
+.TP
+.B \-\-self\-test
+Check that the program starts; opens no window and changes nothing.
+.SH FILES
+.TP
+.I ~/.local/state/axross\-wifi\-manager/detached.log
+Output of a window started from a terminal.
+.SH SEE ALSO
+.BR axross\-wifi (1),
+.BR axross\-wifi\-helper (8)

@@ -1,0 +1,54 @@
+# Releasing axross-wifi-manager
+
+A release is built by CI and signed by the maintainer. The signing key never goes to CI, into a repository or into
+a package.
+
+## The key (once, before the first tag)
+
+**No key is pinned yet.** On your own machine (Python 3.11+ with `cryptography`), outside every checkout, in a
+folder of mode 0700:
+
+```sh
+python3 -I scripts/sign_release.py keygen --key PATH/axross-wifi-signing.pem --encrypt
+```
+
+It prints the public half. Put the `line:` value on a line of `security/release-keys.txt` and the same base64 into
+`release.toml` (`[keys] field_keys`, replacing `REPLACE_WITH_BASE64_PUBLIC_KEY`), commit, and keep a backup of the
+private key offline. Until then `release.yml` stops at its first job (`scripts/ci/check_release_key.py`).
+
+## Steps
+
+1. On `main`: the version in `Cargo.toml` and `Cargo.lock`; the `## X.Y.Z - DATE` heading in `CHANGELOG.md`; a
+   `<release>` entry in the metainfo; the version and date in `dist/man/`; `THIRD_PARTY_LICENSES.md` made again if
+   the lock changed:
+
+   ```sh
+   python3 -I scripts/kit/third_party_licenses.py --config scripts/third_party_licenses.json --licenses-dir scripts/licenses --root crates/axross-wifi-gui --target x86_64-unknown-linux-gnu --output THIRD_PARTY_LICENSES.md
+   ```
+
+   Then the gates: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`,
+   `cargo test --workspace`, `python3 -I -m unittest discover -s tests/packaging`, `scripts/kit/kit_sync.py check`,
+   the catalogue check and the supply-chain gate (ci.yml), a dependency audit against the last tag. CI green.
+2. Tag `vX.Y.Z` and push the tag. `.github/workflows/release.yml` runs the tests and the gate again, builds in
+   AlmaLinux 9 (glibc 2.34, checked), packs the archive, the `.deb` and the `.rpm`, installs and removes them in
+   fresh Debian, Ubuntu, Fedora and AlmaLinux containers, starts and kills the helper under a real systemd, writes
+   `SHA256SUMS`, attests the files and makes a **draft pre-release**. Protect `v*` tags with a GitHub ruleset.
+3. Sign (GitHub CLI 2.49+ logged in):
+
+   ```sh
+   python3 -I scripts/sign_release.py release vX.Y.Z --key PATH/axross-wifi-signing.pem
+   ```
+
+4. Look at the draft, then publish: the same command with `--publish`.
+
+## Updates
+
+The programs do not look for new releases and never replace themselves: the helper runs as root, and packages are
+the package manager's business. A later check may only say that a newer version exists (off unless switched on),
+against a `SHA256SUMS` signed by the key above.
+
+## What is not pinned
+
+The `dnf` and `apt` packages of the runners and the build image, and the images of the install tests (named by tag:
+they produce nothing that is released). Actions, the Rust toolchain, `rustup-init`, the build image and every crate
+are pinned.

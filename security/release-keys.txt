@@ -1,0 +1,7 @@
+# The public halves of the keys that sign axross-wifi-manager's releases, one base64 Ed25519 key per
+# line (scripts/sign_release.py, docs/RELEASING.md 'The key').
+#
+# >>> MAINTAINER: NO KEY IS PINNED YET. Make one on your own machine, outside every checkout:
+# >>>   python3 -I scripts/sign_release.py keygen --key PATH/axross-wifi-signing.pem --encrypt
+# >>> then put the public half (base64) on a line below AND into release.toml [keys] field_keys.
+# >>> Until then release.yml stops at its first job.

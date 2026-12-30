@@ -6,7 +6,7 @@ Bring up and manage **several Wi-Fi networks at once** on Linux. You get access 
 
 It checks what each USB stick or PCIe card can do, plans addresses, DHCP and DNS, suggests routes and sets nftables rules for "what goes where". It comes as an egui GUI with a canvas to build the setup, and as a CLI with the same actions. Changes go through a small privileged helper (systemd + polkit) with an allowlist.
 
-**Status: before the first release.** Everything is built and unit-tested; CI runs the scenarios against simulated radios (mac80211_hwsim, with real hostapd, wpa_supplicant, dnsmasq, dhcpcd and nft), but it has **not yet been run on real sticks**.
+**Status: 0.1.0, a preview.** Everything is built and unit-tested; CI runs the scenarios against simulated radios (mac80211_hwsim, with real hostapd, wpa_supplicant, dnsmasq, dhcpcd and nft), but it has **never run on real Wi-Fi cards**. Try it where you can reach the machine without Wi-Fi.
 
 ![The canvas: radios, networks, zones and uplinks, with the policies between them](docs/screenshots/canvas.png)
 
@@ -17,6 +17,34 @@ It checks what each USB stick or PCIe card can do, plans addresses, DHCP and DNS
 (The demo mode on simulated radios; CI renders these with a software rasterizer and checks the committed ones are current. The same pictures in [German](docs/screenshots/canvas-de.png), [Polish](docs/screenshots/canvas-pl.png) and [Spanish](docs/screenshots/canvas-es.png) are in `docs/screenshots/`.)
 
 **Languages:** German, English, Polish and Spanish, in the window, on the command line (`--help` too) and in these READMEs. The language is your system's (German when it is none of the four); `--lang xx`, `AXROSS_LANG` or the list in the window's top bar change it (the window switches at once and remembers it).
+
+## Install
+
+Linux only (x86_64, systemd, glibc 2.34 or later). Download from the [releases](https://github.com/c0decave/axross-wifi-manager/releases):
+
+```sh
+# Debian 12+, Ubuntu 24.04+
+sudo apt install ./axross-wifi-manager_0.1.0_amd64.deb
+# Fedora (AlmaLinux / RHEL 9 with EPEL)
+sudo dnf install ./axross-wifi-manager-0.1.0-1.x86_64.rpm
+# any other distribution with systemd
+tar xzf axross-wifi-manager-0.1.0-linux-x86_64.tar.gz
+sudo ./axross-wifi-manager-0.1.0-linux-x86_64/install.sh
+sudo /usr/share/axross-wifi-manager/uninstall.sh    # removes it again (--purge: also the autostart profile)
+```
+
+The archive scripts list every file and ask first; they never overwrite a file they did not write. Packages install the programs they need; with the archive install hostapd, wpa_supplicant, dnsmasq, dhcpcd, nftables and iw yourself. The program never looks for updates and never replaces itself: update with your package manager or a new download.
+
+## Known limits of 0.1.0
+
+- Tried only with simulated radios. Real cards and drivers (USB sticks above all) may behave differently.
+- No arm64 build.
+- After a crash of the helper it cleans up, but the autostart profile is not brought up again until the next boot.
+- Ubuntu 22.04: the .deb does not install there (no dhcpcd-base package); 24.04 and later.
+- Every local user can read the helper's status and log (network names and rules, no passwords).
+- Clients of your networks ask your computer's name resolver, so they can learn names it knows (VPN, /etc/hosts).
+- `apt remove` and `dnf remove` keep the autostart profile with its passwords: `sudo rm -rf /var/lib/axross-wifi` (or `apt purge`).
+- If you lose the network: `axross-wifi down`, or `sudo systemctl stop axross-wifi-helper`; a reboot undoes everything except autostart (`sudo systemctl disable axross-wifi-autostart`).
 
 ## Quickstart
 
