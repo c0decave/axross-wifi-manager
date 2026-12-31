@@ -2,7 +2,7 @@
 
 axross-wifi-manager brings up and manages several Wi-Fi networks at once on Linux.
 
-## 0.1.0 - 2026-12-30
+## 0.1.0 - 2026-12-31
 
 The first release, a preview (a GitHub pre-release). Linux only (x86_64, systemd, glibc 2.34 or later).
 
